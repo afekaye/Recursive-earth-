@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { loadNativeReceiptDescriptorAddon } from '../server/receiptArchive/nativeAddonLoader.ts';
 import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
+import { archiveOverflowAuditEntries, archiveDisplacedCheckpointRecords } from '../server/backupManager.ts';
 
 const addon = loadNativeReceiptDescriptorAddon();
 
@@ -32,6 +33,157 @@ test('native store coordinator publishes primary and last-good as one recoverabl
       'idempotent commits must not leave unreferenced stage artifacts');
   } finally {
     directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-133 recovery reconciles an orphan audit chunk into the index in the same state transaction', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-audit-orphan-reconcile-'));
+  const auditPath = path.join(root, 'audit');
+  fs.mkdirSync(auditPath, { mode: 0o700 });
+  const auditEntry = {
+    id: 'audit-orphan-entry-1',
+    created_at: '2026-12-17T00:00:00.000Z',
+    actor_id: null,
+    actor_email: 'owner@example.invalid',
+    event_type: 'TEST_AUDIT',
+    severity: 'info',
+    resource_type: 'test',
+    resource_id: null,
+    outcome: 'recorded',
+    details: 'Previously published chunk without an index entry.',
+  };
+  const orphanPayload = {
+    chunk_id: 'audit_chunk_orphan_20261217',
+    created_at: '2026-12-17T00:00:00.000Z',
+    entry_count: 1,
+    entries: [auditEntry],
+  };
+  const orphanBytes = Buffer.from(JSON.stringify(orphanPayload, null, 2));
+  fs.writeFileSync(path.join(auditPath, 'audit_chunk_orphan_20261217.json'), orphanBytes);
+  const rootDirectory = addon.openTrusted(root);
+  const auditDirectory = rootDirectory.openChild('audit');
+  try {
+    const prepared = archiveOverflowAuditEntries(auditPath, [auditEntry as never], {
+      deferPublication: true,
+      nativeDirectory: auditDirectory,
+    });
+    assert.equal(prepared.ok, true);
+    assert.equal(prepared.newArchivedCount, 0, 'retry must deduplicate the entry already present in the orphan chunk');
+    assert.deepEqual(prepared.artifacts?.map(item => item.name), ['audit-index.json']);
+    assert.equal(fs.existsSync(path.join(auditPath, 'audit-index.json')), false,
+      'preparation must not publish the index ahead of the state transaction');
+
+    const coordinator = new NativeStoreTransactionCoordinator(rootDirectory, undefined, { audit: auditDirectory });
+    coordinator.commit([
+      { name: 'recursive-earth-state.json', bytes: Buffer.from('{"generation":2,"audit_logs":[]}') },
+      ...prepared.artifacts!.map(item => ({ ...item, directory: 'audit' })),
+    ]);
+    const index = JSON.parse(fs.readFileSync(path.join(auditPath, 'audit-index.json'), 'utf8'));
+    assert.equal(index.chunks.length, 1, 'orphan reconciliation must not create a duplicate chunk');
+    assert.equal(index.chunks[0].filename, 'audit_chunk_orphan_20261217.json');
+    assert.equal(index.total_archived_entries, 1);
+    assert.deepEqual(fs.readFileSync(path.join(root, 'recursive-earth-state.json')), Buffer.from('{"generation":2,"audit_logs":[]}'));
+  } finally {
+    auditDirectory.close();
+    rootDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('displaced checkpoint archive, manifest and state publish as one cross-directory transaction', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-displaced-transaction-'));
+  const displacedPath = path.join(root, 'displaced');
+  fs.mkdirSync(displacedPath, { mode: 0o700 });
+  const rootDirectory = addon.openTrusted(root);
+  const displacedDirectory = rootDirectory.openChild('displaced');
+  try {
+    const prepared = archiveDisplacedCheckpointRecords(displacedPath, {
+      checkpointId: 'checkpoint-verified-1',
+      ecosystemFace: 'positive',
+      actorEmail: 'owner@example.invalid',
+      displacedDescendants: [],
+      preservedUcreRecords: [],
+      preservedCreationOverrides: {},
+      preservedRecoinWallets: [],
+      conflictReport: {} as never,
+    }, { deferPublication: true });
+    assert.equal(prepared.ok, true);
+    assert.ok(prepared.meta);
+    assert.deepEqual(
+      prepared.artifacts?.map(item => item.name).sort(),
+      [prepared.meta!.archive_filename, prepared.meta!.manifest_filename].sort(),
+    );
+    assert.equal(fs.readdirSync(displacedPath).length, 0,
+      'deferred archive preparation must not publish displaced files before the state commit');
+
+    const coordinator = new NativeStoreTransactionCoordinator(rootDirectory, undefined, {
+      displaced: displacedDirectory,
+    });
+    coordinator.commit([
+      { name: 'recursive-earth-state.json', bytes: Buffer.from('{"generation":3,"displaced_checkpoint_archives":1}') },
+      ...prepared.artifacts!.map(item => ({ ...item, directory: 'displaced' })),
+    ]);
+    const manifest = JSON.parse(fs.readFileSync(path.join(displacedPath, prepared.meta!.manifest_filename), 'utf8'));
+    assert.equal(manifest.id, prepared.meta!.id);
+    assert.equal(manifest.archive_sha256, prepared.meta!.archive_sha256);
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false);
+  } finally {
+    displacedDirectory.close();
+    rootDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('fresh-process recovery commits audit, displaced archive and state across pinned directories', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-cross-directory-transaction-'));
+  const auditPath = path.join(root, 'audit');
+  const displacedPath = path.join(root, 'displaced');
+  fs.mkdirSync(auditPath, { mode: 0o700 });
+  fs.mkdirSync(displacedPath, { mode: 0o700 });
+  const child = spawnSync(
+    'bun',
+    ['run', path.join(process.cwd(), 'tests/fixtures/nativeCrossDirectoryTransactionCrashChild.ts')],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        RE_CROSS_DIRECTORY_TRANSACTION_ROOT: root,
+        RE_CROSS_DIRECTORY_TRANSACTION_CRASH_PHASE: 'after_target_published',
+      },
+    },
+  );
+  assert.equal(child.status, 86, `child must terminate after publishing the first cross-directory artifact: ${child.stderr}`);
+
+  const rootDirectory = addon.openTrusted(root);
+  const auditDirectory = rootDirectory.openChild('audit');
+  const displacedDirectory = rootDirectory.openChild('displaced');
+  try {
+    new NativeStoreTransactionCoordinator(rootDirectory, undefined, {
+      audit: auditDirectory,
+      displaced: displacedDirectory,
+    }).recover();
+    assert.equal(
+      fs.readFileSync(path.join(auditPath, 'audit_chunk_recovered.json'), 'utf8'),
+      '{"entries":[{"id":"audit-1"}]}',
+    );
+    assert.equal(
+      fs.readFileSync(path.join(auditPath, 'audit-index.json'), 'utf8'),
+      '{"chunks":["audit_chunk_recovered.json"]}',
+    );
+    assert.equal(
+      fs.readFileSync(path.join(displacedPath, 'dcp_recovered.manifest.json'), 'utf8'),
+      '{"id":"dcp_recovered"}',
+    );
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(root, 'recursive-earth-state.json'), 'utf8')).generation,
+      2,
+    );
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false);
+  } finally {
+    auditDirectory.close();
+    displacedDirectory.close();
+    rootDirectory.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

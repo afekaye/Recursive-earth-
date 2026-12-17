@@ -10,6 +10,8 @@ on:
       - agent2/native-dirfd-enumeration-archive-20261217
       - agent1/native-descriptor-journal-integration-20261217
       - agent2/reconcile-native-journal-current-273-20261217
+      - agent2/durable-store-transaction-coordinator-20261217
+      - agent2/durable-cross-archive-transactions-20261217
 
 permissions:
   contents: read

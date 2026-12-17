@@ -92,7 +92,7 @@ import type {
   NativeReceiptDirectoryCapability,
   NativeReceiptFileCapability,
 } from './receiptArchive/nativeCapability.ts';
-import { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
+import { NativeStoreTransactionCoordinator, type NativeStoreTransactionEntry } from './nativeStoreTransactionCoordinator.ts';
 import {
   createDefaultAntiRePolicy,
   listProtectedIpSummaries,
@@ -1891,9 +1891,12 @@ export class RecursiveEarthStore {
   private readonly displacedCheckpointDir: string;
   /** Retained descriptor root used for all production primary/.last-good commits. */
   private readonly nativeStoreDirectory: NativeReceiptDirectoryCapability | null;
-  private readonly nativeStoreTransactions: NativeStoreTransactionCoordinator | null;
+  private nativeStoreTransactions: NativeStoreTransactionCoordinator | null = null;
+  private nativeAuditArchiveDirectory: NativeReceiptDirectoryCapability | null = null;
+  private nativeDisplacedCheckpointDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeBackupDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null = null;
+  private readonly pendingNativeTransactionArtifacts = new WeakMap<RecursiveEarthState, NativeStoreTransactionEntry[]>();
   private lastPersistAt: string | null = null;
   private lastPersistError: string | null = null;
   private lastRecordAuditPersisted = true;
@@ -1934,9 +1937,6 @@ export class RecursiveEarthStore {
           path.dirname(this.dataFile),
         )
       : null;
-    this.nativeStoreTransactions = this.nativeStoreDirectory
-      ? new NativeStoreTransactionCoordinator(this.nativeStoreDirectory)
-      : null;
     try {
       if (this.nativeStoreDirectory) {
         const retainedRootPath = path.dirname(this.dataFile);
@@ -1946,13 +1946,28 @@ export class RecursiveEarthStore {
         this.nativeQuarantineDirectory = openNativePrivateDirectory(
           this.nativeStoreDirectory, retainedRootPath, this.quarantineDir,
         );
+        this.nativeAuditArchiveDirectory = openNativePrivateDirectory(
+          this.nativeStoreDirectory, retainedRootPath, this.auditArchiveDir,
+        );
+        this.nativeDisplacedCheckpointDirectory = openNativePrivateDirectory(
+          this.nativeStoreDirectory, retainedRootPath, this.displacedCheckpointDir,
+        );
+        this.nativeStoreTransactions = new NativeStoreTransactionCoordinator(
+          this.nativeStoreDirectory,
+          undefined,
+          {
+            store: this.nativeStoreDirectory,
+            audit: this.nativeAuditArchiveDirectory,
+            displaced: this.nativeDisplacedCheckpointDirectory,
+          },
+        );
       }
       // Replay any durable multi-file store intent before reading either state generation.
       this.nativeStoreTransactions?.recover();
       this.state = this.loadFromDisk();
     } catch (startupError) {
       const closeErrors: unknown[] = [];
-      for (const directory of [this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
+      for (const directory of [this.nativeDisplacedCheckpointDirectory, this.nativeAuditArchiveDirectory, this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
         if (!directory) continue;
         try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
       }
@@ -1973,6 +1988,19 @@ export class RecursiveEarthStore {
     });
   }
 
+  private queueNativeTransactionArtifacts(
+    targetState: RecursiveEarthState,
+    directory: string,
+    artifacts: Array<{ name: string; bytes: Buffer }> | undefined,
+  ): void {
+    if (!artifacts || artifacts.length === 0) return;
+    const pending = this.pendingNativeTransactionArtifacts.get(targetState) || [];
+    this.pendingNativeTransactionArtifacts.set(targetState, [
+      ...pending,
+      ...artifacts.map(artifact => ({ ...artifact, directory })),
+    ]);
+  }
+
   private enforceAuditRetentionWithArchival(targetState: RecursiveEarthState): {
     archivedOk: boolean;
     newArchivedCount: number;
@@ -1988,11 +2016,21 @@ export class RecursiveEarthStore {
     }
     const kept = targetState.audit_logs.slice(0, RETENTION_CEILING);
     const overflow = targetState.audit_logs.slice(RETENTION_CEILING);
-    const res = archiveOverflowAuditEntries(this.auditArchiveDir, overflow);
+    const deferNativePublication = Boolean(this.nativeStoreTransactions && this.nativeAuditArchiveDirectory);
+    const res = archiveOverflowAuditEntries(
+      this.auditArchiveDir,
+      overflow,
+      deferNativePublication
+        ? { deferPublication: true, nativeDirectory: this.nativeAuditArchiveDirectory! }
+        : undefined,
+    );
     if (!res.ok) {
       this.lastAuditArchiveError =
         res.error || 'Audit archival failed; active audit_logs kept intact to avoid silent loss.';
       return { archivedOk: false, newArchivedCount: 0, error: this.lastAuditArchiveError };
+    }
+    if (deferNativePublication) {
+      this.queueNativeTransactionArtifacts(targetState, 'audit', res.artifacts);
     }
     targetState.audit_logs = kept;
     this.lastAuditArchivedAt = new Date().toISOString();
@@ -2860,9 +2898,11 @@ export class RecursiveEarthStore {
         throw new Error('Native store transaction coordinator is unavailable.');
       }
       const serialized = Buffer.from(JSON.stringify(targetState, null, 2));
-      const entries = [{ name: primaryName, bytes: serialized }];
-      if (!options?.skipLastGood) entries.push({ name: lastGoodName, bytes: serialized });
+      const entries: NativeStoreTransactionEntry[] = [{ name: primaryName, bytes: serialized, directory: 'store' }];
+      if (!options?.skipLastGood) entries.push({ name: lastGoodName, bytes: serialized, directory: 'store' });
+      entries.push(...(this.pendingNativeTransactionArtifacts.get(targetState) || []));
       this.nativeStoreTransactions.commit(entries);
+      this.pendingNativeTransactionArtifacts.delete(targetState);
       this.lastPersistAt = new Date().toISOString();
       this.lastPersistError = null;
       return true;
@@ -6907,7 +6947,7 @@ export class RecursiveEarthStore {
         preservedCreationOverrides: preservedOverrides,
         preservedRecoinWallets: linkedWallets,
         conflictReport,
-      });
+      }, this.nativeDisplacedCheckpointDirectory ? { deferPublication: true } : undefined);
       if (!archiveRes.ok || !archiveRes.meta) {
         const archiveFailureAudit = this.recordAuditDurably({
           actor_id: owner.id,
@@ -6928,6 +6968,7 @@ export class RecursiveEarthStore {
         };
       }
       displacedArchiveMeta = archiveRes.meta;
+      this.queueNativeTransactionArtifacts(this.state, 'displaced', archiveRes.artifacts);
       if (!Array.isArray(this.state.displaced_checkpoint_archives)) {
         this.state.displaced_checkpoint_archives = [];
       }
