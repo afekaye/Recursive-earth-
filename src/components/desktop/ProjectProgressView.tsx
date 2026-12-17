@@ -1,12 +1,12 @@
 import React from 'react';
 
 const MAIN_SHA = '334de7caccfa906218dd23c9cd58f4ea2849d126';
-const PR230_HEAD = 'cada2e3bd3633c4dc0e47ec2402366485cc69720';
+const PR230_HEAD = '0b9a76d03c6b882779cb3cd596f9a5f17167e1c2';
 
 export const ProjectProgressView: React.FC = () => (
   <main className="space-y-5 p-4 text-slate-100 sm:p-6">
     <header className="rounded-xl border border-cyan-500/20 bg-slate-950/80 p-5">
-      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Owner control centre · evidence snapshot · refreshed 17 Dec 2026</p>
+      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Owner control centre · evidence snapshot · refreshed 17 Dec 2026 · PR230 head rechecked</p>
       <h1 className="mt-2 text-2xl font-semibold">Recursive Earth — Project Progress &amp; Completion</h1>
       <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
         Read-only snapshot. It distinguishes accepted evidence from provisional estimates, drafts and outstanding qualification. It does not poll GitHub, Supabase or external workspaces. Repository references are a timestamped snapshot and must be rechecked before decisions.
