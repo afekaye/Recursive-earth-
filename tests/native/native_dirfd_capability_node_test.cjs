@@ -84,6 +84,15 @@ try {
   const pinnedNested = dir.openChild('nested');
   pinnedNested.assertIdentity(nestedMetadata);
   dir.assertChildIdentity('nested', pinnedNested);
+  const staleGenericTimestamp = {
+    ...nestedMetadata,
+    mtimeNsec: (nestedMetadata.mtimeNsec + 1) % 1_000_000_000
+  };
+  assert.throws(
+    () => pinnedNested.assertIdentity(staleGenericTimestamp),
+    { code: 'ESTALE' },
+    'generic native identity must reject a nanosecond-only timestamp change'
+  );
   pinnedNested.close();
 
   // Deterministic directory replacement after metadata enumeration must fail closed.
