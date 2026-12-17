@@ -230,7 +230,8 @@ test('recovery refuses a replaced cross-directory target inode and preserves jou
     assert.equal(fs.existsSync(journalPath), true, 'mismatched target identity must preserve the transaction journal');
     assert.equal(fs.existsSync(path.join(auditPath, 'audit_chunk_recovered.json')), false,
       'recovery must not publish into the replacement directory');
-    assert.equal(fs.existsSync(path.join(root, 'audit-original', 'audit_chunk_recovered.json')), false);
+    assert.equal(fs.readFileSync(path.join(root, 'audit-original', 'audit_chunk_recovered.json'), 'utf8'),
+      '{"entries":[{"id":"audit-1"}]}', 'already-published evidence in the original inode must remain preserved');
   } finally {
     replacementAuditDirectory.close();
     displacedDirectory.close();
