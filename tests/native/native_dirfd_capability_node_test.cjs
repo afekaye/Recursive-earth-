@@ -34,6 +34,50 @@ try {
   read.close();
 
   assert.deepEqual(dir.list().sort(), ['nested', 'state.dat']);
+  const initialEntries = dir.listEntries();
+  const nestedMetadata = initialEntries.find(entry => entry.name === 'nested');
+  assert.equal(nestedMetadata.type, 'directory');
+  const pinnedNested = dir.openChild('nested');
+  pinnedNested.assertIdentity(nestedMetadata);
+  dir.assertChildIdentity('nested', pinnedNested);
+  pinnedNested.close();
+
+  // Deterministic directory replacement after metadata enumeration must fail closed.
+  dir.mkdir('enumeration-race');
+  const directorySnapshot = dir.listEntries().find(entry => entry.name === 'enumeration-race');
+  assert.ok(directorySnapshot && directorySnapshot.type === 'directory');
+  fs.renameSync(path.join(archive, 'enumeration-race'), path.join(archive, 'enumeration-race-original'));
+  fs.mkdirSync(path.join(archive, 'enumeration-race'), { mode: 0o700 });
+  const substitutedDirectory = dir.openChild('enumeration-race');
+  assert.throws(() => substitutedDirectory.assertIdentity(directorySnapshot), { code: 'ESTALE' });
+  substitutedDirectory.close();
+  fs.rmSync(path.join(archive, 'enumeration-race'), { recursive: true, force: true });
+  fs.rmSync(path.join(archive, 'enumeration-race-original'), { recursive: true, force: true });
+
+  // Deterministic file replacement after metadata enumeration must fail identity verification.
+  fs.writeFileSync(path.join(archive, 'enumeration-file.txt'), 'original');
+  const fileSnapshot = dir.listEntries().find(entry => entry.name === 'enumeration-file.txt');
+  assert.ok(fileSnapshot && fileSnapshot.type === 'file');
+  fs.renameSync(path.join(archive, 'enumeration-file.txt'), path.join(archive, 'enumeration-file-original.txt'));
+  fs.writeFileSync(path.join(archive, 'enumeration-file.txt'), 'replacement');
+  const substitutedFile = dir.openRead('enumeration-file.txt');
+  assert.throws(() => substitutedFile.assertIdentity(fileSnapshot), { code: 'ESTALE' });
+  substitutedFile.close();
+  fs.unlinkSync(path.join(archive, 'enumeration-file.txt'));
+  fs.renameSync(path.join(archive, 'enumeration-file-original.txt'), path.join(archive, 'enumeration-file.txt'));
+  dir.unlink('enumeration-file.txt');
+
+  // A symlink substituted after enumeration is rejected by openat2 RESOLVE_NO_SYMLINKS.
+  dir.mkdir('enumeration-link');
+  const linkSnapshot = dir.listEntries().find(entry => entry.name === 'enumeration-link');
+  assert.ok(linkSnapshot && linkSnapshot.type === 'directory');
+  fs.renameSync(path.join(archive, 'enumeration-link'), path.join(archive, 'enumeration-link-original'));
+  fs.symlinkSync(attacker, path.join(archive, 'enumeration-link'));
+  assert.throws(() => dir.openChild('enumeration-link'), error => ['ELOOP', 'EXDEV'].includes(error.code));
+  fs.unlinkSync(path.join(archive, 'enumeration-link'));
+  fs.renameSync(path.join(archive, 'enumeration-link-original'), path.join(archive, 'enumeration-link'));
+  dir.rmdir('enumeration-link');
+
   assert.throws(() => dir.openChild('../attacker'), { code: 'EINVAL' });
   fs.symlinkSync('/etc/passwd', path.join(archive, 'link'));
   assert.throws(() => dir.openRead('link'), error => ['ELOOP', 'EXDEV'].includes(error.code));
