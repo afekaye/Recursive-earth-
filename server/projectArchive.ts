@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { loadNativeReceiptDescriptorAddon } from './receiptArchive/nativeAddonLoader';
-import type { NativeReceiptDirectoryCapability, NativeReceiptEntryMetadata } from './receiptArchive/nativeCapability';
+import { loadNativeReceiptDescriptorAddon } from './receiptArchive/nativeAddonLoader.ts';
+import type { NativeReceiptDirectoryCapability, NativeReceiptEntryMetadata } from './receiptArchive/nativeCapability.ts';
 
 export interface ProjectArchiveResult {
   filename: string;
