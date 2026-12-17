@@ -513,3 +513,25 @@ Until these are supplied and tested, no production supervisor, writer gate, proc
 - Real deployment boundary: **not present in repository** for the main app; the archive broker unit is an example only.
 - Production state-lock descriptor transfer: **not found in inspected app source**; test-only descriptor lifecycle harnesses are not production evidence.
 - LOCK-06: **OPEN**. No production changes, deployment, merge or release are authorized by this audit.
+
+
+### A.17 Expanded in-memory mutation scan — lower-bound expression inventory
+
+A broader literal scan of the exact `server/store.ts` source blob `ededb958088820f6deb29f840bba774e6b6aa446` found **174 collection/field mutation expressions** matching explicit assignment or common collection mutators under `this.state`, `this.descendantSeals`, `this.channelRequestTimestamps` and staged-import state. This is an expression count, not 174 distinct operations or methods, and the regex is not a complete semantic/alias analysis.
+
+Representative mutation families now explicitly included in the writer graph:
+
+- **Identity/session/audit:** `revoked_session_ids.push` (3030); user creation; audit `unshift` paths including persistence-failure diagnostics; session and audit retention.
+- **Descendant/sector and derived indexes:** descendant/sector array insert/replace; `descendantSeals.set/clear/delete`; sync revision increments; UCRE seed/record changes; rollback restoration of previous seals.
+- **Security/governance/connectivity:** policy replacement; anti-RE lazy initialization; security incident and IP exception arrays; actor-isolation map writes; connection channel and rate-timestamp maps; desktop preference object writes.
+- **Ecosystem/checkpoints:** sandbox, balance, checkpoint and displaced-archive list initialization/insertion/trimming; checkpoint restore replaces descendant and policy collections and rebuilds seals.
+- **RECOIN/WILL:** lazy RECOIN policy/ledger initialization, wallet creation/push, ledger and login-award arrays, login timestamp map writes, WILL session insertion/trimming, transfer ledger changes.
+- **Game/OS/social/launch/creation:** lazy list initialization, module/session/profile/community/message inserts and trims, launch-governance and sponsorship initialization, creation override object writes.
+- **Offline replay/receipts:** processed transaction IDs, authoritative offline receipt/outbox initialization and enqueue, descendant seals around replay, UCRE/negative challenge/value registry/Atomic Earth/reinvestment changes.
+- **Owner credentials and staging:** passkey list initialization/insertion/filter replacement; staged import map set/delete on expiry, cancellation and restore completion.
+
+This confirms why counting only direct `persistToDisk()` calls or simple assignments understates the mutation surface: several mutations occur through collection methods, map/set operations, object property writes, nested helper calls, and rollback/rebuild paths. It also confirms that a transaction boundary must include non-`this.state` mutable indexes and caches where they affect authorization or integrity decisions (notably descendant seals, request timestamps and staged-import bookkeeping).
+
+The 174-expression scan does not prove that all mutations are captured. It does not reliably detect aliased references, mutation inside imported helpers, mutations through method arguments, getters returning mutable references, mutations inside native addons, or writes in external adapters. The next source pass must associate each expression with its enclosing method, classify canonical state vs derived/cache/staging state, trace every nested call and every early-return/rollback path, then join the result to route/middleware entrypoints and backup/archive filesystem effects. Do not use 174 as a completed mutation count.
+
+**G0 status:** broader literal mutation scan complete for this source blob; semantic/alias-aware mutation graph remains incomplete. LOCK-06 remains OPEN.
