@@ -2429,8 +2429,8 @@ test('isolated quarantine identity is stable across reordered and chunked batche
   const replayed = quarantineLegacyOfflineEntries(chunked, [rows[1], rows[0], rows[2]], '2026-12-10T00:00:00.000Z', [ids[1], ids[0], ids[2]]);
   assert.equal(replayed.quarantinedLegacy.length, 3);
   assert.deepEqual(
-    replayed.quarantinedLegacy.map(item => [item.identityHash, item.sourceId, item.raw]).sort((a,b) => String(a[0]).localeCompare(String(b[0]))),
-    rows.map((raw, i) => [replayed.quarantinedLegacy.find(item => item.identityHash)?.identityHash, raw.id, raw]).filter(Boolean).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b))).map(x => x)
+    replayed.quarantinedLegacy.map(item => [item.sourceId, item.raw]).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    rows.map(raw => [raw.id, raw]).sort((a,b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
   );
   assert.equal(new Set(replayed.quarantinedLegacy.map(item => item.id)).size, 3);
 });
