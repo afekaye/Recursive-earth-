@@ -8,6 +8,7 @@ on:
       - repair/test-foundation-game-authorization-2026-12-05
       - agent2/production-addon-loader-store-capability-20261217
       - agent2/native-dirfd-enumeration-archive-20261217
+      - agent2/reconcile-native-journal-current-273-20261217
 
 permissions:
   contents: read
@@ -67,5 +68,11 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: ${{ github.workspace }}/build/native/native_dirfd_capability.node
         run: node tests/native/native_dirfd_capability_node_test.cjs
+      - name: Exercise native flock unlock failure recovery
+        run: |
+          cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native \\
+            tests/native/native_dirfd_capability.c tests/native/native_dirfd_unlock_fault_test.c \\
+            -o /tmp/native_dirfd_unlock_fault_test
+          /tmp/native_dirfd_unlock_fault_test
       - name: Exercise native project ZIP traversal integration
         run: bun run tsx --test tests/projectArchiveNative.test.ts
