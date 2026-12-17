@@ -1,0 +1,299 @@
+import crypto from 'node:crypto';
+import type {
+  NativeReceiptDirectoryCapability,
+  NativeReceiptFileCapability,
+} from './receiptArchive/nativeCapability.ts';
+
+const JOURNAL_NAME = 're-store-transaction.json';
+const FORMAT_VERSION = 1;
+const MAX_FILE_BYTES = 128 * 1024 * 1024;
+const MAX_JOURNAL_BYTES = 64 * 1024;
+
+export type NativeStoreTransactionPhase =
+  | 'after_intent_durable'
+  | 'after_target_published'
+  | 'after_targets_synced'
+  | 'after_journal_removed';
+
+export interface NativeStoreTransactionEntry {
+  name: string;
+  bytes: Buffer;
+}
+
+interface JournalEntry {
+  name: string;
+  stage_name: string;
+  sha256: string;
+  byte_length: number;
+}
+
+interface TransactionJournal {
+  format_version: number;
+  transaction_id: string;
+  created_at: string;
+  entries: JournalEntry[];
+}
+
+export class NativeStoreTransactionError extends Error {
+  readonly code: 'CORRUPT' | 'LIMIT' | 'UNCERTAIN' | 'LOCKED';
+
+  constructor(message: string, code: NativeStoreTransactionError['code'], options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'NativeStoreTransactionError';
+    this.code = code;
+  }
+}
+
+function sha256(bytes: Buffer): string {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
+}
+
+function assertComponent(name: string): void {
+  if (typeof name !== 'string' || name.length < 1 || name.length > 180 ||
+      name === '.' || name === '..' || /[\\/\\\\:\\u0000-\\u001f\\u007f]/.test(name) ||
+      !/^[A-Za-z0-9._-]+$/.test(name)) {
+    throw new NativeStoreTransactionError('Transaction file name is not a safe single component', 'CORRUPT');
+  }
+}
+
+function readBounded(directory: NativeReceiptDirectoryCapability, name: string, maxBytes: number): Buffer | null {
+  let file: NativeReceiptFileCapability;
+  try {
+    file = directory.openRead(name);
+  } catch (error) {
+    if (error && typeof error === 'object' && (error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+  try {
+    directory.assertEntryIdentity(name, file);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total <= maxBytes) {
+      const chunk = file.read(Math.min(1024 * 1024, maxBytes + 1 - total));
+      if (chunk.length === 0) break;
+      total += chunk.length;
+      if (total > maxBytes) throw new NativeStoreTransactionError('Transaction artifact exceeds its read limit', 'LIMIT');
+      chunks.push(chunk);
+    }
+    file.assertUnchanged();
+    directory.assertEntryIdentity(name, file);
+    return Buffer.concat(chunks, total);
+  } finally {
+    file.close();
+  }
+}
+
+function writeStage(directory: NativeReceiptDirectoryCapability, name: string, bytes: Buffer): void {
+  const file = directory.createExclusive(name, 0o600);
+  try {
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = file.write(bytes.subarray(offset));
+      if (!Number.isSafeInteger(written) || written <= 0 || written > bytes.length - offset) {
+        throw new Error('Transaction stage write returned an invalid byte count');
+      }
+      offset += written;
+    }
+    file.sync();
+  } finally {
+    file.close();
+  }
+}
+
+function validateJournal(value: unknown): TransactionJournal {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new NativeStoreTransactionError('Store transaction journal is not an object', 'CORRUPT');
+  }
+  const item = value as Partial<TransactionJournal>;
+  if (item.format_version !== FORMAT_VERSION ||
+      typeof item.transaction_id !== 'string' || !/^[a-f0-9-]{36}$/.test(item.transaction_id) ||
+      typeof item.created_at !== 'string' || !Number.isFinite(Date.parse(item.created_at)) ||
+      !Array.isArray(item.entries) || item.entries.length < 1 || item.entries.length > 8) {
+    throw new NativeStoreTransactionError('Store transaction journal header is invalid', 'CORRUPT');
+  }
+  const names = new Set<string>();
+  for (const entry of item.entries) {
+    if (!entry || typeof entry !== 'object') {
+      throw new NativeStoreTransactionError('Store transaction journal entry is invalid', 'CORRUPT');
+    }
+    assertComponent(entry.name);
+    assertComponent(entry.stage_name);
+    if (entry.name === JOURNAL_NAME || entry.stage_name === JOURNAL_NAME ||
+        entry.name === entry.stage_name || names.has(entry.name) ||
+        !/^\.re-store-stage-[a-f0-9-]{36}-[0-7]$/.test(entry.stage_name) ||
+        typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
+        !Number.isSafeInteger(entry.byte_length) || entry.byte_length < 0 || entry.byte_length > MAX_FILE_BYTES) {
+      throw new NativeStoreTransactionError('Store transaction journal entry fields are invalid', 'CORRUPT');
+    }
+    names.add(entry.name);
+  }
+  return item as TransactionJournal;
+}
+
+/**
+ * Crash-recoverable roll-forward coordinator for the primary store and its
+ * .last-good shadow. Durable intent is published before any destination changes.
+ * Staged bytes remain available until each destination has been atomically
+ * replaced; recovery verifies the destination digest or republishes its stage.
+ * Uncertain/corrupt artifacts are never deleted or silently overwritten.
+ */
+export class NativeStoreTransactionCoordinator {
+  private lockHeld = false;
+
+  constructor(
+    private readonly directory: NativeReceiptDirectoryCapability,
+    private readonly onPhase?: (phase: NativeStoreTransactionPhase, index?: number) => void,
+  ) {}
+
+  recover(): void {
+    this.acquire();
+    try {
+      this.recoverLocked();
+      this.release();
+    } catch (error) {
+      // Keep the directory-inode lock held on uncertain recovery. Closing the
+      // owning capability during failed startup releases it; the journal and
+      // all staged evidence remain available to the next startup.
+      throw error;
+    }
+  }
+
+  commit(entries: NativeStoreTransactionEntry[]): string {
+    if (!Array.isArray(entries) || entries.length < 1 || entries.length > 8) {
+      throw new NativeStoreTransactionError('Store transaction entry count is invalid', 'LIMIT');
+    }
+    const names = new Set<string>();
+    for (const entry of entries) {
+      assertComponent(entry.name);
+      if (entry.name === JOURNAL_NAME || entry.name.startsWith('.re-store-stage-') ||
+          names.has(entry.name) || !Buffer.isBuffer(entry.bytes) || entry.bytes.length > MAX_FILE_BYTES) {
+        throw new NativeStoreTransactionError('Store transaction entry is invalid', 'LIMIT');
+      }
+      names.add(entry.name);
+    }
+
+    this.acquire();
+    let intentDurable = false;
+    try {
+      this.recoverLocked();
+      const transactionId = crypto.randomUUID();
+      const journalEntries: JournalEntry[] = entries.map((entry, index) => ({
+        name: entry.name,
+        stage_name: `.re-store-stage-${transactionId}-${index}`,
+        sha256: sha256(entry.bytes),
+        byte_length: entry.bytes.length,
+      }));
+
+      for (let index = 0; index < entries.length; index += 1) {
+        writeStage(this.directory, journalEntries[index].stage_name, entries[index].bytes);
+      }
+
+      const journal: TransactionJournal = {
+        format_version: FORMAT_VERSION,
+        transaction_id: transactionId,
+        created_at: new Date().toISOString(),
+        entries: journalEntries,
+      };
+      const journalBytes = Buffer.from(JSON.stringify(journal), 'utf8');
+      if (journalBytes.length > MAX_JOURNAL_BYTES) {
+        throw new NativeStoreTransactionError('Store transaction journal exceeds its size limit', 'LIMIT');
+      }
+      const journalStage = `.re-store-stage-${transactionId}-${entries.length}`;
+      writeStage(this.directory, journalStage, journalBytes);
+      this.publishStage(journalStage, JOURNAL_NAME, false);
+      // This barrier makes the intent durable before any target replacement.
+      this.directory.sync();
+      intentDurable = true;
+      this.onPhase?.('after_intent_durable');
+
+      for (let index = 0; index < journalEntries.length; index += 1) {
+        this.publishEntryIfNeeded(journalEntries[index]);
+        this.onPhase?.('after_target_published', index);
+      }
+      this.directory.sync();
+      this.onPhase?.('after_targets_synced');
+      this.verifyTargets(journalEntries);
+      this.directory.unlink(JOURNAL_NAME);
+      this.directory.sync();
+      this.onPhase?.('after_journal_removed');
+      this.release();
+      return transactionId;
+    } catch (error) {
+      if (!intentDurable && this.lockHeld) {
+        try { this.release(); } catch { /* preserve original pre-intent failure */ }
+      }
+      // Once intent publication begins, keep the lock as a recovery fence.
+      // A process restart releases the kernel lock and replays the durable journal.
+      throw error;
+    }
+  }
+
+  private acquire(): void {
+    if (this.lockHeld) throw new NativeStoreTransactionError('Store transaction lock is already held by this coordinator', 'LOCKED');
+    this.directory.lockExclusive();
+    this.lockHeld = true;
+    this.directory.assertLocked();
+  }
+
+  private release(): void {
+    if (!this.lockHeld) return;
+    this.directory.assertLocked();
+    this.directory.unlock();
+    this.lockHeld = false;
+  }
+
+  private publishStage(stageName: string, destinationName: string, noReplace: boolean): void {
+    let staged: NativeReceiptFileCapability | null = null;
+    try {
+      staged = this.directory.openRead(stageName);
+      this.directory.assertEntryIdentity(stageName, staged);
+      this.directory.publishFileBetween(stageName, staged, this.directory, destinationName, noReplace);
+    } finally {
+      if (staged) staged.close();
+    }
+  }
+
+  private publishEntryIfNeeded(entry: JournalEntry): void {
+    const current = readBounded(this.directory, entry.name, MAX_FILE_BYTES);
+    if (current && current.length === entry.byte_length && sha256(current) === entry.sha256) return;
+
+    const staged = readBounded(this.directory, entry.stage_name, MAX_FILE_BYTES);
+    if (!staged || staged.length !== entry.byte_length || sha256(staged) !== entry.sha256) {
+      throw new NativeStoreTransactionError(
+        `Transaction ${entry.name} is uncertain: neither the destination nor its staged bytes match the durable intent`,
+        'UNCERTAIN',
+      );
+    }
+    this.publishStage(entry.stage_name, entry.name, false);
+    this.directory.sync();
+  }
+
+  private verifyTargets(entries: JournalEntry[]): void {
+    for (const entry of entries) {
+      const current = readBounded(this.directory, entry.name, MAX_FILE_BYTES);
+      if (!current || current.length !== entry.byte_length || sha256(current) !== entry.sha256) {
+        throw new NativeStoreTransactionError(
+          `Transaction destination ${entry.name} failed post-publication digest verification`,
+          'UNCERTAIN',
+        );
+      }
+    }
+  }
+
+  private recoverLocked(): void {
+    const raw = readBounded(this.directory, JOURNAL_NAME, MAX_JOURNAL_BYTES);
+    if (!raw) return;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw.toString('utf8'));
+    } catch {
+      throw new NativeStoreTransactionError('Store transaction journal JSON is corrupt; evidence was preserved', 'CORRUPT');
+    }
+    const journal = validateJournal(parsed);
+    for (const entry of journal.entries) this.publishEntryIfNeeded(entry);
+    this.directory.sync();
+    this.verifyTargets(journal.entries);
+    this.directory.unlink(JOURNAL_NAME);
+    this.directory.sync();
+  }
+}
