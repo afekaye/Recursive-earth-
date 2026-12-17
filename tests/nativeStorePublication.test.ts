@@ -33,6 +33,7 @@ function fixture(options: { failSync?: boolean; failReadBack?: boolean; corruptR
     closeAsync: async () => undefined,
   };
   let directory!: NativeReceiptDirectoryCapability;
+  let targetDirectory!: NativeReceiptDirectoryCapability;
   directory = {
     assertPrivate: () => undefined,
     lockExclusive: () => undefined,
@@ -73,12 +74,13 @@ function fixture(options: { failSync?: boolean; failReadBack?: boolean; corruptR
       return file;
     },
     publish: () => { throw new Error('mutable-name publish must not be used'); },
-    publishFileBetween: (source: string, pinned: NativeReceiptFileCapability, _target: NativeReceiptDirectoryCapability, target: string) => {
+    publishFileBetween: (source: string, pinned: NativeReceiptFileCapability, targetDir: NativeReceiptDirectoryCapability, target: string) => {
       events.push('directory.publishFileBetween');
       assert.equal(open, false, 'write descriptor is closed before pinning completed bytes');
       assert.equal(pinnedOpen, true, 'read-pinned descriptor must remain open during publication');
       assert.equal(source, stagedName);
       assert.equal(target, 'state.json');
+      assert.equal(targetDir, targetDirectory);
       assert.equal(pinned, pinnedFile);
       const payload = files.get(source)!;
       files.delete(source);
@@ -103,9 +105,11 @@ function fixture(options: { failSync?: boolean; failReadBack?: boolean; corruptR
     syncAsync: async () => undefined,
     closeAsync: async () => undefined,
   } as unknown as NativeReceiptDirectoryCapability;
+  targetDirectory = { ...directory } as NativeReceiptDirectoryCapability;
 
   return {
     directory,
+    targetDirectory,
     events,
     files,
     readBack(name: string) {
@@ -121,7 +125,7 @@ function fixture(options: { failSync?: boolean; failReadBack?: boolean; corruptR
 test('native store publication keeps the pinned descriptor open through rename and verifies exact bytes', () => {
   const f = fixture();
   const payload = Buffer.from('recursive-earth-store-snapshot');
-  publishNativeStoreSnapshot(f.directory, 'state.json', payload, f.readBack);
+  publishNativeStoreSnapshot(f.directory, f.targetDirectory, 'state.json', payload, f.readBack);
   assert.deepEqual(f.files.get('state.json'), payload);
   assert.equal(f.events.includes('directory.unlink'), false);
   assert.ok(f.events.indexOf('file.close') < f.events.indexOf('pinned.assertUnchanged'));
