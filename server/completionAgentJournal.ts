@@ -529,21 +529,32 @@ export class FileCompletionAgentJournal implements CompletionAgentStore {
         offset += written;
       }
       staged.sync();
-      staged.close();
-      staged = null;
+      this.assertNativeLockHeld();
+      try {
+        // Keep the staged file descriptor open across publication. The native
+        // helper verifies the source name still identifies this pinned inode.
+        directory.publishFileBetween(tempName, staged, directory, this.journalName, false);
+      } catch (error) {
+        throw new CompletionJournalError(
+          `Descriptor-bound journal publication outcome is uncertain: ${error instanceof Error ? error.message : 'unknown error'}`,
+          'COMMIT_UNCERTAIN'
+        );
+      }
+      try {
+        staged.close();
+        staged = null;
+      } catch (error) {
+        throw new CompletionJournalError(
+          `Journal was published but staged descriptor close failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+          'COMMIT_UNCERTAIN'
+        );
+      }
     } catch (error) {
       if (staged) {
         try { staged.close(); } catch { /* preserve the primary error and staged evidence */ }
       }
       // Do not unlink a staged name after a separate identity check. An uncertain
       // temp is preserved for bounded Owner-reviewed inspection.
-      throw error;
-    }
-
-    try {
-      this.assertNativeLockHeld();
-      directory.publish(tempName, this.journalName, false);
-    } catch (error) {
       throw error;
     }
 
