@@ -2552,11 +2552,6 @@ export class RecursiveEarthStore {
           }
 
         if (dirty) {
-          if (this.nativeStoreDirectory) {
-            throw new Error(
-              'Descriptor-pinned startup migration backup is unavailable; refusing pathname-based backup creation.'
-            );
-          }
           try {
             const preMig = createBackupBundle({
               state: preMigrationSnapshot,
