@@ -45,7 +45,7 @@ test('production native addon loads and performs descriptor-relative async file 
 });
 
 
-test('production store transaction remains pinned to its retained directory descriptor', () => {
+test('production store transaction remains pinned to its retained directory descriptor', async () => {
   assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the built production artifact');
   const appRoot = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-store-'));
   fs.chmodSync(appRoot, 0o700);
