@@ -36,6 +36,59 @@ test('native store coordinator publishes primary and last-good as one recoverabl
   }
 });
 
+test('fresh-process recovery commits audit, displaced archive and state across pinned directories', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-cross-directory-transaction-'));
+  const auditPath = path.join(root, 'audit');
+  const displacedPath = path.join(root, 'displaced');
+  fs.mkdirSync(auditPath, { mode: 0o700 });
+  fs.mkdirSync(displacedPath, { mode: 0o700 });
+  const child = spawnSync(
+    'bun',
+    ['run', path.join(process.cwd(), 'tests/fixtures/nativeCrossDirectoryTransactionCrashChild.ts')],
+    {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        RE_CROSS_DIRECTORY_TRANSACTION_ROOT: root,
+        RE_CROSS_DIRECTORY_TRANSACTION_CRASH_PHASE: 'after_target_published',
+      },
+    },
+  );
+  assert.equal(child.status, 86, `child must terminate after publishing the first cross-directory artifact: ${child.stderr}`);
+
+  const rootDirectory = addon.openTrusted(root);
+  const auditDirectory = rootDirectory.openChild('audit');
+  const displacedDirectory = rootDirectory.openChild('displaced');
+  try {
+    new NativeStoreTransactionCoordinator(rootDirectory, undefined, {
+      audit: auditDirectory,
+      displaced: displacedDirectory,
+    }).recover();
+    assert.equal(
+      fs.readFileSync(path.join(auditPath, 'audit_chunk_recovered.json'), 'utf8'),
+      '{"entries":[{"id":"audit-1"}]}',
+    );
+    assert.equal(
+      fs.readFileSync(path.join(auditPath, 'audit-index.json'), 'utf8'),
+      '{"chunks":["audit_chunk_recovered.json"]}',
+    );
+    assert.equal(
+      fs.readFileSync(path.join(displacedPath, 'dcp_recovered.manifest.json'), 'utf8'),
+      '{"id":"dcp_recovered"}',
+    );
+    assert.equal(
+      JSON.parse(fs.readFileSync(path.join(root, 'recursive-earth-state.json'), 'utf8')).generation,
+      2,
+    );
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false);
+  } finally {
+    auditDirectory.close();
+    displacedDirectory.close();
+    rootDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 for (const crashPhase of ['after_intent_durable', 'after_target_published']) {
   test(`fresh-process recovery rolls forward after process termination at ${crashPhase}`, () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-transaction-crash-'));
