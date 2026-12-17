@@ -1973,10 +1973,16 @@ function prepareNativeAuditOverflowArtifacts(
     const entries = directory.listEntries()
       .filter(entry => /^audit_chunk_[A-Za-z0-9_-]+\.json$/.test(entry.name))
       .sort((left, right) => left.name.localeCompare(right.name));
+    if (entries.length > 512) throw new Error('Audit orphan reconciliation candidate count exceeds its bounded limit.');
+    let orphanScanBytes = 0;
     for (const entry of entries) {
       if (indexedNames.has(entry.name)) continue;
       if (entry.type !== 'file' || entry.size < 0 || entry.size > MAX_BACKUP_PLAINTEXT_BYTES) {
         throw new Error(`Unindexed audit chunk ${entry.name} is not a bounded regular file.`);
+      }
+      orphanScanBytes += entry.size;
+      if (orphanScanBytes > 256 * 1024 * 1024) {
+        throw new Error('Audit orphan reconciliation byte budget exceeded; artifacts were preserved.');
       }
       const raw = readNativeAuditFile(directory, entry.name);
       if (!raw) throw new Error(`Unindexed audit chunk ${entry.name} disappeared during reconciliation.`);
