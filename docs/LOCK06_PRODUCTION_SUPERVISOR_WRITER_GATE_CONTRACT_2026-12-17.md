@@ -850,3 +850,61 @@ The adapter and drainer qualification must inject failures at every boundary:
 - Owner-approved deployment, filesystem, service identity and process-tree evidence: still absent.
 
 LOCK-06 remains OPEN. The next safe implementation scope is isolated adapter contract tests and failure-injection tests using temporary test directories and fake archive/persistence ports. Do not connect the adapter to production store paths, Supabase, deployment, or permissions without explicit Owner authorization.
+
+
+### A.25 Atomic filesystem helper error classification and archive publication boundaries
+
+This appendix extends the imported-helper review against exact PR head `38fa73a1cf1c2ef60423001804b2dc095b4de0c2`. It records source observations and remediation requirements; it does not change production filesystem behavior.
+
+#### A.25.1 `atomicWriteFile` durability and descriptor-error classification
+
+Source: `server/backupManager.ts`, `atomicWriteFile` and `hashFileSha256Sync`.
+
+Observed sequence:
+1. Create the parent directory by path.
+2. Create a same-directory temporary file with mode `0600`.
+3. Loop writes until the complete buffer is written.
+4. `fsync` and close the temporary file.
+5. Rename the temporary file over the target path.
+6. Open the parent directory, attempt directory `fsync`, then close the directory descriptor.
+7. On failure, attempt to close the temporary descriptor and remove the temporary pathname; cleanup close/unlink errors are suppressed.
+
+**Review finding — ambiguous directory-sync outcome is collapsed into success for a broad error set.** The `try/catch` around parent-directory open, `fsync`, and close treats `EINVAL`, `ENOTSUP`, `EOPNOTSUPP`, `EBADF`, and `EISDIR` as unsupported directory-sync behavior. Because the catch covers both `fsync` and the `finally` close, it does not distinguish a platform-declared unsupported directory `fsync` from an invalid-descriptor or close failure. In particular, `EBADF` is not safe to classify as an unsupported-platform result without phase-specific evidence. The function can return normally after the target rename even though the directory-descriptor close reported an error.
+
+**Required fix/solution:** split directory open, directory `fsync`, and directory close into separately classified phases. Suppress only narrowly documented unsupported-`fsync` errors for an explicitly qualified host/filesystem profile. Never suppress a directory-descriptor close error or invalid-descriptor result as an unsupported `fsync`. After rename, any unqualified directory-sync/close error must return an explicit publication-uncertain result (or throw a typed error carrying the target identity and expected digest); callers must reconcile the target by independent readback and must not report a proven durable commit solely because rename returned.
+
+The temporary-file cleanup path also suppresses a close error after an earlier failure. Preserve the original failure, but attach the cleanup failure to a structured diagnostic and keep the operation classified as failed/uncertain; do not claim the descriptor was safely closed. This helper is path-based and does not itself pin/validate the full parent-directory chain with a directory-fd capability. Its use therefore still depends on an externally protected directory tree; production-grade hostile-ancestor protection is not established by this helper.
+
+#### A.25.2 Backup bundle publication is a multi-object protocol
+
+`createBackupBundle` writes the compressed archive, writes a manifest, independently verifies the pair, updates the manifest with verification data, verifies again, and only then prunes old backups.
+
+This ordering correctly defers retention until after verification, but the archive and manifest are separate atomic replacements. A crash or error between them can leave an unreferenced archive, an incomplete manifest, or a manifest whose publication outcome is uncertain. The current helper does not return a durable transaction receipt for the pair or perform a startup orphan reconciliation in this function.
+
+**Required acceptance:** inject termination/failure after archive rename, before manifest creation, after initial manifest rename, after verification, after verified-manifest rename, and before/after retention. Recovery must classify each pair by ID, hashes and verification evidence; never prune a previously valid recovery point while a new pair is indeterminate. Retention cleanup errors need a durable reconciliation record rather than silent disappearance from the caller's view.
+
+#### A.25.3 Audit archive chunk/index publication is not one atomic operation
+
+`archiveOverflowAuditEntries` writes a uniquely named chunk, verifies its hash and entry count by readback, then writes the index and verifies the index hash. The index is the discoverability/reference surface for committed chunks.
+
+If chunk publication succeeds but index publication fails before its rename, the chunk can remain orphaned. A retry deduplicates against chunk IDs found in the existing index's recent chunks, not against all unreferenced chunks; the same overflow entries can therefore be published again in a new chunk. This is an orphan/replay reconciliation gap, not proof of lost active audit entries. The caller must not truncate active audit state unless the archive helper returns a verified success.
+
+**Required fix/solution:** assign a stable archive operation identity to each overflow batch; persist a prepare/commit receipt or journal; reconcile orphan chunks before retry; and make index publication plus active-state trimming one recoverable transaction. Tests must prove that repeated retries after every chunk/index write, rename, readback, and directory-sync failure create exactly one logically committed archive batch and preserve active entries until commit is proven.
+
+#### A.25.4 Isolated test additions and exact-head evidence
+
+At this head, `tests/nativeReceiptOutboxDrainer.test.ts` adds two isolated fake-port cases:
+- archive append fails before publication: the pending receipt remains, no acknowledgement commit occurs, and retry succeeds;
+- acknowledgement persistence commits its durable removal/evidence but the response is lost: a newly constructed drainer reads the reconstructed durable snapshot, performs no duplicate append, and leaves the durable acknowledgement authoritative.
+
+Exact-head application workflow `49963556353` passed all four jobs. Its persistence/authorization test job `154004379034` reports **364 tests, 364 passed, 0 failed, 0 skipped**, including both new cases. Exact-head native workflow `49963556392` passed native descriptor core **44/44** and systemd isolation **10/10**. These results qualify the test suite and native harnesses only; the fake persistence port is not a production adapter, and the tests do not establish cross-process store integration.
+
+#### A.25.5 Disposition and next proof
+
+- `atomicWriteFile` phase/error classification: **OPEN — remediation required**.
+- Parent-directory capability pinning for this helper: **OPEN — host/path threat model and adapter migration required**.
+- Backup archive/manifest orphan reconciliation: **OPEN**.
+- Audit chunk/index retry idempotency and active-state transaction: **OPEN**.
+- Receipt-outbox fake-port append and lost-ack retry cases: **implemented in test file; exact-head application CI passed**.
+- Production archive/persistence adapter, canonical store integration, shared cross-process writer gate, service lifecycle and Owner-approved deployment evidence: **not established**.
+- LOCK-06 remains **OPEN**. No production source, data, database, permission, deployment, merge or release change is authorized by this appendix.
