@@ -1982,10 +1982,6 @@ export class RecursiveEarthStore {
     for (const d of this.state.descendants) {
       this.descendantSeals.set(d.id, signDescendantManifest(d));
     }
-    cleanupAbandonedStagingDirs({
-      stagingRootDir: this.importStagingDir,
-      maxAgeMs: 0,
-    });
   }
 
   private queueNativeTransactionArtifacts(
