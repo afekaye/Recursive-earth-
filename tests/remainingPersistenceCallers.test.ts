@@ -1348,3 +1348,27 @@ test('PERSIST-ROLLBACK-UNCERTAIN: failed rollback durability blocks every subseq
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+
+test('store startup preserves pre-existing encrypted-import staging directories', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-startup-stage-preservation-'));
+  const backupRoot = path.join(root, 'backups');
+  const stagingRoot = path.join(backupRoot, 'staging');
+  const activeStage = path.join(stagingRoot, 're-import-stage-owned-by-another-process');
+  const markerPath = path.join(activeStage, 'payload.marker');
+  fs.mkdirSync(activeStage, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(markerPath, 'preserve-until-cross-process-lease-recovery');
+  try {
+    new RecursiveEarthStore({
+      dataFile: path.join(root, '.recursive-earth-state.json'),
+      backupRoot,
+    });
+    assert.equal(
+      fs.readFileSync(markerPath, 'utf8'),
+      'preserve-until-cross-process-lease-recovery',
+      'startup must not delete a staging directory that may be active in another process',
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
