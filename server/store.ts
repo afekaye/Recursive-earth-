@@ -10078,9 +10078,6 @@ export class RecursiveEarthStore {
       }
       this.stagedEncryptedImports.delete(oldestKey);
     }
-    const activeStageDirs = new Set(
-      Array.from(this.stagedEncryptedImports.values()).map((entry) => path.resolve(entry.stagedDir))
-    );
   }
 
   public exportEncryptedBackup(
