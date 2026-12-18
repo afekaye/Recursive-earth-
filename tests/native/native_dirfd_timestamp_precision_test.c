@@ -62,6 +62,14 @@ int main(void) {
   require(after.st_mtim.tv_sec == before.st_mtim.tv_sec &&
           after.st_mtim.tv_nsec == before.st_mtim.tv_nsec + 1,
           "filesystem preserves the one-nanosecond mtime change");
+  double before_milliseconds = (double)before.st_mtim.tv_sec * 1000.0 +
+                               (double)before.st_mtim.tv_nsec / 1000000.0;
+  double after_milliseconds = (double)after.st_mtim.tv_sec * 1000.0 +
+                              (double)after.st_mtim.tv_nsec / 1000000.0;
+  require(before_milliseconds == after_milliseconds,
+          "regression input must demonstrate the former millisecond-double precision collision");
+  expected.ctime_sec = (int64_t)after.st_ctim.tv_sec;
+  expected.ctime_nsec = (uint32_t)after.st_ctim.tv_nsec;
   require(re_file_assert_identity(file, &expected) == ESTALE,
           "one-nanosecond timestamp change invalidates the pinned identity");
 
