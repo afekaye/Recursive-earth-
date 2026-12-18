@@ -356,7 +356,8 @@ try {
       try {
         execFileSync('mount', ['--bind', bindSource, bindTarget], { stdio: 'ignore' });
         mounted = true;
-      } catch {
+      } catch (error) {
+        if (process.env.REQUIRE_BIND_MOUNT === '1') throw error;
         process.stdout.write('SKIP: same-device/different-mount integration test requires bind-mount capability\\n');
       }
       if (mounted) {
@@ -377,6 +378,21 @@ try {
         );
         assert.deepEqual(fs.readFileSync(path.join(bindSource, 'mount-boundary.stage')), payload);
         assert.equal(fs.existsSync(path.join(bindTarget, 'published.dat')), false);
+
+        // STATX_MNT_ID_UNIQUE must distinguish a fresh mount after unmount,
+        // even when the same source is rebound at the same target pathname.
+        const firstMountId = targetIdentity.mountId;
+        targetCapability.close();
+        targetCapability = undefined;
+        execFileSync('umount', [bindTarget], { stdio: 'ignore' });
+        mounted = false;
+        execFileSync('mount', ['--bind', bindSource, bindTarget], { stdio: 'ignore' });
+        mounted = true;
+        targetCapability = native.openTrusted(bindTarget);
+        const remountedIdentity = targetCapability.identity();
+        assert.equal(remountedIdentity.dev, sourceIdentity.dev, 'remount must retain the source device');
+        assert.notEqual(remountedIdentity.mountId, firstMountId,
+          'unique mount identity must change after unmount/remount at the same pathname');
       }
     } finally {
       if (staged) staged.close();

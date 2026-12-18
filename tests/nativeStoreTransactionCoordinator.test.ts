@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -485,3 +486,184 @@ test('same-device separate-mount transaction targets fail before staging or dura
     fs.rmSync(targetRoot, { recursive: true, force: true });
   }
 });
+
+
+test('v4 recovery marks a prior-boot journal UNCERTAIN and preserves all evidence', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-cross-boot-'));
+  const journalPath = path.join(root, 're-store-transaction.json');
+  const directory = addon.openTrusted(root);
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(directory, (phase) => {
+      if (phase === 'after_intent_durable') throw new Error('simulated_crash_after_durable_intent');
+    });
+    assert.throws(() => coordinator.commit([
+      { name: 'cross-boot-target.json', bytes: Buffer.from('{"must_not_replay":true}') },
+    ]), /simulated_crash_after_durable_intent/);
+    const journal = JSON.parse(fs.readFileSync(journalPath, 'utf8')) as Record<string, unknown>;
+    assert.equal(journal.format_version, 4);
+    assert.match(String(journal.boot_id), /^[a-f0-9-]{36}$/);
+    journal.boot_id = '00000000-0000-4000-8000-000000000000';
+    const { journal_sha256: _discarded, ...body } = journal;
+    journal.journal_sha256 = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex');
+    fs.writeFileSync(journalPath, JSON.stringify(journal), { mode: 0o600 });
+    directory.close();
+
+    const recoveryDirectory = addon.openTrusted(root);
+    try {
+      assert.throws(
+        () => new NativeStoreTransactionCoordinator(recoveryDirectory).recover(),
+        (error: unknown) => Boolean(error && typeof error === 'object' &&
+          (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
+          String((error as Error).message).includes('different kernel boot')),
+      );
+      assert.equal(fs.existsSync(journalPath), true, 'cross-boot journal must remain preserved');
+      assert.equal(fs.existsSync(path.join(root, 'cross-boot-target.json')), false,
+        'cross-boot recovery must not publish the staged target');
+      assert.ok(fs.readdirSync(root).some(name => name.startsWith('.re-store-stage-')),
+        'staged evidence must remain available for Owner-directed reconciliation');
+    } finally {
+      recoveryDirectory.close();
+    }
+  } finally {
+    try { directory.close(); } catch { /* already closed before fresh-process recovery */ }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('legacy format-2 transaction journal is preserved and never replayed automatically', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-legacy-v2-journal-'));
+  const journalPath = path.join(root, 're-store-transaction.json');
+  const legacyJournal = Buffer.from(JSON.stringify({ format_version: 2, transaction_id: 'legacy-v2' }));
+  fs.writeFileSync(journalPath, legacyJournal, { mode: 0o600 });
+  const directory = addon.openTrusted(root);
+  try {
+    assert.throws(
+      () => new NativeStoreTransactionCoordinator(directory).recover(),
+      (error: unknown) => Boolean(error && typeof error === 'object' &&
+        (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
+        String((error as Error).message).includes('Legacy transaction journal')),
+    );
+    assert.deepEqual(fs.readFileSync(journalPath), legacyJournal);
+  } finally {
+    directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('legacy format-3 transaction journal is preserved and never replayed automatically', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-legacy-v3-journal-'));
+  const journalPath = path.join(root, 're-store-transaction.json');
+  const legacyJournal = Buffer.from(JSON.stringify({ format_version: 3, transaction_id: 'legacy-v3' }));
+  fs.writeFileSync(journalPath, legacyJournal, { mode: 0o600 });
+  const directory = addon.openTrusted(root);
+  try {
+    assert.throws(
+      () => new NativeStoreTransactionCoordinator(directory).recover(),
+      (error: unknown) => Boolean(error && typeof error === 'object' &&
+        (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
+        String((error as Error).message).includes('Legacy transaction journal')),
+    );
+    assert.deepEqual(fs.readFileSync(journalPath), legacyJournal);
+  } finally {
+    directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+function unavailableBootIdentityReader(): () => string {
+  return () => {
+    const error = new Error('simulated_boot_identity_unavailable') as NodeJS.ErrnoException;
+    error.code = 'ENOENT';
+    throw error;
+  };
+}
+
+function malformedBootIdentityReader(): () => string {
+  return () => 'not-a-kernel-boot-uuid';
+}
+
+for (const scenario of [
+  { label: 'unavailable', reader: unavailableBootIdentityReader },
+  { label: 'malformed', reader: malformedBootIdentityReader },
+]) {
+  test(`commit fails closed when kernel boot identity is ${scenario.label} before staging or durable intent`, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-boot-identity-commit-'));
+    const directory = addon.openTrusted(root);
+    try {
+      const coordinator = new NativeStoreTransactionCoordinator(
+        directory,
+        undefined,
+        {},
+        scenario.reader(),
+      );
+      assert.throws(
+        () => coordinator.commit([
+          { name: 'boot-identity-target.json', bytes: Buffer.from('must-not-publish') },
+        ]),
+        (error: unknown) => Boolean(error && typeof error === 'object' &&
+          (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
+          String((error as Error).message).includes('Kernel boot identity')),
+      );
+      assert.deepEqual(fs.readdirSync(root), [],
+        'boot identity failure must occur before stage or journal creation');
+      assert.equal(fs.existsSync(path.join(root, 'boot-identity-target.json')), false,
+        'boot identity failure must not publish a destination');
+    } finally {
+      directory.close();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test(`recovery fails closed when kernel boot identity is ${scenario.label} and preserves all evidence`, () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-boot-identity-recovery-'));
+    const journalPath = path.join(root, 're-store-transaction.json');
+    const directory = addon.openTrusted(root);
+    try {
+      const interrupted = new NativeStoreTransactionCoordinator(directory, (phase) => {
+        if (phase === 'after_intent_durable') throw new Error('simulated_crash_after_durable_intent');
+      });
+      assert.throws(() => interrupted.commit([
+        { name: 'boot-identity-recovery-target.json', bytes: Buffer.from('must-not-publish') },
+      ]), /simulated_crash_after_durable_intent/);
+      const journalBefore = fs.readFileSync(journalPath);
+      const stagesBefore = fs.readdirSync(root)
+        .filter(name => name.startsWith('.re-store-stage-'))
+        .sort()
+        .map(name => [name, fs.readFileSync(path.join(root, name)).toString('base64')]);
+      assert.ok(stagesBefore.length > 0, 'fixture must contain staged transaction evidence');
+      directory.close();
+
+      const recoveryDirectory = addon.openTrusted(root);
+      try {
+        assert.throws(
+          () => new NativeStoreTransactionCoordinator(
+            recoveryDirectory,
+            undefined,
+            {},
+            scenario.reader(),
+          ).recover(),
+          (error: unknown) => Boolean(error && typeof error === 'object' &&
+            (error as NodeJS.ErrnoException).code === 'UNCERTAIN' &&
+            String((error as Error).message).includes('Kernel boot identity')),
+        );
+        assert.deepEqual(fs.readFileSync(journalPath), journalBefore,
+          'uncertain recovery must preserve the exact durable journal bytes');
+        const stagesAfter = fs.readdirSync(root)
+          .filter(name => name.startsWith('.re-store-stage-'))
+          .sort()
+          .map(name => [name, fs.readFileSync(path.join(root, name)).toString('base64')]);
+        assert.deepEqual(stagesAfter, stagesBefore,
+          'uncertain recovery must preserve every staged evidence file byte-for-byte');
+        assert.equal(fs.existsSync(path.join(root, 'boot-identity-recovery-target.json')), false,
+          'uncertain recovery must not publish any destination');
+      } finally {
+        recoveryDirectory.close();
+      }
+    } finally {
+      try { directory.close(); } catch { /* closed before recovery */ }
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+}

@@ -31,8 +31,9 @@
 #ifndef SYS_statx
 #error "Linux statx is required for mount-boundary identity; no pathname fallback is permitted"
 #endif
-#ifndef STATX_MNT_ID
-#error "Linux STATX_MNT_ID headers are required for mount-boundary identity"
+#ifndef STATX_MNT_ID_UNIQUE
+/* Linux UAPI value; older headers may omit it. Older kernels still fail closed at runtime. */
+#define STATX_MNT_ID_UNIQUE 0x00004000U
 #endif
 
 static int fd_mount_id(int fd, uint64_t *mount_id) {
@@ -40,13 +41,13 @@ static int fd_mount_id(int fd, uint64_t *mount_id) {
   struct statx metadata;
   memset(&metadata, 0, sizeof(metadata));
   long result;
-  do { result = syscall(SYS_statx, fd, "", AT_EMPTY_PATH, STATX_MNT_ID, &metadata); }
+  do { result = syscall(SYS_statx, fd, "", AT_EMPTY_PATH, STATX_MNT_ID_UNIQUE, &metadata); }
   while (result != 0 && errno == EINTR);
   if (result != 0) {
     if (errno == ENOSYS || errno == EINVAL || errno == EOPNOTSUPP || errno == EPERM) return ENOTSUP;
     return errno;
   }
-  if ((metadata.stx_mask & STATX_MNT_ID) == 0) return ENOTSUP;
+  if ((metadata.stx_mask & STATX_MNT_ID_UNIQUE) == 0) return ENOTSUP;
   *mount_id = metadata.stx_mnt_id;
   return 0;
 }

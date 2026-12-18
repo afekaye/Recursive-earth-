@@ -340,3 +340,7 @@ sudo -u "$service_user" -- "$install_dir/native/native_state_lock_systemd_test" 
 sudo systemctl reset-failed "$lock_holder_unit" >/dev/null 2>&1 || true
 echo "PASS: real systemd KillMode=control-group escalates against SIGTERM-ignoring lock grandchild; successor acquisition succeeds only after cgroup teardown."
 echo "PASS: real systemd dedicated service UID, socket activation, 0660 group ACL, service hardening, peer UID rejection and stop/restart replay."
+
+# The systemd qualification container is launched --privileged. Run the real
+# bind-mount plus unmount/remount test as root and fail if capability is absent.
+sudo env REQUIRE_BIND_MOUNT=1 NATIVE_DIRFD_ADDON="$install_dir/native/native_dirfd_capability.node" node tests/native/native_dirfd_capability_node_test.cjs
