@@ -407,17 +407,14 @@ int re_dir_open_read_archive(re_dir *parent, const char *name, const re_archive_
   return rc;
 }
 
-static double stat_mtime_ms(const struct stat *st) {
-  return (double)st->st_mtim.tv_sec * 1000.0 + (double)st->st_mtim.tv_nsec / 1000000.0;
-}
-static double stat_ctime_ms(const struct stat *st) {
-  return (double)st->st_ctim.tv_sec * 1000.0 + (double)st->st_ctim.tv_nsec / 1000000.0;
-}
 static int stat_matches_identity(const struct stat *st, const re_entry_identity *expected) {
   return expected && (uint64_t)st->st_dev == expected->dev &&
     (uint64_t)st->st_ino == expected->ino && (int64_t)st->st_size == expected->size &&
     (uint32_t)st->st_mode == expected->mode &&
-    stat_mtime_ms(st) == expected->mtime_ms && stat_ctime_ms(st) == expected->ctime_ms;
+    (int64_t)st->st_mtim.tv_sec == expected->mtime_sec &&
+    (uint32_t)st->st_mtim.tv_nsec == expected->mtime_nsec &&
+    (int64_t)st->st_ctim.tv_sec == expected->ctime_sec &&
+    (uint32_t)st->st_ctim.tv_nsec == expected->ctime_nsec;
 }
 int re_dir_assert_child_identity(re_dir *parent, const char *name, re_dir *pinned_child) {
   if (!valid_name(name) || !pinned_child) return EINVAL;
