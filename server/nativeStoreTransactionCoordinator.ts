@@ -66,16 +66,19 @@ export class NativeStoreTransactionError extends Error {
   }
 }
 
-function currentBootId(): string {
+type BootIdentityReader = () => string;
+
+function currentBootId(readBootIdentity: BootIdentityReader = () =>
+  readFileSync('/proc/sys/kernel/random/boot_id', 'utf8')): string {
   try {
-    const bootId = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim().toLowerCase();
+    const bootId = readBootIdentity().trim().toLowerCase();
     if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(bootId)) {
       throw new Error('boot_id_format_invalid');
     }
     return bootId;
   } catch (error) {
     throw new NativeStoreTransactionError(
-      'Kernel boot identity is unavailable; transaction commit/recovery is uncertain and must fail closed',
+      'Kernel boot identity is unavailable or malformed; transaction commit/recovery is uncertain and must fail closed',
       'UNCERTAIN',
       { cause: error },
     );
@@ -222,6 +225,8 @@ export class NativeStoreTransactionCoordinator {
     private readonly directory: NativeReceiptDirectoryCapability,
     private readonly onPhase?: (phase: NativeStoreTransactionPhase, index?: number) => void,
     targetDirectories: Record<string, NativeReceiptDirectoryCapability> = {},
+    private readonly bootIdentityReader: BootIdentityReader = () =>
+      readFileSync('/proc/sys/kernel/random/boot_id', 'utf8'),
   ) {
     this.targetDirectories = { store: directory, ...targetDirectories };
   }
@@ -334,7 +339,7 @@ export class NativeStoreTransactionCoordinator {
       }
       // Establish boot continuity before creating any stage or durable intent.
       // Missing kernel boot identity is a hard fail-closed condition.
-      const bootId = currentBootId();
+      const bootId = currentBootId(this.bootIdentityReader);
       // All staged files live in the journal directory. Reject a target on a
       // different device or mount before creating stages or publishing intent.
       this.assertPublicationDevices(pendingEntries);
@@ -483,7 +488,7 @@ export class NativeStoreTransactionCoordinator {
       throw new NativeStoreTransactionError('Store transaction journal JSON is corrupt; evidence was preserved', 'CORRUPT');
     }
     const journal = validateJournal(parsed);
-    if (journal.boot_id !== currentBootId()) {
+    if (journal.boot_id !== currentBootId(this.bootIdentityReader)) {
       throw new NativeStoreTransactionError('Transaction journal belongs to a different kernel boot; recovery is UNCERTAIN and all evidence is preserved', 'UNCERTAIN');
     }
     this.assertJournalDirectoryIdentities(journal);
