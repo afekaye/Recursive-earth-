@@ -123,7 +123,6 @@ import {
   archiveOverflowAuditEntries,
   atomicWriteFile,
   buildBackupImportDiff,
-  cleanupAbandonedStagingDirs,
   createBackupBundle,
   createEncryptedBackupBundle,
   decryptAndVerifyEncryptedBackupInIsolation,
@@ -10082,11 +10081,6 @@ export class RecursiveEarthStore {
     const activeStageDirs = new Set(
       Array.from(this.stagedEncryptedImports.values()).map((entry) => path.resolve(entry.stagedDir))
     );
-    cleanupAbandonedStagingDirs({
-      stagingRootDir: this.importStagingDir,
-      activeStageDirs,
-      maxAgeMs: 15 * 60 * 1000,
-    });
   }
 
   public exportEncryptedBackup(
