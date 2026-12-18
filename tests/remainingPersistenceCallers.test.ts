@@ -1350,23 +1350,36 @@ test('PERSIST-ROLLBACK-UNCERTAIN: failed rollback durability blocks every subseq
 });
 
 
-test('store startup preserves pre-existing encrypted-import staging directories', () => {
+test('store startup and expiry scans preserve staging directories not owned by this process', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-startup-stage-preservation-'));
   const backupRoot = path.join(root, 'backups');
   const stagingRoot = path.join(backupRoot, 'staging');
-  const activeStage = path.join(stagingRoot, 're-import-stage-owned-by-another-process');
-  const markerPath = path.join(activeStage, 'payload.marker');
-  fs.mkdirSync(activeStage, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(markerPath, 'preserve-until-cross-process-lease-recovery');
+  const startupStage = path.join(stagingRoot, 're-import-stage-startup-owner');
+  const startupMarker = path.join(startupStage, 'payload.marker');
+  fs.mkdirSync(startupStage, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(startupMarker, 'preserve-startup-stage');
   try {
-    new RecursiveEarthStore({
+    const store = new RecursiveEarthStore({
       dataFile: path.join(root, '.recursive-earth-state.json'),
       backupRoot,
     });
     assert.equal(
-      fs.readFileSync(markerPath, 'utf8'),
-      'preserve-until-cross-process-lease-recovery',
+      fs.readFileSync(startupMarker, 'utf8'),
+      'preserve-startup-stage',
       'startup must not delete a staging directory that may be active in another process',
+    );
+
+    const expiryStage = path.join(stagingRoot, 're-import-stage-expiry-owner');
+    const expiryMarker = path.join(expiryStage, 'payload.marker');
+    fs.mkdirSync(expiryStage, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(expiryMarker, 'preserve-expiry-scan-stage');
+    const old = new Date(Date.now() - 30 * 60 * 1000);
+    fs.utimesSync(expiryStage, old, old);
+    (store as unknown as { pruneExpiredStagedImports(): void }).pruneExpiredStagedImports();
+    assert.equal(
+      fs.readFileSync(expiryMarker, 'utf8'),
+      'preserve-expiry-scan-stage',
+      'process-local expiry pruning must not sweep staging directories owned by other processes',
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
