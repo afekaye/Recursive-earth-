@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { readBoundedJsonObject } from "./body.ts";
+import { resolveInternalActorIdentity } from "./identity.ts";
 
 const corsHeaders = {
   "access-control-allow-origin": "*",
@@ -59,12 +60,22 @@ Deno.serve(async (req: Request) => {
         !body.snapshot || typeof body.snapshot !== "object" || Array.isArray(body.snapshot)) {
       return json({ error: "invalid_commit_request" }, 400);
     }
+    const actorIdentityId = await resolveInternalActorIdentity(user.id, async (verifiedAuthUserId) => {
+      const { data, error } = await serviceClient.rpc("resolve_recursive_earth_sync_identity", {
+        p_external_auth_id: verifiedAuthUserId,
+      });
+      return { data, error };
+    });
+    if (!actorIdentityId) {
+      return json({ error: "canonical_identity_mapping_unavailable" }, 503);
+    }
+
     const action = body.expectedRevision === 0 ? "owner_bootstrap" : "sync_commit";
     const { data, error } = await serviceClient.rpc("commit_recursive_earth_recoin_snapshot", {
       p_expected_revision: body.expectedRevision,
       p_mutation_id: body.mutationId,
       p_snapshot: body.snapshot,
-      p_actor_local_id: user.id,
+      p_actor_local_id: actorIdentityId,
       p_actor_email: user.email ?? `user:${user.id}`,
       p_action: action,
     });
