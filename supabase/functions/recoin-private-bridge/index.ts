@@ -1,5 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { readBoundedJsonObject } from "./body.ts";
+import { resolveInternalActorIdentity } from "./identity.ts";
 
 const corsHeaders = {
   "access-control-allow-origin": "*",
@@ -37,16 +39,9 @@ Deno.serve(async (req: Request) => {
   const { data: isOwner, error: ownerError } = await userClient.rpc("is_recursive_earth_owner");
   if (ownerError || isOwner !== true) return json({ error: "owner_authorization_required" }, 403);
 
-  let body: Record<string, unknown>;
-  try {
-    const raw = await req.text();
-    if (raw.length > 10_000_000) return json({ error: "request_too_large" }, 413);
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "invalid_request" }, 400);
-    body = parsed as Record<string, unknown>;
-  } catch {
-    return json({ error: "invalid_json" }, 400);
-  }
+  const parsedBody = await readBoundedJsonObject(req);
+  if (!parsedBody.ok) return json({ error: parsedBody.error }, parsedBody.status);
+  const body = parsedBody.value;
 
   const serviceClient = createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -65,12 +60,22 @@ Deno.serve(async (req: Request) => {
         !body.snapshot || typeof body.snapshot !== "object" || Array.isArray(body.snapshot)) {
       return json({ error: "invalid_commit_request" }, 400);
     }
+    const actorIdentityId = await resolveInternalActorIdentity(user.id, async (verifiedAuthUserId) => {
+      const { data, error } = await serviceClient.rpc("resolve_recursive_earth_sync_identity", {
+        p_external_auth_id: verifiedAuthUserId,
+      });
+      return { data, error };
+    });
+    if (!actorIdentityId) {
+      return json({ error: "canonical_identity_mapping_unavailable" }, 503);
+    }
+
     const action = body.expectedRevision === 0 ? "owner_bootstrap" : "sync_commit";
     const { data, error } = await serviceClient.rpc("commit_recursive_earth_recoin_snapshot", {
       p_expected_revision: body.expectedRevision,
       p_mutation_id: body.mutationId,
       p_snapshot: body.snapshot,
-      p_actor_local_id: user.id,
+      p_actor_local_id: actorIdentityId,
       p_actor_email: user.email ?? `user:${user.id}`,
       p_action: action,
     });
