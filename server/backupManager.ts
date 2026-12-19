@@ -571,7 +571,7 @@ function pruneBackups(backupDir: string, nativeDirectory?: NativeReceiptDirector
   // Native unlink is name-based, not inode-pinned. Preserve every recovery point
   // until a pinned-unlink primitive is available; never risk deleting a swapped entry.
   if (nativeDirectory) return;
-  const manifests = listBackupManifests(backupDir, nativeDirectory);
+  const manifests = listBackupManifests(backupDir);
   const manuals = manifests.filter((m) => m.trigger === 'manual_owner');
   const preOps = manifests.filter((m) => m.trigger !== 'manual_owner');
 
@@ -1103,7 +1103,7 @@ export function recoverStateFromBackups<T>(params: {
     }
   }
 
-  const manifests = listBackupManifests(backupDir);
+  const manifests = listBackupManifests(backupDir, nativeDirectory);
   for (const m of manifests) {
     try {
       const loaded = readVerifiedBackupState(m.id, backupDir, validateState, nativeDirectory);
