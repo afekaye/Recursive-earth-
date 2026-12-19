@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { createBackupBundle, listBackupManifests, listQuarantinedFiles, quarantineCorruptFile, readVerifiedBackupState, recoverStateFromBackups, verifyBackupRestorability } from '../server/backupManager.ts';
+import { archiveOverflowAuditEntries, createBackupBundle, listBackupManifests, listQuarantinedFiles, quarantineCorruptFile, readArchivedAuditEntries, readAuditArchiveSummary, readVerifiedBackupState, recoverStateFromBackups, verifyBackupRestorability } from '../server/backupManager.ts';
 import type { NativeReceiptDirectoryCapability } from '../server/receiptArchive/nativeCapability.ts';
 import {
   NativeBackupCommitUncertainError,
@@ -504,6 +504,49 @@ test('native backup creation and verification never fall back to pathname manife
     else process.env.RECURSIVE_EARTH_DATA_FILE = previousDataFile;
     if (previousBackupRoot === undefined) delete process.env.RECURSIVE_EARTH_BACKUP_ROOT;
     else process.env.RECURSIVE_EARTH_BACKUP_ROOT = previousBackupRoot;
+    f.close();
+  }
+});
+
+
+test('native audit archive status and retrieval use only the retained descriptor and hash consumed bytes', () => {
+  const f = openFixture();
+  try {
+    const missingPath = path.join(f.rootPath, 'nonexistent-audit-archive-path');
+    const entry = {
+      id: 'audit-native-descriptor-1',
+      created_at: '2026-12-19T00:00:00.000Z',
+      actor_id: null,
+      actor_email: 'owner@test.invalid',
+      event_type: 'NATIVE_AUDIT_DESCRIPTOR_TEST',
+      severity: 'info',
+      resource_type: 'test',
+      resource_id: 'descriptor-only',
+      details: 'descriptor-relative audit archive regression',
+    } as never;
+    const prepared = archiveOverflowAuditEntries(missingPath, [entry], {
+      deferPublication: true,
+      nativeDirectory: f.source,
+    });
+    assert.equal(prepared.ok, true, prepared.error);
+    assert.ok(prepared.artifacts?.length);
+    for (const artifact of prepared.artifacts || []) {
+      publishNativeBackupFile(f.source, artifact.name, artifact.bytes);
+    }
+
+    const status = readAuditArchiveSummary(missingPath, 0, null, 500, f.source);
+    assert.equal(status.archived_entries_total, 1);
+    const result = readArchivedAuditEntries(missingPath, 200, f.source);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.entries.map(item => item.id), ['audit-native-descriptor-1']);
+
+    const chunkName = prepared.artifacts!.find(item => item.name.endsWith('.json'))!.name;
+    f.source.unlink(chunkName);
+    publishNativeBackupFile(f.source, chunkName, Buffer.from(JSON.stringify({ entries: [{ id: 'substituted' }] })));
+    const tampered = readArchivedAuditEntries(missingPath, 200, f.source);
+    assert.equal(tampered.entries.length, 0);
+    assert.match(tampered.errors.join(' '), /SHA-256 verification failed/);
+  } finally {
     f.close();
   }
 });

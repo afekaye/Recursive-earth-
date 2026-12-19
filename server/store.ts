@@ -5557,7 +5557,9 @@ export class RecursiveEarthStore {
     return readAuditArchiveSummary(
       this.auditArchiveDir,
       this.state.audit_logs.length,
-      this.lastAuditArchiveError
+      this.lastAuditArchiveError,
+      500,
+      this.nativeAuditArchiveDirectory ?? undefined,
     );
   }
 
@@ -5574,7 +5576,7 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may inspect archived audit logs.' };
     }
-    const readRes = readArchivedAuditEntries(this.auditArchiveDir, limit);
+    const readRes = readArchivedAuditEntries(this.auditArchiveDir, limit, this.nativeAuditArchiveDirectory ?? undefined);
     return {
       ok: true,
       entries: readRes.entries,
