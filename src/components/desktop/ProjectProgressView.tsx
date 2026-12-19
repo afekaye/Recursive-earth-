@@ -1,25 +1,30 @@
 import React from 'react';
 
+const SNAPSHOT_AT = '19 Dec 2026 08:58 WAT';
 const MAIN_SHA = '334de7caccfa906218dd23c9cd58f4ea2849d126';
-const PR230_HEAD = '417bba02e5bcd54410b6a37daa8994d335582ed7';
-const PR233_HEAD = '7b6d2f3c20081c4929ec8761d450c2950949cd20';
-const PR240_HEAD = '0131704216ecdd14e4a7c6607f17d443cd18319f';
-const PR241_HEAD = 'b662bcc86f744354a8684fce74cc57857b77c6c8';
-const PR242_HEAD = '48391a5e52183398a32fa53bb0a6534e05487494';
+const PR272_HEAD = 'edd0519a2510fe8f24874eb58a0d41d85110f190';
+const PR274_HEAD = '197e9bd5905ff8cab0a709c94a9f2aaffccf4f32';
+const PR275_HEAD = '68706b84056d9acda5e20498b8e1b62cfc11da47';
+const PR285_HEAD = 'c36f997ebebc02d705308535f9448461b69b8ddf';
+const PR286_HEAD = 'e0ad73ff4b45dbeb1b154e4bfe39613bfb009daa';
+const PR287_HEAD = 'e826486beea3320d67aa4a174deafc028ad8c622';
+const PR288_HEAD = '810f4a702b1bfe227ce6f3c707aabb9ce33c28e5';
+const PR289_HEAD = 'f100ae7255375bad9162e2d15610ca987227ac26';
+const BRIDGE_SHA = '401e1f1ec8c339f92ce56c637a4bb5da2ddb4eb604c1d428c339c8d8ec5ba574';
 
 export const ProjectProgressView: React.FC = () => (
   <main className="space-y-5 p-4 text-slate-100 sm:p-6">
     <header className="rounded-xl border border-cyan-500/20 bg-slate-950/80 p-5">
-      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Owner control centre · historical evidence snapshot · refreshed 17 Dec 2026 11:46 WAT · read-only</p>
+      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-cyan-300">Owner control centre · historical evidence snapshot · {SNAPSHOT_AT} · read-only</p>
       <h1 className="mt-2 text-2xl font-semibold">Recursive Earth — Project Progress &amp; Completion</h1>
       <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
-        Static historical snapshot, not a live dashboard. It distinguishes accepted evidence from provisional estimates, drafts and outstanding qualification. It does not poll GitHub, Supabase or external workspaces. Every repository SHA below is a point-in-time reference as of 17 Dec 2026 11:46 WAT and must be rechecked before decisions.
+        Static, timestamped evidence snapshot—not live polling. Repository and provider records must be rechecked before merge, release, permission or production decisions. Audit activity and draft PRs are not counted as completed development.
       </p>
     </header>
 
     <section className="grid gap-3 sm:grid-cols-2">
       <article className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-        <p className="text-xs text-slate-400">Canonically accepted cycles</p>
+        <p className="text-xs text-slate-400">Canonically accepted verification cycles</p>
         <p className="mt-1 text-3xl font-semibold tabular-nums">162 <span className="text-lg text-slate-400">/ 500</span></p>
         <div
           className="mt-3 h-2 overflow-hidden rounded-full bg-slate-800"
@@ -31,55 +36,68 @@ export const ProjectProgressView: React.FC = () => (
         >
           <div className="h-full rounded-full bg-cyan-400" style={{ width: '32.4%' }} />
         </div>
-        <p className="mt-2 text-xs text-slate-400">32.4% of the 500-cycle acceptance target. 162 is the count of accepted cycles; 219 is the highest accepted cycle number. These are different measures; gaps are not counted as accepted work. This is not overall project completion.</p>
+        <p className="mt-2 text-xs text-slate-400">32.4% of the 500-cycle acceptance target. 162 is the accepted count; 219 is the highest accepted numbered cycle. These are different measures. No new cycles have been accepted at this checkpoint. This is not overall app completion.</p>
       </article>
       <article className="rounded-xl border border-amber-500/20 bg-slate-900/70 p-4">
-        <p className="text-xs text-slate-400">Overall development estimate</p>
-        <p className="mt-1 text-3xl font-semibold tabular-nums">45%</p>
-        <p className="mt-2 text-xs leading-5 text-amber-200">Provisional, last reported estimate; not freshly audited and not a verified completion percentage.</p>
+        <p className="text-xs text-slate-400">Whole-platform development</p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums text-amber-200">NOT MEASURED</p>
+        <p className="mt-2 text-xs leading-5 text-slate-300">No defensible end-to-end completion percentage is available. A previously reported provisional estimate is withdrawn because it was not freshly audited.</p>
       </article>
     </section>
 
     <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-      <h2 className="text-sm font-semibold">Repository evidence</h2>
+      <h2 className="text-sm font-semibold">Repository checkpoint</h2>
       <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
-        <div><dt className="text-slate-400">Main baseline</dt><dd className="mt-1 break-all font-mono text-slate-200">{MAIN_SHA}</dd></div>
-        <div><dt className="text-slate-400">Agent 1 PR #230 head · historical snapshot SHA as of 17 Dec 2026 11:46 WAT</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR230_HEAD}</dd></div>
-        <div><dt className="text-slate-400">PR #230</dt><dd className="mt-1 text-amber-200">Open · Draft · Unmerged</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/230" target="_blank" rel="noreferrer">Review current PR evidence</a></dd></div>
-        <div><dt className="text-slate-400">Agent 2 PR #233 head · historical snapshot SHA as of 17 Dec 2026 11:46 WAT</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR233_HEAD}</dd><dd className="text-emerald-300">Open · Draft · Unmerged · exact-head app 4/4 + native/systemd 2/2 passed</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/233" target="_blank" rel="noreferrer">Review PR #233</a></dd></div>
-        <div><dt className="text-slate-400">PR #240 · store rollback fault injection · historical snapshot SHA as of 17 Dec 2026 11:46 WAT</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR240_HEAD}</dd><dd className="text-emerald-300">Open · Draft · Unmerged · app 4/4 + native/systemd 2/2 passed · 382 tests passed in prior exact-head run</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/240" target="_blank" rel="noreferrer">Review PR #240</a></dd></div>
-        <div><dt className="text-slate-400">PR #241 · project ZIP descriptor pin · historical snapshot SHA as of 17 Dec 2026 11:46 WAT</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR241_HEAD}</dd><dd className="text-emerald-300">Open · Draft · Unmerged · app 4/4 + native/systemd 2/2 passed in prior exact-head run</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/241" target="_blank" rel="noreferrer">Review PR #241</a></dd></div>
-        <div><dt className="text-slate-400">PR #242 · adapter contract transplant · historical snapshot SHA as of 17 Dec 2026 11:46 WAT</dt><dd className="mt-1 break-all font-mono text-slate-200">{PR242_HEAD}</dd><dd className="text-amber-200">Open · Draft · Unmerged · app CI 4/4 passed in prior exact-head run · prototype only</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/242" target="_blank" rel="noreferrer">Review PR #242</a></dd></div>
-        <div><dt className="text-slate-400">PR #127</dt><dd className="mt-1 text-amber-200">Open · Draft · Unmerged · stale branch under reconciliation</dd><dd><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/127" target="_blank" rel="noreferrer">Review dashboard source PR</a></dd></div>
+        <div><dt className="text-slate-400">Default branch baseline</dt><dd className="mt-1 break-all font-mono text-slate-200">{MAIN_SHA}</dd></div>
+        <div><dt className="text-slate-400">Accepted-cycle ledger</dt><dd className="mt-1 text-slate-200">162 / 500 · 32.4%</dd><dd className="text-slate-400">Last accepted numbered cycle: 219 · new accepted cycles: 0</dd></div>
+        <div><dt className="text-slate-400">Open findings</dt><dd className="mt-1 text-amber-200">F-001–F-014 and RE-015–RE-027 remain OPEN</dd></div>
+        <div><dt className="text-slate-400">Independent Agent 2 verification</dt><dd className="mt-1 text-amber-200">OUTSTANDING</dd></div>
       </dl>
     </section>
 
-    <section className="rounded-xl border border-amber-500/20 bg-slate-900/70 p-4">
-      <h2 className="text-sm font-semibold">Base reconciliation status</h2>
+    <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+      <h2 className="text-sm font-semibold">Active Agent 1 and Agent 2 workstreams</h2>
+      <p className="mt-2 text-xs leading-5 text-slate-400">All listed PRs were rechecked as OPEN / DRAFT / UNMERGED at this snapshot. The native transaction PRs are stacked dependencies; do not merge a child independently of its reviewed base.</p>
       <ul className="mt-3 list-disc space-y-2 pl-5 text-xs leading-5 text-slate-300">
-        <li>PR #240 and #241 still derive from the older #233 base SHA 7834d34; current #233 head is 7b6d2f3. GitHub compare confirms both branches diverged from the old common base and require controlled replay, not a metadata-only refresh.</li>
-        <li>PR #242 still derives from the older #230 base SHA 76f66bc; current #230 head is 417bba0. Its eight-file patch needs overlap review and controlled replay.</li>
-        <li>All three remain open/draft/unmerged. Existing branch histories must not be force-reset or overwritten during reconciliation.</li>
+        <li><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/272" target="_blank" rel="noreferrer">PR #272 — live RECOIN bridge source capture</a> · head <code>{PR272_HEAD}</code>.</li>
+        <li><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/274" target="_blank" rel="noreferrer">PR #274 — Agent 1 Owner approval journal transition</a> · head <code>{PR274_HEAD}</code>.</li>
+        <li><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/275" target="_blank" rel="noreferrer">PR #275 — Agent 1 native descriptor journal integration</a> · head <code>{PR275_HEAD}</code>.</li>
+        <li><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/285" target="_blank" rel="noreferrer">PR #285 — cross-device transaction preflight</a> · head <code>{PR285_HEAD}</code>.</li>
+        <li><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/286" target="_blank" rel="noreferrer">PR #286 — mount-bound transaction identity</a> · head <code>{PR286_HEAD}</code>.</li>
+        <li><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/287" target="_blank" rel="noreferrer">PR #287 — unique mount and boot identity</a> · head <code>{PR287_HEAD}</code>.</li>
+        <li><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/288" target="_blank" rel="noreferrer">PR #288 — staged import preservation</a> · head <code>{PR288_HEAD}</code>.</li>
+        <li><a className="text-cyan-300 hover:underline" href="https://github.com/afekaye/Recursive-earth-/pull/289" target="_blank" rel="noreferrer">PR #289 — exact nanosecond native identity</a> · head <code>{PR289_HEAD}</code>. Exact-head application CI passed 4/4 jobs and native/systemd CI passed 2/2 jobs (runs 50250579723 and 50250579810); independent review is still outstanding.</li>
       </ul>
     </section>
 
     <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-      <h2 className="text-sm font-semibold">Outstanding qualification gates</h2>
+      <h2 className="text-sm font-semibold">Supabase integration snapshot</h2>
+      <dl className="mt-3 grid gap-3 text-xs sm:grid-cols-2">
+        <div><dt className="text-slate-400">Project</dt><dd className="mt-1 text-slate-200">Recursive app · ACTIVE_HEALTHY · PostgreSQL 17.12</dd></div>
+        <div><dt className="text-slate-400">Public table RLS</dt><dd className="mt-1 text-slate-200">40 / 40 tables enabled</dd></div>
+        <div><dt className="text-slate-400">Private RECOIN tables</dt><dd className="mt-1 text-slate-200">2 / 2 RLS enabled; no policies; preserve private schema boundary</dd></div>
+        <div><dt className="text-slate-400">Health checks</dt><dd className="mt-1 text-emerald-300">No current health issues reported</dd></div>
+        <div><dt className="text-slate-400">Security review queue</dt><dd className="mt-1 text-amber-200">Leaked-password protection disabled; four authenticated-callable SECURITY DEFINER functions require intent/grant review</dd></div>
+        <div><dt className="text-slate-400">Performance review queue</dt><dd className="mt-1 text-amber-200">51 unindexed foreign keys; 13 unused indexes (advisory only)</dd></div>
+      </dl>
+      <p className="mt-3 text-xs leading-5 text-slate-400">Live Edge Function <code>recoin-private-bridge</code> is ACTIVE v2 with JWT verification. Source digest: <code>{BRIDGE_SHA}</code>. Request-body buffering before size rejection and wildcard CORS remain review findings. No migration, RLS, Auth, Edge Function, data or RECOIN changes were made.</p>
+    </section>
+
+    <section className="rounded-xl border border-amber-500/20 bg-slate-900/70 p-4">
+      <h2 className="text-sm font-semibold">Outstanding completion and safety gates</h2>
       <ul className="mt-3 list-disc space-y-2 pl-5 text-xs leading-5 text-slate-300">
-        <li>Independent security review of completion-agent lifecycle, Owner approval and worker identity/revocation.</li>
-        <li>Production-grade durable transaction adapter, audit outbox and anti-rollback qualification; PR #242 is contract-only and remains a prototype.</li>
-        <li>Worker authentication, credential lifecycle, revocation fencing and side-effect isolation.</li>
-        <li>Journal lock pathname races; native lock helper is test-only and Linux-qualified, not connected to the completion journal. macOS and Windows remain unqualified.</li>
-        <li>Project ZIP parent-directory traversal race; PR #241 protects the final path component only and fails closed without O_NOFOLLOW.</li>
-        <li>Owner-authenticated approval persistence and step-up authorization remain design-only.</li>
-        <li>Store-wide supervisor/writer-gate integration remains design/test-only; PR #240 qualifies selected rollback fault scenarios, not every writer.</li>
-        <li>Fresh exact-head CI for each proposed PR revision; CI does not replace independent review.</li>
-        <li>Dashboard data refresh and evidence provenance before any snapshot is treated as current.</li>
+        <li>RE-NAT-PUB-001: the native publication check-to-rename interval remains unclosed; current tests do not deterministically replace the source name inside that interval.</li>
+        <li>RE-LOCK-002: prove one shared transaction authority and global lock order across every writer and restore path.</li>
+        <li>RE-AUTH-003: prove durable, one-use Owner proof reservation and consumption; pending or unknown proof is never approval.</li>
+        <li>LOCK-06: connect the writer gate to the real service supervisor and signal-driven shutdown/drain; production lifecycle qualification is outstanding.</li>
+        <li>Restore and backup: finish descriptor-relative enumeration, displaced-archive retrieval/verification and non-destructive recovery reconciliation.</li>
+        <li>RECOIN/Supabase: resolve the missing identity resolver contract, bridge body-size/CORS findings and caller-to-function integration before any production migration or redeployment.</li>
+        <li>Obtain independent security review and exact-head CI for every integration candidate. CI success alone does not authorize merge or deployment.</li>
       </ul>
     </section>
 
     <footer className="border-t border-slate-800 pt-3 text-[11px] leading-5 text-slate-400">
-      Snapshot owner: Recursive Earth Agent 1 continuation. Historical snapshot refreshed 17 Dec 2026 11:46 WAT. Values are static, are not live provider data, and must be rechecked before decisions. PR #234 and PR #239 were closed as superseded by PR #242 and PR #241 respectively; neither was merged. Re-check linked repository records before making release, merge or production decisions.
+      Snapshot refreshed {SNAPSHOT_AT}. Static evidence only; not a live provider dashboard. Preserve PR heads and histories. No merge, rebase, force-push, production deployment, database mutation, permission change, protected-data mutation or RECOIN transaction is implied by this snapshot.
     </footer>
   </main>
 );
