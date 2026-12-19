@@ -2317,7 +2317,7 @@ export function readArchivedAuditEntries(
     for (const meta of newestFirstChunks) {
       if (entries.length >= limit) break;
       const safeName = typeof meta.filename === 'string' ? path.basename(meta.filename) : '';
-      if (!safeName || safeName !== meta.filename || !/^audit_chunk_[A-Za-z0-9_-]+\\.json$/.test(safeName)) {
+      if (!safeName || safeName !== meta.filename || !/^audit_chunk_[A-Za-z0-9_-]+\.json$/.test(safeName)) {
         errors.push(`Invalid audit archive chunk name ${String(meta.filename)}.`);
         continue;
       }
