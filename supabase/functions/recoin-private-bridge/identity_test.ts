@@ -36,7 +36,7 @@ Deno.test("fails closed when the identity RPC reports an error", async () => {
 });
 
 Deno.test("fails closed when the RPC returns a non-UUID or wrong shape", async () => {
-  for (const data of [null, 7, {}, authId, "not-a-uuid"]) {
+  for (const data of [null, 7, {}, "not-a-uuid"]) {
     const result = await resolveInternalActorIdentity(authId, async () => ({
       data,
       error: null,
@@ -50,4 +50,12 @@ Deno.test("fails closed when the identity RPC throws", async () => {
     throw new Error("synthetic network failure");
   });
   assert(result === null, "expected thrown resolver failure to fail closed");
+});
+
+Deno.test("accepts an Auth UUID returned by the authoritative resolver", async () => {
+  const result = await resolveInternalActorIdentity(authId, async () => ({
+    data: authId,
+    error: null,
+  }));
+  assert(result === authId, "the resolver result is authoritative even when UUIDs coincide");
 });
