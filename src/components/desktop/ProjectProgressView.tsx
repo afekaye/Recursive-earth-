@@ -41,7 +41,7 @@ export const ProjectProgressView: React.FC = () => (
       <article className="rounded-xl border border-amber-500/20 bg-slate-900/70 p-4">
         <p className="text-xs text-slate-400">Whole-platform development</p>
         <p className="mt-1 text-2xl font-semibold tabular-nums text-amber-200">NOT MEASURED</p>
-        <p className="mt-2 text-xs leading-5 text-slate-300">No defensible end-to-end completion percentage is available. A prior 45% estimate is withdrawn from this snapshot because it was provisional and not freshly audited.</p>
+        <p className="mt-2 text-xs leading-5 text-slate-300">No defensible end-to-end completion percentage is available. A previously reported provisional estimate is withdrawn because it was not freshly audited.</p>
       </article>
     </section>
 
