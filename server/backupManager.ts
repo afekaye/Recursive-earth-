@@ -2247,11 +2247,17 @@ export function readAuditArchiveSummary(
   auditArchiveDir: string,
   activeLogCount: number,
   lastArchiveError: string | null,
-  retentionCeiling = 500
+  retentionCeiling = 500,
+  nativeDirectory?: NativeReceiptDirectoryCapability,
 ): AuditArchiveStatus {
   const indexPath = path.join(auditArchiveDir, 'audit-index.json');
   try {
-    const idx = readAuditArchiveIndex(indexPath);
+    const nativeIndexBytes = nativeDirectory
+      ? readNativeAuditFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
+      : null;
+    const idx = nativeDirectory
+      ? (nativeIndexBytes ? parseAuditArchiveIndexBytes(nativeIndexBytes) : null)
+      : readAuditArchiveIndex(indexPath);
     if (!idx) {
       return {
         archive_dir: auditArchiveDir,
@@ -2288,28 +2294,64 @@ export function readAuditArchiveSummary(
 
 export function readArchivedAuditEntries(
   auditArchiveDir: string,
-  limit = 200
+  limit = 200,
+  nativeDirectory?: NativeReceiptDirectoryCapability,
 ): { entries: AuditLogEntry[]; errors: string[] } {
   const indexPath = path.join(auditArchiveDir, 'audit-index.json');
   const entries: AuditLogEntry[] = [];
   const errors: string[] = [];
 
   try {
-    const idx = readAuditArchiveIndex(indexPath);
+    if (!Number.isSafeInteger(limit) || limit < 0 || limit > 10000) {
+      throw new Error('Audit archive read limit is invalid.');
+    }
+    const nativeIndexBytes = nativeDirectory
+      ? readNativeAuditFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
+      : null;
+    const idx = nativeDirectory
+      ? (nativeIndexBytes ? parseAuditArchiveIndexBytes(nativeIndexBytes) : null)
+      : readAuditArchiveIndex(indexPath);
     if (!idx) return { entries: [], errors: [] };
 
     const newestFirstChunks = [...idx.chunks].reverse();
     for (const meta of newestFirstChunks) {
       if (entries.length >= limit) break;
-      const safeName = path.basename(meta.filename);
+      const safeName = typeof meta.filename === 'string' ? path.basename(meta.filename) : '';
+      if (!safeName || safeName !== meta.filename || !/^audit_chunk_[A-Za-z0-9_-]+\\.json$/.test(safeName)) {
+        errors.push(`Invalid audit archive chunk name ${String(meta.filename)}.`);
+        continue;
+      }
+
+      if (nativeDirectory) {
+        const chunkBytes = readNativeAuditFile(nativeDirectory, safeName, MAX_BACKUP_PLAINTEXT_BYTES);
+        if (!chunkBytes) {
+          errors.push(`Missing audit archive chunk ${safeName}.`);
+          continue;
+        }
+        if (sha256Hex(chunkBytes) !== meta.sha256) {
+          errors.push(`SHA-256 verification failed for audit archive chunk ${safeName}.`);
+          continue;
+        }
+        const payload = JSON.parse(chunkBytes.toString('utf8')) as AuditArchiveChunkPayload;
+        if (!Array.isArray(payload.entries)) {
+          errors.push(`Audit archive chunk ${safeName} has no entries array.`);
+          continue;
+        }
+        for (const item of payload.entries) {
+          entries.push(item);
+          if (entries.length >= limit) break;
+        }
+        continue;
+      }
+
       const chunkPath = path.join(auditArchiveDir, safeName);
-      if (safeName !== meta.filename || !fs.existsSync(chunkPath)) {
-        errors.push(`Missing audit archive chunk ${meta.filename}.`);
+      if (!fs.existsSync(chunkPath)) {
+        errors.push(`Missing audit archive chunk ${safeName}.`);
         continue;
       }
       const actualSha = hashFileSha256Sync(chunkPath);
       if (actualSha !== meta.sha256) {
-        errors.push(`SHA-256 verification failed for audit archive chunk ${meta.filename}.`);
+        errors.push(`SHA-256 verification failed for audit archive chunk ${safeName}.`);
         continue;
       }
       const payload = JSON.parse(fs.readFileSync(chunkPath, 'utf-8')) as AuditArchiveChunkPayload;
