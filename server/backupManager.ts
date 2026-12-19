@@ -1103,7 +1103,7 @@ export function recoverStateFromBackups<T>(params: {
     }
   }
 
-  const manifests = listBackupManifests(backupDir);
+  const manifests = listBackupManifests(backupDir, nativeDirectory);
   for (const m of manifests) {
     try {
       const loaded = readVerifiedBackupState(m.id, backupDir, validateState, nativeDirectory);

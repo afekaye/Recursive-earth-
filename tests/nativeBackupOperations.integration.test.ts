@@ -171,7 +171,8 @@ test('existing backup manager creates, verifies, lists and restores through the 
       backupRoot: path.join(f.rootPath, 'legacy-path-backups'),
     });
     const state = (store as unknown as { state: unknown }).state;
-    const backupDir = path.join(f.rootPath, 'source');
+    const backupDir = path.join(f.rootPath, 'descriptor-only-backups');
+    assert.equal(fs.existsSync(backupDir), false, 'native recovery must not require a pathname directory');
     const manifest = createBackupBundle({
       state,
       trigger: 'manual_owner',
