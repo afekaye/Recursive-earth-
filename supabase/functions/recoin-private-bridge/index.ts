@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { readBoundedJsonObject } from "./body.ts";
 
 const corsHeaders = {
   "access-control-allow-origin": "*",
@@ -17,7 +18,7 @@ Deno.serve(async (req: Request) => {
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
   const authorization = req.headers.get("authorization") ?? "";
-  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  const match = authorization.match(/^Bearer\\s+(.+)$/i);
   if (!match) return json({ error: "unauthorized" }, 401);
   const accessToken = match[1];
 
@@ -37,16 +38,9 @@ Deno.serve(async (req: Request) => {
   const { data: isOwner, error: ownerError } = await userClient.rpc("is_recursive_earth_owner");
   if (ownerError || isOwner !== true) return json({ error: "owner_authorization_required" }, 403);
 
-  let body: Record<string, unknown>;
-  try {
-    const raw = await req.text();
-    if (raw.length > 10_000_000) return json({ error: "request_too_large" }, 413);
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "invalid_request" }, 400);
-    body = parsed as Record<string, unknown>;
-  } catch {
-    return json({ error: "invalid_json" }, 400);
-  }
+  const parsedBody = await readBoundedJsonObject(req);
+  if (!parsedBody.ok) return json({ error: parsedBody.error }, parsedBody.status);
+  const body = parsedBody.value;
 
   const serviceClient = createClient(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
