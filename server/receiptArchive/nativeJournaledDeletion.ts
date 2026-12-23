@@ -7,7 +7,6 @@ import type {
 
 const FORMAT_VERSION = 1;
 const MAX_INTENT_BYTES = 16 * 1024;
-const MAX_FILE_BYTES = 1024 * 1024;
 const INTENT_PREFIX = '.re-delete-intent-';
 const RECEIPT_PREFIX = '.re-delete-receipt-';
 const STAGE_PREFIX = '.re-delete-stage-';
