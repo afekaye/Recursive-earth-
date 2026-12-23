@@ -159,6 +159,7 @@ function validateV2Journal(value: unknown): V2Journal {
     }
     assertComponent(operation.name);
     if (names.has(operation.name) || operation.name === JOURNAL_NAME || operation.name === JOURNAL_V2_NAME ||
+        operation.name.startsWith('.re-store-stage-') ||
         operation.name.startsWith(V2_STAGE_PREFIX) || operation.name.startsWith(V2_TOMBSTONE_PREFIX) ||
         operation.name.startsWith(V2_RECEIPT_PREFIX)) {
       throw new NativeStoreTransactionError('Transaction target names are duplicated or reserved', 'CORRUPT');
@@ -438,7 +439,7 @@ export class NativeStoreTransactionCoordinator {
       this.directory.sync();
       this.onPhase?.('after_targets_synced');
       this.verifyTargets(journalEntries);
-      this.directory.unlink(JOURNAL_NAME);
+      this.removeJournal(JOURNAL_NAME);
       // A process can die after unlink but before the directory fsync. Keep this
       // boundary explicit so fresh-process tests cover the ambiguous durability window.
       this.onPhase?.('after_journal_unlinked_before_sync');
@@ -479,7 +480,11 @@ export class NativeStoreTransactionCoordinator {
     }
     for (const removal of removals) {
       assertComponent(removal.name);
-      if (names.has(removal.name) || removal.expected?.name !== removal.name ||
+      if (!removal || typeof removal !== 'object' || names.has(removal.name) ||
+          removal.expected?.name !== removal.name ||
+          removal.name === JOURNAL_NAME || removal.name === JOURNAL_V2_NAME ||
+          removal.name.startsWith('.re-store-stage-') || removal.name.startsWith(V2_STAGE_PREFIX) ||
+          removal.name.startsWith(V2_TOMBSTONE_PREFIX) || removal.name.startsWith(V2_RECEIPT_PREFIX) ||
           (removal.expected.type !== 'file' && removal.expected.type !== 'directory')) {
         throw new NativeStoreTransactionError('Store transaction v2 removal entry is invalid', 'LIMIT');
       }
@@ -685,6 +690,17 @@ export class NativeStoreTransactionCoordinator {
       }
       return;
     }
+    const receiptStage = `${V2_STAGE_PREFIX}${journal.transaction_id}-receipt-${index}`;
+    const stagedReceipt = readBounded(this.directory, receiptStage, MAX_JOURNAL_BYTES);
+    if (stagedReceipt) {
+      this.validateV2RemovalReceipt(stagedReceipt, journal, operation, index, expectedDigest);
+      if (this.findEntry(operation.name) || this.findEntry(operation.tombstone_name)) {
+        throw new NativeStoreTransactionError('Staged removal receipt exists while its target or tombstone remains', 'UNCERTAIN');
+      }
+      this.publishStage(receiptStage, operation.receipt_name, true);
+      this.directory.sync();
+      return;
+    }
 
     let tombstone = this.findEntry(operation.tombstone_name);
     if (!tombstone) {
@@ -739,7 +755,6 @@ export class NativeStoreTransactionCoordinator {
       outcome: 'removed',
     };
     const receipt = { ...receiptBody, receipt_sha256: sha256(encodeV2Canonical(receiptBody)) };
-    const receiptStage = `${V2_STAGE_PREFIX}${journal.transaction_id}-receipt-${index}`;
     writeStage(this.directory, receiptStage, encodeV2Canonical(receipt));
     this.publishStage(receiptStage, operation.receipt_name, true);
     this.directory.sync();
