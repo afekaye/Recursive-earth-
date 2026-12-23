@@ -30,7 +30,7 @@ test('production Owner proof signer uses Ed25519 and verifies its current key', 
   assert.equal(signer.verify(payload, signature, 'unknown-key'), false);
 });
 
-test('production Owner proof signer retains historical public keys across rotation', () => {
+test('production Owner proof signer retains historical public keys across rotation', async () => {
   const oldPair = generateKeyPairSync('ed25519');
   const nextPair = generateKeyPairSync('ed25519');
   const oldPrivate = oldPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
