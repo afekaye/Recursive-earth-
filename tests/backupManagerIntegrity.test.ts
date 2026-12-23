@@ -4277,7 +4277,7 @@ test('native audit archive chunk and index recover as one coordinator transactio
     const first = archiveOverflowAuditEntries(root, entries, firstDirectory, coordinator);
     assert.equal(first.ok, false);
     assert.ok(first.error?.includes('simulated audit pair crash'));
-    assert.equal(firstDirectory.list().filter(name => /^audit_chunk_.*\\.json$/.test(name)).length, 1);
+    assert.equal(firstDirectory.list().filter(name => /^audit_chunk_.*\.json$/.test(name)).length, 1);
     assert.equal(firstDirectory.list().includes('audit-index.json'), false);
   } finally {
     firstDirectory.close();
