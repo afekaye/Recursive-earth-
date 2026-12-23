@@ -8,21 +8,23 @@ const { spawnSync } = require('node:child_process');
 const addonPath = process.env.NATIVE_DIRFD_ADDON;
 if (!addonPath) throw new Error('NATIVE_DIRFD_ADDON must point to a RE_TESTING addon');
 const native = require(addonPath);
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-crash-boundary-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-directory-crash-boundary-'));
+const tombstone = '.re-tombstone-crash-test';
 const source = String.raw`
-  const fs = require('node:fs');
   const native = require(process.env.NATIVE_DIRFD_ADDON);
   const d = native.openTrusted(process.env.RE_CRASH_ROOT);
   d.lockExclusive();
   try {
     if (process.env.RE_CRASH_OP === 'move') {
-      const f = d.openRead('target');
-      d.movePinnedToTombstone('target', '.re-tombstone-crash-test', f);
-      f.close();
+      const child = d.openChild('target');
+      const outcome = d.moveDirectoryToTombstone('target', '.re-tombstone-crash-test', child);
+      if (outcome !== 'moved') throw new Error('directory move outcome: ' + outcome);
+      child.close();
     } else {
-      const f = d.openRead('.re-tombstone-crash-test');
-      d.unlinkPinnedTombstone('.re-tombstone-crash-test', f);
-      f.close();
+      const child = d.openChild('.re-tombstone-crash-test');
+      const outcome = d.rmdirPinnedTombstone('.re-tombstone-crash-test', child);
+      if (outcome !== 'removed') throw new Error('directory rmdir outcome: ' + outcome);
+      child.close();
     }
   } finally { d.unlock(); d.close(); }
 `;
@@ -33,34 +35,35 @@ function run(op, boundary) {
     env: { ...process.env, NATIVE_DIRFD_ADDON: addonPath, RE_CRASH_ROOT: root,
       RE_CRASH_OP: op, RE_NATIVE_CRASH_AT: boundary },
   });
-  assert.equal(result.status, 197, `${boundary}: expected intentional native crash, got ${result.status}; stderr=${result.stderr}`);
+  assert.equal(result.status, 197,
+    `${boundary}: expected intentional native crash, got ${result.status}; stderr=${result.stderr}`);
+}
+
+function makeTarget() {
+  fs.mkdirSync(path.join(root, 'target'), { mode: 0o700 });
 }
 
 try {
-  const setup = native.openTrusted(root);
-  const staged = setup.createExclusive('target');
-  staged.write(Buffer.from('durable pinned payload'));
-  staged.sync(); staged.close(); setup.sync(); setup.close();
+  fs.chmodSync(root, 0o700);
+  makeTarget();
 
   run('move', 'after_tombstone_rename_before_parent_fsync');
   assert.equal(fs.existsSync(path.join(root, 'target')), false);
-  assert.equal(fs.readFileSync(path.join(root, '.re-tombstone-crash-test'), 'utf8'), 'durable pinned payload');
-  fs.renameSync(path.join(root, '.re-tombstone-crash-test'), path.join(root, 'target'));
+  assert.equal(fs.statSync(path.join(root, tombstone)).isDirectory(), true);
+  fs.renameSync(path.join(root, tombstone), path.join(root, 'target'));
 
   run('move', 'after_tombstone_rename_after_parent_fsync');
   assert.equal(fs.existsSync(path.join(root, 'target')), false);
-  assert.equal(fs.existsSync(path.join(root, '.re-tombstone-crash-test')), true);
+  assert.equal(fs.statSync(path.join(root, tombstone)).isDirectory(), true);
 
-  run('unlink', 'after_tombstone_unlink_before_parent_fsync');
-  assert.equal(fs.existsSync(path.join(root, '.re-tombstone-crash-test')), false);
+  run('rmdir', 'after_tombstone_unlink_before_parent_fsync');
+  assert.equal(fs.existsSync(path.join(root, tombstone)), false);
 
-  const reset = native.openTrusted(root);
-  const again = reset.createExclusive('target');
-  again.write(Buffer.from('second payload')); again.sync(); again.close(); reset.sync(); reset.close();
+  makeTarget();
   run('move', 'after_tombstone_rename_after_parent_fsync');
-  run('unlink', 'after_tombstone_unlink_after_parent_fsync');
-  assert.equal(fs.existsSync(path.join(root, '.re-tombstone-crash-test')), false);
-  process.stdout.write('PASS: native crash hooks terminate at rename/unlink and parent-fsync boundaries\n');
+  run('rmdir', 'after_tombstone_unlink_after_parent_fsync');
+  assert.equal(fs.existsSync(path.join(root, tombstone)), false);
+  process.stdout.write('PASS: native directory rename and pinned rmdir crash hooks terminate before/after parent fsync\n');
 } finally {
   fs.rmSync(root, { recursive: true, force: true });
 }
