@@ -27,11 +27,13 @@ class FakeTree {
     const find=(name:string)=>node.children!.get(name);
     const fileCap=(record:NodeRecord):NativeReceiptFileCapability=>{
       let offset=0;
-      return {assertIdentity(expected){assert.equal(record.metadata.ino64,expected.ino64);},
+      const capability={assertIdentity(expected){assert.equal(record.metadata.ino64,expected.ino64);},
         read(max){const b=Buffer.from(record.bytes!.subarray(offset,offset+max));offset+=b.length;return b;},
         assertUnchanged(){},write(bytes){record.bytes=Buffer.concat([record.bytes!,bytes]);return bytes.length;},
         sync(){},close(){},async readAsync(max){return this.read(max);},async writeAsync(b){return this.write(b);},
         async syncAsync(){},async closeAsync(){}} as NativeReceiptFileCapability;
+      fileCapRef.set(capability as object,record);
+      return capability;
     };
     const api:any={
       assertPrivate(){},lockExclusive(){if(tree.locked)throw Error('busy');tree.locked=true;},
@@ -41,7 +43,7 @@ class FakeTree {
       listEntries(){return [...node.children!.values()].map(x=>({...x.metadata}));},
       openChild(name:string){const child=find(name);if(!child)throw Object.assign(Error('missing'),{code:'ENOENT'});const c=tree.cap(child);(c as any)._node=child;return c;},
       openRead(name:string){const f=find(name);if(!f||!f.bytes)throw Object.assign(Error('missing'),{code:'ENOENT'});return fileCap(f);},
-      assertEntryIdentity(name:string,pinned:any){if(!find(name)||pinned!==fileCapRef.get(pinned)){}},
+      assertEntryIdentity(name:string,pinned:any){if(find(name)!==fileCapRef.get(pinned))throw Object.assign(Error('stale'),{code:'ESTALE'});},
       createExclusive(name:string){if(find(name))throw Error('exists');const f:NodeRecord={metadata:tree.meta(name,tree.next++,'file'),bytes:Buffer.alloc(0)};node.children!.set(name,f);return fileCap(f);},
       publish(stage:string,target:string,noReplace:boolean){if(noReplace&&find(target))throw Error('exists');const f=find(stage);if(!f)throw Error('stage missing');node.children!.delete(stage);f.metadata.name=target;node.children!.set(target,f);},
       moveDirectoryToTombstone(name:string,tomb:string,pinned:any){const f=find(name);if(!f||f!==pinned._node||find(tomb))return 'stale';node.children!.delete(name);f.metadata.name=tomb;f.metadata.ctimeNsec=++tree.tick;node.children!.set(tomb,f);return 'moved';},
