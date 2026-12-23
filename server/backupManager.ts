@@ -1907,7 +1907,7 @@ function validateAuditArchiveEntry(value: unknown, index: number): AuditLogEntry
       !(['allowed', 'denied', 'recorded'] as unknown[]).includes(value.outcome) ||
       typeof value.details !== 'string' ||
       !isArchiveTimestamp(value.created_at)) {
-    throw new Error(\`Audit archive entry \${index} failed structural validation.\`);
+    throw new Error(`Audit archive entry \${index} failed structural validation.`);
   }
   return value as unknown as AuditLogEntry;
 }
@@ -1936,13 +1936,13 @@ function parseAuditArchiveIndexValue(value: unknown): AuditArchiveIndex {
   const chunks: AuditArchiveChunkMeta[] = [];
   for (const [index, candidate] of value.chunks.entries()) {
     if (!isArchiveRecord(candidate)) {
-      throw new Error(\`Audit archive chunk metadata \${index} is not an object.\`);
+      throw new Error(`Audit archive chunk metadata \${index} is not an object.`);
     }
     const meta = candidate;
     if (typeof meta.chunk_id !== 'string' ||
         !/^audit_chunk_[A-Za-z0-9_-]{1,112}$/.test(meta.chunk_id) ||
         typeof meta.filename !== 'string' ||
-        meta.filename !== \`\${meta.chunk_id}.json\` ||
+        meta.filename !== `\${meta.chunk_id}.json` ||
         path.basename(meta.filename) !== meta.filename ||
         !isArchiveTimestamp(meta.created_at) ||
         !Number.isSafeInteger(meta.entry_count) ||
@@ -1953,7 +1953,7 @@ function parseAuditArchiveIndexValue(value: unknown): AuditArchiveIndex {
         !isArchiveTimestamp(meta.oldest_created_at) ||
         !isArchiveTimestamp(meta.newest_created_at) ||
         Date.parse(meta.oldest_created_at) > Date.parse(meta.newest_created_at)) {
-      throw new Error(\`Audit archive chunk metadata \${index} failed structural validation.\`);
+      throw new Error(`Audit archive chunk metadata \${index} failed structural validation.`);
     }
     if (ids.has(meta.chunk_id) || filenames.has(meta.filename)) {
       throw new Error('Audit archive index contains duplicate chunk identifiers or filenames.');
@@ -1985,11 +1985,11 @@ function parseAuditArchiveChunkBytes(raw: Buffer, meta: AuditArchiveChunkMeta): 
       value.created_at !== meta.created_at ||
       !Number.isSafeInteger(value.entry_count) ||
       value.entry_count !== meta.entry_count) {
-    throw new Error(\`Audit archive chunk \${meta.filename} metadata does not match its index entry.\`);
+    throw new Error(`Audit archive chunk \${meta.filename} metadata does not match its index entry.`);
   }
   const entries = validateAuditArchiveEntries(value.entries);
   if (entries.length !== meta.entry_count) {
-    throw new Error(\`Audit archive chunk \${meta.filename} entry count does not match its payload.\`);
+    throw new Error(`Audit archive chunk \${meta.filename} entry count does not match its payload.`);
   }
   let oldest = Number.POSITIVE_INFINITY;
   let newest = Number.NEGATIVE_INFINITY;
@@ -2000,7 +2000,7 @@ function parseAuditArchiveChunkBytes(raw: Buffer, meta: AuditArchiveChunkMeta): 
   }
   if (oldest !== Date.parse(meta.oldest_created_at) ||
       newest !== Date.parse(meta.newest_created_at)) {
-    throw new Error(\`Audit archive chunk \${meta.filename} timestamp bounds do not match its entries.\`);
+    throw new Error(`Audit archive chunk \${meta.filename} timestamp bounds do not match its entries.`);
   }
   return entries;
 }
