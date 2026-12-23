@@ -127,7 +127,7 @@ test("uncertain root tombstone removal preserves the staged directory for reconc
     () => removePinnedDirectoryTree(parent, "stage-root", expected),
     /Pinned root directory cleanup uncertain: stage-root/
   );
-  assert.equal(parentListCalls, 1,
+  assert.equal(parentListCalls, 0,
     "an uncertain native outcome must not be reclassified by checking only the vanished original basename");
   assert.equal(parentUnlocked, true, "the parent namespace lock must be released");
   assert.equal(childClosed, true, "the retained child capability must be closed");
