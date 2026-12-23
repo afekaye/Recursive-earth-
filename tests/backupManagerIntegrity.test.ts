@@ -10,6 +10,8 @@ import {
   createBackupBundle,
   MAX_BACKUP_PLAINTEXT_BYTES,
   readVerifiedBackupState,
+  readArchivedAuditEntries,
+  readAuditArchiveSummary,
   reconcileAtomicWrite,
   sha256Hex,
   verifyBackupRestorability,
@@ -3784,44 +3786,41 @@ test('AT-132: backup archive published before manifest failure remains an orphan
   }
 });
 
-test('AT-133: audit chunk published before index failure is not reconciled by the next batch retry', () => {
+test('AT-133: audit chunk published before index failure remains an orphan across retry', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-audit-index-fault-'));
-  const originalRename = fs.renameSync;
   const entries = [{
     id: 'audit-entry-132',
-    created_at: '2026-12-17T00:00:00.000Z',
-    event_type: 'TEST_ARCHIVE_BOUNDARY',
+    actor_id: 'owner-1',
     actor_email: 'owner@test.invalid',
+    event_type: 'TEST_ARCHIVE_BOUNDARY',
+    severity: 'info',
+    resource_type: 'test',
+    resource_id: null,
+    outcome: 'recorded',
     details: 'isolated archive publication boundary test',
+    created_at: '2026-12-17T00:00:00.000Z',
   }] as never;
   try {
     let injected = false;
-    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
-      if (!injected && path.basename(String(newPath)) === 'audit-index.json') {
+    const first = archiveOverflowAuditEntries(root, entries, undefined, undefined, phase => {
+      if (phase === 'after_chunk_published_before_index' && !injected) {
         injected = true;
-        const error = new Error('Injected audit index publication failure') as NodeJS.ErrnoException;
-        error.code = 'EIO';
-        throw error;
+        throw new Error('Injected audit index publication failure');
       }
-      return originalRename(oldPath, newPath);
-    }) as typeof fs.renameSync;
-
-    const first = archiveOverflowAuditEntries(root, entries);
+    });
     assert.equal(first.ok, false);
     assert.equal(injected, true);
     assert.equal(fs.readdirSync(root).filter(name => /^audit_chunk_.*\.json$/.test(name)).length, 1);
     assert.equal(fs.existsSync(path.join(root, 'audit-index.json')), false);
 
-    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     const retry = archiveOverflowAuditEntries(root, entries);
-    assert.equal(retry.ok, true);
+    assert.equal(retry.ok, true, retry.error);
     assert.equal(retry.newArchivedCount, 1);
     assert.equal(fs.readdirSync(root).filter(name => /^audit_chunk_.*\.json$/.test(name)).length, 2);
     const index = JSON.parse(fs.readFileSync(path.join(root, 'audit-index.json'), 'utf8'));
     assert.equal(index.total_archived_entries, 1);
     assert.equal(index.chunks.length, 1);
   } finally {
-    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -4247,5 +4246,55 @@ test('native backup archive and manifest recover as one shared-coordinator trans
   } finally {
     recoveryDirectory.close();
     fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+test('native audit archive chunk and index recover as one coordinator transaction', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-audit-pair-'));
+  fs.chmodSync(root, 0o700);
+  const addon = loadNativeReceiptDescriptorAddon();
+  const firstDirectory = addon.openTrusted(root);
+  const entries = [{
+    id: 'native-audit-entry-1',
+    actor_id: 'owner-1',
+    actor_email: 'owner@test.invalid',
+    event_type: 'NATIVE_AUDIT_TRANSACTION',
+    severity: 'info',
+    resource_type: 'test',
+    resource_id: null,
+    outcome: 'recorded',
+    details: 'native archive chunk and index transaction',
+    created_at: '2026-12-23T00:00:00.000Z',
+  }] as never;
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(firstDirectory, phase => {
+      if (phase === 'after_target_published') throw new Error('simulated audit pair crash after chunk publication');
+    });
+    const first = archiveOverflowAuditEntries(root, entries, firstDirectory, coordinator);
+    assert.equal(first.ok, false);
+    assert.ok(first.error?.includes('simulated audit pair crash'));
+    const firstNames = firstDirectory.list();
+    const firstChunkCount = firstNames.filter(name => /^audit_chunk_.*\.json$/.test(name)).length;
+    const firstIndexExists = firstNames.includes('audit-index.json');
+    assert.equal(firstChunkCount + Number(firstIndexExists), 1, 'the deterministic first publication is durable, but the pair is incomplete');
+  } finally {
+    firstDirectory.close();
+  }
+
+  const recoveryDirectory = addon.openTrusted(root);
+  try {
+    const recoveryCoordinator = new NativeStoreTransactionCoordinator(recoveryDirectory);
+    recoveryCoordinator.recover();
+    const readback = readArchivedAuditEntries(root, 20, recoveryDirectory);
+    assert.deepEqual(readback.errors, []);
+    assert.equal(readback.entries.length, 1);
+    assert.equal(readback.entries[0].id, 'native-audit-entry-1');
+    const summary = readAuditArchiveSummary(root, 0, null, 500, recoveryDirectory);
+    assert.equal(summary.archived_entries_total, 1);
+    assert.equal(recoveryDirectory.list().includes('re-store-transaction.json'), false);
+  } finally {
+    recoveryDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
