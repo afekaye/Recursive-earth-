@@ -56,31 +56,21 @@ export async function readBoundedJsonObject(
           void reader.cancel("request body read deadline exceeded").catch(() => undefined);
           return { ok: false, status: 408, error: "request_body_timeout" };
         }
-        try {
-          await reader.cancel();
-        } catch {
-          // The original read failure is the useful outcome.
-        }
+        void reader.cancel().catch(() => undefined);
         return { ok: false, status: 400, error: "request_body_read_failed" };
       }
 
       if (part.done) break;
       const chunk = part.value;
       if (!(chunk instanceof Uint8Array)) {
-        try {
-          await reader.cancel();
-        } catch {
-          // Ignore cancellation errors while rejecting an invalid stream.
-        }
+        void reader.cancel().catch(() => undefined);
         return { ok: false, status: 400, error: "request_body_read_failed" };
       }
 
       if (chunk.byteLength > maxBytes - size) {
-        try {
-          await reader.cancel("request body too large");
-        } catch {
-          // Overflow remains a 413 even if the producer rejects cancellation.
-        }
+        // Do not let an untrusted producer's cancellation callback extend the
+        // response beyond the byte-limit decision.
+        void reader.cancel("request body too large").catch(() => undefined);
         return { ok: false, status: 413, error: "request_too_large" };
       }
 
