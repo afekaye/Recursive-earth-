@@ -1,10 +1,15 @@
 import crypto from 'node:crypto';
 import type {
   NativeReceiptDirectoryCapability,
+  NativeReceiptEntryMetadata,
   NativeReceiptFileCapability,
 } from './receiptArchive/nativeCapability.ts';
 
 const JOURNAL_NAME = 're-store-transaction.json';
+const JOURNAL_V2_NAME = 're-store-transaction-v2.json';
+const V2_STAGE_PREFIX = '.re-store-v2-stage-';
+const V2_TOMBSTONE_PREFIX = '.re-tombstone-v2-';
+const V2_RECEIPT_PREFIX = '.re-store-v2-receipt-';
 const FORMAT_VERSION = 1;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_JOURNAL_BYTES = 64 * 1024;
@@ -14,13 +19,21 @@ export type NativeStoreTransactionPhase =
   | 'after_target_published'
   | 'after_targets_synced'
   | 'after_journal_removed'
-  | 'after_journal_unlinked_before_sync';
+  | 'after_journal_unlinked_before_sync'
+  | 'after_remove_tombstone_moved'
+  | 'after_remove_tombstone_unlinked'
+  | 'after_remove_receipt_staged';
 
 export interface NativeStoreTransactionEntry {
   name: string;
   bytes: Buffer;
   /** Optional compare-and-swap guard. null means the target must be absent. */
   expectedCurrentSha256?: string | null;
+}
+
+export interface NativeStoreTransactionRemoval {
+  name: string;
+  expected: NativeReceiptEntryMetadata;
 }
 
 interface JournalEntry {
@@ -36,6 +49,166 @@ interface TransactionJournal {
   created_at: string;
   entries: JournalEntry[];
   journal_sha256: string;
+}
+
+interface V2ExactIdentity {
+  identity_version: 3;
+  type: 'file' | 'directory';
+  dev64: string;
+  ino64: string;
+  size64: string;
+  mode: number;
+  mtime_sec64: string;
+  mtime_nsec: number;
+  ctime_sec64: string;
+  ctime_nsec: number;
+}
+
+type V2Operation =
+  | { kind: 'publish'; name: string; stage_name: string; sha256: string; byte_length: number }
+  | { kind: 'remove'; name: string; tombstone_name: string; receipt_name: string; expected: V2ExactIdentity };
+
+interface V2JournalBody {
+  format_version: 2;
+  transaction_id: string;
+  created_at: string;
+  operations: V2Operation[];
+}
+interface V2Journal extends V2JournalBody { journal_sha256: string; }
+
+function exactIdentity(entry: NativeReceiptEntryMetadata): V2ExactIdentity {
+  if (entry.identityVersion !== 3 || (entry.type !== 'file' && entry.type !== 'directory') ||
+      typeof entry.dev64 !== 'bigint' || typeof entry.ino64 !== 'bigint' ||
+      typeof entry.size64 !== 'bigint' || typeof entry.mtimeSec64 !== 'bigint' ||
+      typeof entry.ctimeSec64 !== 'bigint' || entry.dev64 < 0n || entry.ino64 < 0n ||
+      entry.size64 < 0n || !Number.isInteger(entry.mode) ||
+      !Number.isInteger(entry.mtimeNsec) || entry.mtimeNsec < 0 || entry.mtimeNsec >= 1_000_000_000 ||
+      !Number.isInteger(entry.ctimeNsec) || entry.ctimeNsec < 0 || entry.ctimeNsec >= 1_000_000_000) {
+    throw new NativeStoreTransactionError('Deletion-capable transaction requires exact native identity v3', 'CORRUPT');
+  }
+  return {
+    identity_version: 3,
+    type: entry.type,
+    dev64: entry.dev64.toString(),
+    ino64: entry.ino64.toString(),
+    size64: entry.size64.toString(),
+    mode: entry.mode,
+    mtime_sec64: entry.mtimeSec64.toString(),
+    mtime_nsec: entry.mtimeNsec,
+    ctime_sec64: entry.ctimeSec64.toString(),
+    ctime_nsec: entry.ctimeNsec,
+  };
+}
+
+function validateV2Identity(value: unknown): V2ExactIdentity {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new NativeStoreTransactionError('Transaction removal identity is malformed', 'CORRUPT');
+  }
+  const item = value as Partial<V2ExactIdentity>;
+  const unsigned = (v: unknown) => typeof v === 'string' && /^(0|[1-9][0-9]*)$/.test(v);
+  const signed = (v: unknown) => typeof v === 'string' && /^(0|-?[1-9][0-9]*)$/.test(v);
+  if (item.identity_version !== 3 || (item.type !== 'file' && item.type !== 'directory') ||
+      !unsigned(item.dev64) || !unsigned(item.ino64) || !unsigned(item.size64) ||
+      !signed(item.mtime_sec64) || !signed(item.ctime_sec64) || !Number.isInteger(item.mode) ||
+      !Number.isInteger(item.mtime_nsec) || (item.mtime_nsec as number) < 0 ||
+      (item.mtime_nsec as number) >= 1_000_000_000 ||
+      !Number.isInteger(item.ctime_nsec) || (item.ctime_nsec as number) < 0 ||
+      (item.ctime_nsec as number) >= 1_000_000_000) {
+    throw new NativeStoreTransactionError('Transaction removal identity fields are invalid', 'CORRUPT');
+  }
+  return item as V2ExactIdentity;
+}
+
+function assertV2Identity(actual: NativeReceiptEntryMetadata, expected: V2ExactIdentity, afterRename: boolean): void {
+  const ctimeSec = actual.ctimeSec64;
+  const expectedCtimeSec = BigInt(expected.ctime_sec64);
+  const ctimeValid = afterRename
+    ? ctimeSec > expectedCtimeSec || (ctimeSec === expectedCtimeSec && actual.ctimeNsec >= expected.ctime_nsec)
+    : ctimeSec === expectedCtimeSec && actual.ctimeNsec === expected.ctime_nsec;
+  if (actual.identityVersion !== 3 || actual.type !== expected.type ||
+      actual.dev64 !== BigInt(expected.dev64) || actual.ino64 !== BigInt(expected.ino64) ||
+      actual.mode !== expected.mode ||
+      (!afterRename || expected.type === 'file') &&
+        (actual.size64 !== BigInt(expected.size64) || actual.mtimeSec64 !== BigInt(expected.mtime_sec64) ||
+          actual.mtimeNsec !== expected.mtime_nsec) ||
+      !ctimeValid) {
+    throw new NativeStoreTransactionError('Pinned removal target no longer matches its exact transaction identity', 'UNCERTAIN');
+  }
+}
+
+function validateV2Journal(value: unknown): V2Journal {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new NativeStoreTransactionError('Deletion-capable transaction journal is not an object', 'CORRUPT');
+  }
+  const item = value as Partial<V2Journal>;
+  if (item.format_version !== 2 || typeof item.transaction_id !== 'string' ||
+      !/^[a-f0-9-]{36}$/.test(item.transaction_id) ||
+      typeof item.created_at !== 'string' || !Number.isFinite(Date.parse(item.created_at)) ||
+      !Array.isArray(item.operations) || item.operations.length < 1 || item.operations.length > 8) {
+    throw new NativeStoreTransactionError('Deletion-capable transaction journal header is invalid', 'CORRUPT');
+  }
+  const { journal_sha256, ...body } = item;
+  if (typeof journal_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(journal_sha256) ||
+      sha256(Buffer.from(JSON.stringify(body), 'utf8')) !== journal_sha256) {
+    throw new NativeStoreTransactionError('Deletion-capable transaction journal digest is invalid', 'CORRUPT');
+  }
+  const names = new Set<string>();
+  const artifacts = new Set<string>([JOURNAL_NAME, JOURNAL_V2_NAME]);
+  for (const [index, operation] of item.operations.entries()) {
+    if (!operation || typeof operation !== 'object' || Array.isArray(operation)) {
+      throw new NativeStoreTransactionError('Transaction operation is invalid', 'CORRUPT');
+    }
+    assertComponent(operation.name);
+    if (names.has(operation.name) || operation.name === JOURNAL_NAME || operation.name === JOURNAL_V2_NAME ||
+        operation.name.startsWith('.re-store-stage-') ||
+        operation.name.startsWith(V2_STAGE_PREFIX) || operation.name.startsWith(V2_TOMBSTONE_PREFIX) ||
+        operation.name.startsWith(V2_RECEIPT_PREFIX)) {
+      throw new NativeStoreTransactionError('Transaction target names are duplicated or reserved', 'CORRUPT');
+    }
+    names.add(operation.name);
+    if (operation.kind === 'publish') {
+      assertComponent(operation.stage_name);
+      if (operation.stage_name !== `${V2_STAGE_PREFIX}${item.transaction_id}-${index}` ||
+          typeof operation.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(operation.sha256) ||
+          !Number.isSafeInteger(operation.byte_length) || operation.byte_length < 0 ||
+          operation.byte_length > MAX_FILE_BYTES || artifacts.has(operation.stage_name)) {
+        throw new NativeStoreTransactionError('Transaction publish operation is malformed', 'CORRUPT');
+      }
+      artifacts.add(operation.stage_name);
+    } else if (operation.kind === 'remove') {
+      assertComponent(operation.tombstone_name);
+      assertComponent(operation.receipt_name);
+      if (operation.tombstone_name !== `${V2_TOMBSTONE_PREFIX}${item.transaction_id}-${index}` ||
+          operation.receipt_name !== `${V2_RECEIPT_PREFIX}${item.transaction_id}-${index}` ||
+          artifacts.has(operation.tombstone_name) || artifacts.has(operation.receipt_name)) {
+        throw new NativeStoreTransactionError('Transaction removal artifacts are malformed', 'CORRUPT');
+      }
+      validateV2Identity(operation.expected);
+      artifacts.add(operation.tombstone_name);
+      artifacts.add(operation.receipt_name);
+    } else {
+      throw new NativeStoreTransactionError('Transaction operation kind is unknown', 'CORRUPT');
+    }
+  }
+  return item as V2Journal;
+}
+
+function encodeV2Canonical(value: object): Buffer {
+  return Buffer.from(JSON.stringify(value), 'utf8');
+}
+
+function decodeV2Canonical(bytes: Buffer): unknown {
+  if (bytes.length > MAX_JOURNAL_BYTES) throw new NativeStoreTransactionError('Transaction v2 journal exceeds its read limit', 'LIMIT');
+  let raw: string;
+  try { raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { throw new NativeStoreTransactionError('Transaction v2 journal is not valid UTF-8', 'CORRUPT'); }
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); }
+  catch { throw new NativeStoreTransactionError('Transaction v2 journal JSON is invalid', 'CORRUPT'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || JSON.stringify(parsed) !== raw) {
+    throw new NativeStoreTransactionError('Transaction v2 journal is not canonical JSON', 'CORRUPT');
+  }
+  return parsed;
 }
 
 export class NativeStoreTransactionError extends Error {
@@ -129,7 +302,11 @@ function validateJournal(value: unknown): TransactionJournal {
     assertComponent(entry.name);
     assertComponent(entry.stage_name);
     if (entry.name === JOURNAL_NAME || entry.stage_name === JOURNAL_NAME ||
-        entry.name.startsWith('.re-store-stage-') || entry.name === entry.stage_name ||
+        entry.name === JOURNAL_V2_NAME || entry.stage_name === JOURNAL_V2_NAME ||
+        entry.name.startsWith('.re-store-stage-') ||
+        entry.name.startsWith(V2_STAGE_PREFIX) || entry.name.startsWith(V2_TOMBSTONE_PREFIX) ||
+        entry.name.startsWith(V2_RECEIPT_PREFIX) || entry.stage_name.startsWith(V2_STAGE_PREFIX) ||
+        entry.name === entry.stage_name ||
         names.has(entry.name) || stageNames.has(entry.stage_name) || names.has(entry.stage_name) ||
         !/^\.re-store-stage-[a-f0-9-]{36}-[0-8]$/.test(entry.stage_name) ||
         typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
@@ -177,7 +354,9 @@ export class NativeStoreTransactionCoordinator {
     const names = new Set<string>();
     for (const entry of entries) {
       assertComponent(entry.name);
-      if (entry.name === JOURNAL_NAME || entry.name.startsWith('.re-store-stage-') ||
+      if (entry.name === JOURNAL_NAME || entry.name === JOURNAL_V2_NAME ||
+          entry.name.startsWith('.re-store-stage-') || entry.name.startsWith(V2_STAGE_PREFIX) ||
+          entry.name.startsWith(V2_TOMBSTONE_PREFIX) || entry.name.startsWith(V2_RECEIPT_PREFIX) ||
           names.has(entry.name) || !Buffer.isBuffer(entry.bytes) || entry.bytes.length > MAX_FILE_BYTES ||
           (entry.expectedCurrentSha256 !== undefined && entry.expectedCurrentSha256 !== null &&
             (typeof entry.expectedCurrentSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.expectedCurrentSha256)))) {
@@ -261,7 +440,7 @@ export class NativeStoreTransactionCoordinator {
       this.directory.sync();
       this.onPhase?.('after_targets_synced');
       this.verifyTargets(journalEntries);
-      this.directory.unlink(JOURNAL_NAME);
+      this.removeJournal(JOURNAL_NAME);
       // A process can die after unlink but before the directory fsync. Keep this
       // boundary explicit so fresh-process tests cover the ambiguous durability window.
       this.onPhase?.('after_journal_unlinked_before_sync');
@@ -279,8 +458,136 @@ export class NativeStoreTransactionCoordinator {
     }
   }
 
+  commitWithRemovals(
+    entries: NativeStoreTransactionEntry[],
+    removals: NativeStoreTransactionRemoval[],
+  ): string {
+    if (!Array.isArray(entries) || !Array.isArray(removals) ||
+        entries.length + removals.length < 1 || entries.length + removals.length > 8) {
+      throw new NativeStoreTransactionError('Store transaction v2 operation count is invalid', 'LIMIT');
+    }
+    const names = new Set<string>();
+    for (const entry of entries) {
+      assertComponent(entry.name);
+      if (entry.name === JOURNAL_NAME || entry.name === JOURNAL_V2_NAME ||
+          entry.name.startsWith('.re-store-stage-') || entry.name.startsWith(V2_STAGE_PREFIX) ||
+          entry.name.startsWith(V2_TOMBSTONE_PREFIX) || entry.name.startsWith(V2_RECEIPT_PREFIX) ||
+          names.has(entry.name) || !Buffer.isBuffer(entry.bytes) || entry.bytes.length > MAX_FILE_BYTES ||
+          (entry.expectedCurrentSha256 !== undefined && entry.expectedCurrentSha256 !== null &&
+            !/^[a-f0-9]{64}$/.test(entry.expectedCurrentSha256))) {
+        throw new NativeStoreTransactionError('Store transaction v2 publish entry is invalid', 'LIMIT');
+      }
+      names.add(entry.name);
+    }
+    for (const removal of removals) {
+      assertComponent(removal.name);
+      if (!removal || typeof removal !== 'object' || names.has(removal.name) ||
+          removal.expected?.name !== removal.name ||
+          removal.name === JOURNAL_NAME || removal.name === JOURNAL_V2_NAME ||
+          removal.name.startsWith('.re-store-stage-') || removal.name.startsWith(V2_STAGE_PREFIX) ||
+          removal.name.startsWith(V2_TOMBSTONE_PREFIX) || removal.name.startsWith(V2_RECEIPT_PREFIX) ||
+          (removal.expected.type !== 'file' && removal.expected.type !== 'directory')) {
+        throw new NativeStoreTransactionError('Store transaction v2 removal entry is invalid', 'LIMIT');
+      }
+      exactIdentity(removal.expected);
+      names.add(removal.name);
+    }
+
+    this.acquire();
+    let intentDurable = false;
+    try {
+      this.recoverLocked();
+      for (const entry of entries) {
+        if (entry.expectedCurrentSha256 === undefined) continue;
+        const current = readBounded(this.directory, entry.name, MAX_FILE_BYTES);
+        const desiredMatches = current !== null &&
+          current.length === entry.bytes.length && sha256(current) === sha256(entry.bytes);
+        if (desiredMatches) continue;
+        if (entry.expectedCurrentSha256 === null) {
+          if (current !== null) throw new NativeStoreTransactionError(`Transaction precondition failed: ${entry.name} must be absent`, 'CONFLICT');
+        } else if (!current || sha256(current) !== entry.expectedCurrentSha256) {
+          throw new NativeStoreTransactionError(`Transaction precondition failed: ${entry.name} no longer matches the expected generation`, 'CONFLICT');
+        }
+      }
+      for (const removal of removals) {
+        const current = this.findEntry(removal.name);
+        if (!current) throw new NativeStoreTransactionError(`Transaction removal target ${removal.name} is absent`, 'CONFLICT');
+        assertV2Identity(current, exactIdentity(removal.expected), false);
+      }
+
+      const pendingEntries = entries.filter(entry => {
+        const current = readBounded(this.directory, entry.name, MAX_FILE_BYTES);
+        return !current || current.length !== entry.bytes.length || sha256(current) !== sha256(entry.bytes);
+      });
+      if (pendingEntries.length === 0 && removals.length === 0) {
+        const noOpId = crypto.randomUUID();
+        this.release();
+        return noOpId;
+      }
+
+      const transactionId = crypto.randomUUID();
+      const operations: V2Operation[] = [];
+      for (const entry of pendingEntries) {
+        const stageName = `${V2_STAGE_PREFIX}${transactionId}-${operations.length}`;
+        operations.push({ kind: 'publish', name: entry.name, stage_name: stageName, sha256: sha256(entry.bytes), byte_length: entry.bytes.length });
+        writeStage(this.directory, stageName, entry.bytes);
+      }
+      for (const removal of removals) {
+        const index = operations.length;
+        operations.push({
+          kind: 'remove',
+          name: removal.name,
+          tombstone_name: `${V2_TOMBSTONE_PREFIX}${transactionId}-${index}`,
+          receipt_name: `${V2_RECEIPT_PREFIX}${transactionId}-${index}`,
+          expected: exactIdentity(removal.expected),
+        });
+      }
+      const journalBody: V2JournalBody = {
+        format_version: 2,
+        transaction_id: transactionId,
+        created_at: new Date().toISOString(),
+        operations,
+      };
+      const journal: V2Journal = { ...journalBody, journal_sha256: sha256(encodeV2Canonical(journalBody)) };
+      const journalBytes = encodeV2Canonical(journal);
+      if (journalBytes.length > MAX_JOURNAL_BYTES) {
+        throw new NativeStoreTransactionError('Store transaction v2 journal exceeds its size limit', 'LIMIT');
+      }
+      const journalStage = `${V2_STAGE_PREFIX}${transactionId}-journal`;
+      writeStage(this.directory, journalStage, journalBytes);
+      this.publishStage(journalStage, JOURNAL_V2_NAME, true);
+      intentDurable = true;
+      this.directory.sync();
+      this.onPhase?.('after_intent_durable');
+
+      for (let index = 0; index < operations.length; index += 1) {
+        const operation = operations[index];
+        if (operation.kind === 'publish') {
+          this.publishV2EntryIfNeeded(operation);
+          this.onPhase?.('after_target_published', index);
+        } else {
+          this.applyV2Removal(journal, operation, index);
+        }
+      }
+      this.directory.sync();
+      this.verifyV2Operations(journal);
+      this.removeJournal(JOURNAL_V2_NAME);
+      this.onPhase?.('after_journal_unlinked_before_sync');
+      this.directory.sync();
+      this.onPhase?.('after_journal_removed');
+      this.release();
+      return transactionId;
+    } catch (error) {
+      if (!intentDurable && this.lockHeld) {
+        try { this.release(); } catch { /* preserve original pre-intent failure */ }
+      }
+      throw error;
+    }
+  }
+
   private acquire(): void {
     if (this.lockHeld) throw new NativeStoreTransactionError('Store transaction lock is already held by this coordinator', 'LOCKED');
+    this.directory.assertPrivate();
     this.directory.lockExclusive();
     this.lockHeld = true;
     this.directory.assertLocked();
@@ -333,20 +640,181 @@ export class NativeStoreTransactionCoordinator {
 
   private recoverLocked(): void {
     const raw = readBounded(this.directory, JOURNAL_NAME, MAX_JOURNAL_BYTES);
-    if (!raw) return;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw.toString('utf8'));
-    } catch {
-      throw new NativeStoreTransactionError('Store transaction journal JSON is corrupt; evidence was preserved', 'CORRUPT');
+    if (raw) {
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw.toString('utf8')); }
+      catch { throw new NativeStoreTransactionError('Store transaction journal JSON is corrupt; evidence was preserved', 'CORRUPT'); }
+      const journal = validateJournal(parsed);
+      for (const entry of journal.entries) this.publishEntryIfNeeded(entry);
+      this.directory.sync();
+      this.verifyTargets(journal.entries);
+      this.removeJournal(JOURNAL_NAME);
+      this.onPhase?.('after_journal_unlinked_before_sync');
+      this.directory.sync();
     }
-    const journal = validateJournal(parsed);
-    for (const entry of journal.entries) this.publishEntryIfNeeded(entry);
+    this.recoverV2Locked();
+  }
+
+  private recoverV2Locked(): void {
+    const raw = readBounded(this.directory, JOURNAL_V2_NAME, MAX_JOURNAL_BYTES);
+    if (!raw) return;
+    const journal = validateV2Journal(decodeV2Canonical(raw));
+    for (let index = 0; index < journal.operations.length; index += 1) {
+      const operation = journal.operations[index];
+      if (operation.kind === 'publish') this.publishV2EntryIfNeeded(operation);
+      else this.applyV2Removal(journal, operation, index);
+    }
     this.directory.sync();
-    this.verifyTargets(journal.entries);
-    this.directory.unlink(JOURNAL_NAME);
-    // Recovery has the same unlink/fsync crash window as the normal commit path.
-    this.onPhase?.('after_journal_unlinked_before_sync');
+    this.verifyV2Operations(journal);
+    this.removeJournal(JOURNAL_V2_NAME);
     this.directory.sync();
+  }
+
+  private publishV2EntryIfNeeded(entry: Extract<V2Operation, { kind: 'publish' }>): void {
+    const current = readBounded(this.directory, entry.name, MAX_FILE_BYTES);
+    if (current && current.length === entry.byte_length && sha256(current) === entry.sha256) return;
+    const staged = readBounded(this.directory, entry.stage_name, MAX_FILE_BYTES);
+    if (!staged || staged.length !== entry.byte_length || sha256(staged) !== entry.sha256) {
+      throw new NativeStoreTransactionError(`Transaction v2 publish ${entry.name} is uncertain: target and stage do not match`, 'UNCERTAIN');
+    }
+    this.publishStage(entry.stage_name, entry.name, false);
+    this.directory.sync();
+  }
+
+  private applyV2Removal(journal: V2Journal, operation: Extract<V2Operation, { kind: 'remove' }>, index: number): void {
+    const expectedDigest = sha256(encodeV2Canonical(operation.expected));
+    const existingReceipt = readBounded(this.directory, operation.receipt_name, MAX_JOURNAL_BYTES);
+    if (existingReceipt) {
+      this.validateV2RemovalReceipt(existingReceipt, journal, operation, index, expectedDigest);
+      if (this.findEntry(operation.name) || this.findEntry(operation.tombstone_name)) {
+        throw new NativeStoreTransactionError('Removal receipt exists while its bound target or tombstone remains', 'UNCERTAIN');
+      }
+      return;
+    }
+    const receiptStage = `${V2_STAGE_PREFIX}${journal.transaction_id}-receipt-${index}`;
+    const stagedReceipt = readBounded(this.directory, receiptStage, MAX_JOURNAL_BYTES);
+    if (stagedReceipt) {
+      this.validateV2RemovalReceipt(stagedReceipt, journal, operation, index, expectedDigest);
+      if (this.findEntry(operation.name) || this.findEntry(operation.tombstone_name)) {
+        throw new NativeStoreTransactionError('Staged removal receipt exists while its target or tombstone remains', 'UNCERTAIN');
+      }
+      this.publishStage(receiptStage, operation.receipt_name, true);
+      this.directory.sync();
+      return;
+    }
+
+    let tombstone = this.findEntry(operation.tombstone_name);
+    if (tombstone && this.findEntry(operation.name)) {
+      throw new NativeStoreTransactionError('Original target name reappeared while its tombstone exists', 'UNCERTAIN');
+    }
+    if (!tombstone) {
+      const original = this.findEntry(operation.name);
+      if (!original) throw new NativeStoreTransactionError('Removal target and tombstone are both absent without a durable receipt', 'UNCERTAIN');
+      assertV2Identity(original, operation.expected, false);
+      if (operation.expected.type === 'file') {
+        const pinned = this.directory.openRead(operation.name);
+        try {
+          this.directory.assertEntryIdentity(operation.name, pinned);
+          pinned.assertIdentity(original);
+          const moved = this.directory.movePinnedToTombstone(operation.name, operation.tombstone_name, pinned);
+          if (moved !== 'moved') throw new NativeStoreTransactionError(`Pinned file move did not complete: ${moved}`, 'UNCERTAIN');
+        } finally { pinned.close(); }
+      } else {
+        const pinned = this.directory.openChild(operation.name);
+        try {
+          this.directory.assertChildIdentity(operation.name, pinned);
+          pinned.assertIdentity(original);
+          const moved = this.directory.moveDirectoryToTombstone(operation.name, operation.tombstone_name, pinned);
+          if (moved !== 'moved') throw new NativeStoreTransactionError(`Pinned directory move did not complete: ${moved}`, 'UNCERTAIN');
+        } finally { pinned.close(); }
+      }
+      this.onPhase?.('after_remove_tombstone_moved', index);
+      tombstone = this.findEntry(operation.tombstone_name);
+      if (!tombstone) throw new NativeStoreTransactionError('Moved tombstone is not visible after native rename', 'UNCERTAIN');
+    }
+    assertV2Identity(tombstone, operation.expected, true);
+    if (operation.expected.type === 'file') {
+      const pinned = this.directory.openRead(operation.tombstone_name);
+      try {
+        this.directory.assertEntryIdentity(operation.tombstone_name, pinned);
+        const outcome = this.directory.unlinkPinnedTombstone(operation.tombstone_name, pinned);
+        if (outcome !== 'removed') throw new NativeStoreTransactionError(`Pinned file tombstone removal did not complete: ${outcome}`, 'UNCERTAIN');
+      } finally { pinned.close(); }
+    } else {
+      const pinned = this.directory.openChild(operation.tombstone_name);
+      try {
+        this.directory.assertChildIdentity(operation.tombstone_name, pinned);
+        const outcome = this.directory.rmdirPinnedTombstone(operation.tombstone_name, pinned);
+        if (outcome !== 'removed') throw new NativeStoreTransactionError(`Pinned directory tombstone removal did not complete: ${outcome}; non-empty directories are preserved`, 'UNCERTAIN');
+      } finally { pinned.close(); }
+    }
+    this.onPhase?.('after_remove_tombstone_unlinked', index);
+    this.directory.sync();
+    if (this.findEntry(operation.name)) {
+      throw new NativeStoreTransactionError('Original target name reappeared before the removal receipt was published', 'UNCERTAIN');
+    }
+    const receiptBody = {
+      format_version: 2,
+      transaction_id: journal.transaction_id,
+      operation_index: index,
+      name: operation.name,
+      expected_identity_sha256: expectedDigest,
+      outcome: 'removed',
+    };
+    const receipt = { ...receiptBody, receipt_sha256: sha256(encodeV2Canonical(receiptBody)) };
+    writeStage(this.directory, receiptStage, encodeV2Canonical(receipt));
+    this.onPhase?.('after_remove_receipt_staged', index);
+    this.publishStage(receiptStage, operation.receipt_name, true);
+    this.directory.sync();
+  }
+
+  private validateV2RemovalReceipt(
+    bytes: Buffer,
+    journal: V2Journal,
+    operation: Extract<V2Operation, { kind: 'remove' }>,
+    index: number,
+    expectedDigest: string,
+  ): void {
+    const parsed = decodeV2Canonical(bytes) as Record<string, unknown>;
+    const { receipt_sha256, ...body } = parsed;
+    if (typeof receipt_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(receipt_sha256) ||
+        sha256(encodeV2Canonical(body)) !== receipt_sha256 ||
+        body.format_version !== 2 || body.transaction_id !== journal.transaction_id ||
+        body.operation_index !== index || body.name !== operation.name ||
+        body.expected_identity_sha256 !== expectedDigest || body.outcome !== 'removed') {
+      throw new NativeStoreTransactionError('Removal receipt does not bind the transaction operation', 'CORRUPT');
+    }
+  }
+
+  private verifyV2Operations(journal: V2Journal): void {
+    for (let index = 0; index < journal.operations.length; index += 1) {
+      const operation = journal.operations[index];
+      if (operation.kind === 'publish') {
+        const current = readBounded(this.directory, operation.name, MAX_FILE_BYTES);
+        if (!current || current.length !== operation.byte_length || sha256(current) !== operation.sha256) {
+          throw new NativeStoreTransactionError(`Transaction v2 target ${operation.name} failed digest verification`, 'UNCERTAIN');
+        }
+      } else {
+        const receipt = readBounded(this.directory, operation.receipt_name, MAX_JOURNAL_BYTES);
+        if (!receipt) throw new NativeStoreTransactionError('Transaction v2 removal receipt is missing', 'UNCERTAIN');
+        this.validateV2RemovalReceipt(receipt, journal, operation, index, sha256(encodeV2Canonical(operation.expected)));
+        if (this.findEntry(operation.name) || this.findEntry(operation.tombstone_name)) {
+          throw new NativeStoreTransactionError('Transaction v2 removal target reappeared before journal completion', 'UNCERTAIN');
+        }
+      }
+    }
+  }
+
+  private findEntry(name: string): NativeReceiptEntryMetadata | null {
+    return this.directory.listEntries().find(entry => entry.name === name) ?? null;
+  }
+
+  private removeJournal(name: string): void {
+    const pinned = this.directory.openRead(name);
+    try {
+      this.directory.assertEntryIdentity(name, pinned);
+      const outcome = this.directory.unlinkPinned(name, pinned);
+      if (outcome !== 'removed') throw new NativeStoreTransactionError(`Transaction journal removal did not complete: ${outcome}`, 'UNCERTAIN');
+    } finally { pinned.close(); }
   }
 }
