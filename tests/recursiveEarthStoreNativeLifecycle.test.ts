@@ -83,3 +83,32 @@ test('fresh RecursiveEarthStore process replays a transaction interrupted after 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('store startup and process-local expiry pruning preserve staging directories not owned by this process', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-startup-stage-preservation-'));
+  const backupRoot = path.join(root, 'backups');
+  const stagingRoot = path.join(backupRoot, 'staging');
+  const startupStage = path.join(stagingRoot, 're-import-stage-startup-owner');
+  const startupMarker = path.join(startupStage, 'payload.marker');
+  fs.mkdirSync(startupStage, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(startupMarker, 'preserve-startup-stage');
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(root, '.recursive-earth-state.json'),
+    backupRoot,
+  });
+  try {
+    assert.equal(fs.readFileSync(startupMarker, 'utf8'), 'preserve-startup-stage');
+    const expiryStage = path.join(stagingRoot, 're-import-stage-expiry-owner');
+    const expiryMarker = path.join(expiryStage, 'payload.marker');
+    fs.mkdirSync(expiryStage, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(expiryMarker, 'preserve-expiry-scan-stage');
+    const old = new Date(Date.now() - 30 * 60 * 1000);
+    fs.utimesSync(expiryStage, old, old);
+    (store as unknown as { pruneExpiredStagedImports(): void }).pruneExpiredStagedImports();
+    assert.equal(fs.readFileSync(expiryMarker, 'utf8'), 'preserve-expiry-scan-stage');
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
