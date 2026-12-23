@@ -163,3 +163,55 @@ test('coordinator v2 preserves non-empty directory tombstones and retries only a
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('coordinator v2 preserves ambiguous directory unlink-before-fsync as uncertain', () => {
+  assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the production addon');
+  const testAddon = process.env.RE_NATIVE_DIRFD_TEST_ADDON ?? path.resolve('build/native/native_dirfd_capability_test.node');
+  assert.ok(fs.existsSync(testAddon), 'native build must produce the isolated C failpoint addon');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-transaction-v2-rmdir-crash-'));
+  fs.mkdirSync(path.join(root, 'target-directory'), { mode: 0o700 });
+  const childProgram = `
+    import { loadNativeReceiptDescriptorAddon } from './server/receiptArchive/nativeAddonLoader.ts';
+    import { NativeStoreTransactionCoordinator } from './server/nativeStoreTransactionCoordinator.ts';
+    const addon = loadNativeReceiptDescriptorAddon();
+    const directory = addon.openTrusted(process.env.RE_TEST_ROOT);
+    const expected = directory.listEntries().find(entry => entry.name === 'target-directory');
+    if (!expected) process.exit(72);
+    new NativeStoreTransactionCoordinator(directory).commitWithRemovals([], [
+      { name: 'target-directory', expected },
+    ]);
+    directory.close();
+  `;
+  const crashed = spawnSync(
+    process.execPath,
+    ['--import', 'tsx', '--input-type=module', '-e', childProgram],
+    {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: {
+        ...process.env,
+        RE_TEST_ROOT: root,
+        RE_NATIVE_DIRFD_ADDON: testAddon,
+        RE_NATIVE_FAILPOINT: 'directory_tombstone_after_rmdir_before_parent_fsync',
+      },
+    },
+  );
+  assert.equal(crashed.status, 86, `native rmdir failpoint must terminate before parent fsync: ${crashed.stderr}`);
+  assert.equal(fs.existsSync(path.join(root, 'target-directory')), false);
+  assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-store-v2-tombstone-')), false);
+  assert.equal(fs.existsSync(path.join(root, 're-store-transaction-v2.json')), true);
+  const recoveryDirectory = addon.openTrusted(root);
+  try {
+    assert.throws(
+      () => new NativeStoreTransactionCoordinator(recoveryDirectory).recover(),
+      /both absent without a durable receipt/,
+      'the coordinator must not invent success when rmdir may not have reached stable storage',
+    );
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction-v2.json')), true);
+  } finally {
+    recoveryDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
