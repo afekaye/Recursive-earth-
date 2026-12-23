@@ -471,6 +471,15 @@ static napi_value dir_rmdir(napi_env env, napi_callback_info info) {
   napi_value result; napi_get_undefined(env, &result); return result;
 }
 
+static napi_value pinned_remove_outcome_value(napi_env env, re_pinned_remove_outcome outcome) {
+  const char *value = outcome == RE_PINNED_REMOVED ? "removed" :
+    outcome == RE_PINNED_STALE ? "stale" :
+    outcome == RE_PINNED_ABSENT ? "absent" : "uncertain";
+  napi_value result;
+  napi_create_string_utf8(env, value, NAPI_AUTO_LENGTH, &result);
+  return result;
+}
+
 static napi_value dir_unlink_pinned(napi_env env, napi_callback_info info) {
   size_t argc = 2; napi_value argv[2], self;
   napi_get_cb_info(env, info, &argc, argv, &self, NULL);
@@ -479,10 +488,11 @@ static napi_value dir_unlink_pinned(napi_env env, napi_callback_info info) {
   char *name = NULL; int rc = get_string(env, argv[0], &name);
   if (!rc) napi_unwrap(env, argv[1], (void **)&file);
   if (!rc && !file) rc = EINVAL;
-  if (!rc) rc = re_dir_unlink_pinned(dir, name, file);
+  re_pinned_remove_outcome outcome = RE_PINNED_UNCERTAIN;
+  if (!rc) rc = re_dir_unlink_pinned(dir, name, file, &outcome);
   free(name);
   if (rc) return throw_errno(env, rc, "unlinkPinned");
-  napi_value result; napi_get_undefined(env, &result); return result;
+  return pinned_remove_outcome_value(env, outcome);
 }
 
 static napi_value dir_rmdir_pinned(napi_env env, napi_callback_info info) {
@@ -493,10 +503,11 @@ static napi_value dir_rmdir_pinned(napi_env env, napi_callback_info info) {
   char *name = NULL; int rc = get_string(env, argv[0], &name);
   if (!rc) napi_unwrap(env, argv[1], (void **)&child);
   if (!rc && !child) rc = EINVAL;
-  if (!rc) rc = re_dir_rmdir_pinned(dir, name, child);
+  re_pinned_remove_outcome outcome = RE_PINNED_UNCERTAIN;
+  if (!rc) rc = re_dir_rmdir_pinned(dir, name, child, &outcome);
   free(name);
   if (rc) return throw_errno(env, rc, "rmdirPinned");
-  napi_value result; napi_get_undefined(env, &result); return result;
+  return pinned_remove_outcome_value(env, outcome);
 }
 
 static napi_value dir_assert_private(napi_env env, napi_callback_info info) {
