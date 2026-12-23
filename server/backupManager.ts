@@ -1991,9 +1991,13 @@ function parseAuditArchiveChunkBytes(raw: Buffer, meta: AuditArchiveChunkMeta): 
   if (entries.length !== meta.entry_count) {
     throw new Error(\`Audit archive chunk \${meta.filename} entry count does not match its payload.\`);
   }
-  const timestamps = entries.map(entry => Date.parse(entry.created_at));
-  const oldest = Math.min(...timestamps);
-  const newest = Math.max(...timestamps);
+  let oldest = Number.POSITIVE_INFINITY;
+  let newest = Number.NEGATIVE_INFINITY;
+  for (const entry of entries) {
+    const timestamp = Date.parse(entry.created_at);
+    if (timestamp < oldest) oldest = timestamp;
+    if (timestamp > newest) newest = timestamp;
+  }
   if (oldest !== Date.parse(meta.oldest_created_at) ||
       newest !== Date.parse(meta.newest_created_at)) {
     throw new Error(\`Audit archive chunk \${meta.filename} timestamp bounds do not match its entries.\`);
