@@ -40,6 +40,7 @@ struct re_dir {
   int lock_fd;
 #ifdef RE_TESTING
   int test_unlock_error;
+  int test_swap_pinned_tombstone_after_rename;
 #endif
   int close_error;
 };
@@ -220,6 +221,19 @@ int re_dir_test_fail_next_unlock(re_dir *dir, int error_code) {
   if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
   else if (dir->lock_fd < 0) rc = ENOLCK;
   else dir->test_unlock_error = error_code;
+  pthread_mutex_unlock(&dir->mutex);
+  return rc;
+}
+#endif
+
+#ifdef RE_TESTING
+int re_dir_test_swap_pinned_tombstone_after_rename(re_dir *dir) {
+  if (!dir) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
+  else if (dir->test_swap_pinned_tombstone_after_rename) rc = EBUSY;
+  else dir->test_swap_pinned_tombstone_after_rename = 1;
   pthread_mutex_unlock(&dir->mutex);
   return rc;
 }
@@ -873,8 +887,44 @@ static int pinned_remove(re_dir *parent, const char *name, int directory,
         if (errno == ENOENT) { *outcome = RE_PINNED_ABSENT; rc = 0; }
         else rc = (errno == ENOSYS || errno == EPERM || errno == EINVAL) ? ENOTSUP : errno;
       } else {
+#ifdef RE_TESTING
+        int inject_tombstone_swap = 0;
+        pthread_mutex_lock(&parent->mutex);
+        if (parent->test_swap_pinned_tombstone_after_rename) {
+          parent->test_swap_pinned_tombstone_after_rename = 0;
+          inject_tombstone_swap = 1;
+        }
+        pthread_mutex_unlock(&parent->mutex);
+        if (inject_tombstone_swap) {
+          if (syscall(SYS_renameat2, parent_fd, tombstone, parent_fd,
+                      ".re-pinned-test-displaced", RENAME_NOREPLACE) != 0) {
+            *outcome = RE_PINNED_UNCERTAIN;
+          } else {
+            int replacement_fd = openat2_call(parent_fd, tombstone,
+              O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            if (replacement_fd < 0) {
+              *outcome = RE_PINNED_UNCERTAIN;
+            } else {
+              const char replacement[] = "replacement-after-rename";
+              ssize_t count = write(replacement_fd, replacement, sizeof(replacement) - 1);
+              if (count != (ssize_t)(sizeof(replacement) - 1) || fsync(replacement_fd) != 0) {
+                *outcome = RE_PINNED_UNCERTAIN;
+              }
+              if (close(replacement_fd) != 0) *outcome = RE_PINNED_UNCERTAIN;
+            }
+          }
+        }
+#endif
         struct stat moved;
-        if (fstatat(parent_fd, tombstone, &moved, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (
+#ifdef RE_TESTING
+            inject_tombstone_swap && *outcome == RE_PINNED_UNCERTAIN
+#else
+            0
+#endif
+        ) {
+          rc = 0;
+        } else if (fstatat(parent_fd, tombstone, &moved, AT_SYMLINK_NOFOLLOW) != 0) {
           *outcome = RE_PINNED_UNCERTAIN;
           rc = 0;
         } else if (!same_inode_type(&pinned, &moved, directory)) {
