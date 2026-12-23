@@ -125,3 +125,54 @@ test('audit archive chunk rejects a mismatched chunk identifier even when its di
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+test('audit archive index rejects an aggregate count that differs from chunk totals', () => {
+  const fixture = createArchive();
+  try {
+    fixture.index.total_archived_entries = 2;
+    fs.writeFileSync(fixture.indexPath, JSON.stringify(fixture.index, null, 2));
+    const before = snapshotDirectory(fixture.root);
+    const result = readArchivedAuditEntries(fixture.root);
+    assert.deepEqual(result.entries, []);
+    assert.ok(result.errors.some(error => error.includes('aggregate entry count')));
+    assert.equal(snapshotDirectory(fixture.root), before);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('audit archive index rejects a filename that is not derived from its chunk identifier', () => {
+  const fixture = createArchive();
+  try {
+    fixture.index.chunks[0].filename = 'audit_chunk_other.json';
+    fs.writeFileSync(fixture.indexPath, JSON.stringify(fixture.index, null, 2));
+    const before = snapshotDirectory(fixture.root);
+    const result = readArchivedAuditEntries(fixture.root);
+    assert.deepEqual(result.entries, []);
+    assert.ok(result.errors.some(error => error.includes('metadata 0 failed')));
+    assert.equal(snapshotDirectory(fixture.root), before);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('audit archive chunk rejects duplicate entry identifiers even when its digest matches', () => {
+  const fixture = createArchive();
+  try {
+    rewriteChunkAndIndex(fixture, payload => {
+      const entries = payload.entries as Array<Record<string, unknown>>;
+      entries.push({ ...entries[0] });
+      payload.entry_count = 2;
+    });
+    fixture.index.chunks[0].entry_count = 2;
+    fixture.index.total_archived_entries = 2;
+    fs.writeFileSync(fixture.indexPath, JSON.stringify(fixture.index, null, 2));
+    const before = snapshotDirectory(fixture.root);
+    const result = readArchivedAuditEntries(fixture.root);
+    assert.deepEqual(result.entries, []);
+    assert.ok(result.errors.some(error => error.includes('duplicate entry identifiers')));
+    assert.equal(snapshotDirectory(fixture.root), before);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
