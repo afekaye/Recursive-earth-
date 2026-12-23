@@ -18,7 +18,7 @@ test('production native addon journals and removes an empty directory', () => {
       const operationId = new NativeJournaledDirectoryDeletion(parent).remove('empty-target');
       assert.match(operationId, /^[a-f0-9-]{36}$/);
       assert.equal(fs.existsSync(path.join(root, 'empty-target')), false);
-      assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-dir-tombstone-')), false);
+      assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-tombstone-')), false);
       assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-dir-delete-intent-')), false);
       assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-dir-delete-receipt-')), true);
     } finally { parent.close(); }
