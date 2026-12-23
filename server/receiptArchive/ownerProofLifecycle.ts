@@ -140,14 +140,18 @@ export class NativeOwnerProofLedger {
     }
   }
 
-  private writeImmutable(name: string, bytes: Buffer): boolean {
+  private writeImmutable(
+    name: string,
+    bytes: Buffer,
+    acceptExisting?: (existing: Buffer) => boolean,
+  ): boolean {
     if (bytes.length > MAX_PROOF_RECORD_BYTES) throw new Error('owner_proof_record_too_large');
     this.directory.lockExclusive();
     try {
       const existing = this.readRecord(name);
       if (existing) {
-        if (!existing.equals(bytes)) throw new Error('owner_proof_immutable_record_conflict');
-        return false;
+        if (existing.equals(bytes) || acceptExisting?.(existing) === true) return false;
+        throw new Error('owner_proof_immutable_record_conflict');
       }
 
       const stagedName = `.owner-proof-stage-${randomUUID()}`;
@@ -189,6 +193,41 @@ export class NativeOwnerProofLedger {
     }
   }
 
+  private async readIssuedCapability(
+    prefix: string,
+    payload: OwnerProofPayload,
+    payloadBytes: Buffer,
+    payloadSha256: string,
+  ): Promise<OwnerProofCapability | null> {
+    const existing = this.readRecord(`${prefix}.issued`);
+    if (!existing) return null;
+    let record: {
+      payload?: OwnerProofPayload;
+      payloadSha256?: string;
+      keyId?: string;
+      signatureBase64?: string;
+    };
+    try {
+      record = JSON.parse(existing.toString('utf8')) as typeof record;
+    } catch {
+      throw new Error('owner_proof_issue_record_conflict');
+    }
+    const keyId = record.keyId;
+    const signatureBase64 = record.signatureBase64;
+    if (record.payloadSha256 !== payloadSha256 || !record.payload ||
+        !encode(record.payload).equals(payloadBytes) || typeof keyId !== 'string' ||
+        !SAFE_KEY_ID.test(keyId) || typeof signatureBase64 !== 'string') {
+      throw new Error('owner_proof_issue_record_conflict');
+    }
+    const signature = Buffer.from(signatureBase64, 'base64');
+    if (signature.length === 0 || signature.length > 4096 ||
+        signature.toString('base64') !== signatureBase64 ||
+        !(await this.signer.verify(payloadBytes, signature, keyId))) {
+      throw new Error('owner_proof_issue_record_conflict');
+    }
+    return { payload, payloadSha256, keyId, signatureBase64 };
+  }
+
   /** Remove only stale internal stage files while holding the same namespace flock. */
   private recoverStagingArtifacts(): void {
     this.directory.lockExclusive();
@@ -224,30 +263,51 @@ export class NativeOwnerProofLedger {
       payloadSha256,
       reservedAtMs: this.now(),
     });
-    this.writeImmutable(nonceName, reservation);
+    this.writeImmutable(nonceName, reservation, (existingBytes) => {
+      let existingReservation: {
+        formatVersion?: number;
+        authorizationId?: string;
+        payloadSha256?: string;
+        reservedAtMs?: number;
+      };
+      try {
+        existingReservation = JSON.parse(existingBytes.toString('utf8')) as typeof existingReservation;
+      } catch {
+        throw new Error('owner_proof_nonce_reservation_conflict');
+      }
+      if (existingReservation.formatVersion !== 1 ||
+          existingReservation.authorizationId !== payload.authorizationId ||
+          existingReservation.payloadSha256 !== payloadSha256 ||
+          !Number.isSafeInteger(existingReservation.reservedAtMs)) {
+        throw new Error('owner_proof_nonce_reservation_conflict');
+      }
+      return true;
+    });
     this.writeImmutable(`${prefix}.reserved`, encode({ payload, payloadSha256 }));
 
-    const existing = this.readRecord(`${prefix}.issued`);
-    if (existing) {
-      const record = JSON.parse(existing.toString('utf8')) as {
-        payloadSha256?: string; keyId?: string; signatureBase64?: string;
-      };
-      if (record.payloadSha256 !== payloadSha256 || record.keyId !== this.signer.keyId ||
-          typeof record.signatureBase64 !== 'string') {
-        throw new Error('owner_proof_issue_record_conflict');
-      }
-      return { payload, payloadSha256, keyId: record.keyId, signatureBase64: record.signatureBase64 };
-    }
+    const existingCapability = await this.readIssuedCapability(prefix, payload, payloadBytes, payloadSha256);
+    if (existingCapability) return existingCapability;
 
     const signature = await this.signer.sign(payloadBytes);
     if (!Buffer.isBuffer(signature) || signature.length === 0 || signature.length > 4096) {
       throw new Error('owner_proof_signature_invalid');
     }
     const signatureBase64 = signature.toString('base64');
-    this.writeImmutable(`${prefix}.issued`, encode({
-      payload, payloadSha256, keyId: this.signer.keyId, signatureBase64, issuedAtMs: this.now(),
-    }));
-    return { payload, payloadSha256, keyId: this.signer.keyId, signatureBase64 };
+    const candidate: OwnerProofCapability = {
+      payload, payloadSha256, keyId: this.signer.keyId, signatureBase64,
+    };
+    try {
+      this.writeImmutable(`${prefix}.issued`, encode({
+        payload, payloadSha256, keyId: this.signer.keyId, signatureBase64, issuedAtMs: this.now(),
+      }));
+      return candidate;
+    } catch (error) {
+      // Another issuer may have won the no-replace race with a different but
+      // valid signature (for example, a randomized signature scheme).
+      const persisted = await this.readIssuedCapability(prefix, payload, payloadBytes, payloadSha256);
+      if (persisted) return persisted;
+      throw error;
+    }
   }
 
   async consume(
@@ -301,7 +361,18 @@ export class NativeOwnerProofLedger {
     }
     const consumedName = `${prefix}.consumed`;
     const consumed = encode({ payloadSha256, consumedAtMs: this.now() });
-    const created = this.writeImmutable(consumedName, consumed);
+    const created = this.writeImmutable(consumedName, consumed, (existingBytes) => {
+      let existing: { payloadSha256?: string; consumedAtMs?: number };
+      try {
+        existing = JSON.parse(existingBytes.toString('utf8')) as typeof existing;
+      } catch {
+        throw new Error('owner_proof_consumption_corrupt');
+      }
+      if (existing.payloadSha256 !== payloadSha256 || !Number.isSafeInteger(existing.consumedAtMs)) {
+        throw new Error('owner_proof_consumption_conflict');
+      }
+      return true;
+    });
     return created ? 'consumed' : 'already_consumed';
   }
 
