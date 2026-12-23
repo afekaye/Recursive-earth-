@@ -139,7 +139,7 @@ test('coordinator v2 preserves non-empty directory tombstones and retries only a
     assert.ok(expected);
     const coordinator = new NativeStoreTransactionCoordinator(firstDirectory);
     assert.throws(() => coordinator.commitWithRemovals([], [{ name: 'non-empty', expected }]), /non-empty directories are preserved/);
-    tombstone = fs.readdirSync(root).find(name => name.startsWith('.re-store-v2-tombstone-')) ?? '';
+    tombstone = fs.readdirSync(root).find(name => name.startsWith('.re-tombstone-v2-')) ?? '';
     assert.ok(tombstone);
     assert.equal(fs.readFileSync(path.join(root, tombstone, 'preserve.txt'), 'utf8'), 'do-not-delete');
   } finally {
@@ -166,8 +166,9 @@ test('coordinator v2 preserves non-empty directory tombstones and retries only a
 
 
 test('coordinator v2 preserves ambiguous directory unlink-before-fsync as uncertain', () => {
-  assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the production addon');
+  const productionAddon = process.env.RE_NATIVE_DIRFD_ADDON ?? path.resolve('build/native/native_dirfd_capability.node');
   const testAddon = process.env.RE_NATIVE_DIRFD_TEST_ADDON ?? path.resolve('build/native/native_dirfd_capability_test.node');
+  assert.ok(fs.existsSync(productionAddon), 'native build must produce the production addon');
   assert.ok(fs.existsSync(testAddon), 'native build must produce the isolated C failpoint addon');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-transaction-v2-rmdir-crash-'));
   fs.mkdirSync(path.join(root, 'target-directory'), { mode: 0o700 });
@@ -200,7 +201,7 @@ test('coordinator v2 preserves ambiguous directory unlink-before-fsync as uncert
   );
   assert.equal(crashed.status, 86, `native rmdir failpoint must terminate before parent fsync: ${crashed.stderr}`);
   assert.equal(fs.existsSync(path.join(root, 'target-directory')), false);
-  assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-store-v2-tombstone-')), false);
+  assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-tombstone-v2-')), false);
   assert.equal(fs.existsSync(path.join(root, 're-store-transaction-v2.json')), true);
   const recoveryDirectory = addon.openTrusted(root);
   try {
