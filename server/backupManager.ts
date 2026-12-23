@@ -1916,7 +1916,13 @@ function validateAuditArchiveEntries(value: unknown): AuditLogEntry[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > 100000) {
     throw new Error('Audit archive entries array has an invalid bounded length.');
   }
-  return value.map((entry, index) => validateAuditArchiveEntry(entry, index));
+  const entries = value.map((entry, index) => validateAuditArchiveEntry(entry, index));
+  const ids = new Set<string>();
+  for (const entry of entries) {
+    if (ids.has(entry.id)) throw new Error('Audit archive chunk contains duplicate entry identifiers.');
+    ids.add(entry.id);
+  }
+  return entries;
 }
 
 function parseAuditArchiveIndexValue(value: unknown): AuditArchiveIndex {
