@@ -211,6 +211,10 @@ test('real SIGTERM drains an in-flight HTTP request before store close and ignor
       RE_GRACEFUL_CLOSED: closedPath,
     },
   });
+  const childExit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    child.once('exit', (code, signal) => resolve({ code, signal }));
+    child.once('error', reject);
+  });
   const waitForFile = async (filePath: string): Promise<void> => {
     const deadline = Date.now() + 10_000;
     while (!fs.existsSync(filePath)) {
@@ -229,11 +233,10 @@ test('real SIGTERM drains an in-flight HTTP request before store close and ignor
     const response = await responsePromise;
     assert.equal(response.status, 200);
     assert.equal(await response.text(), 'request-drained');
-    const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-      const timeout = setTimeout(() => reject(new Error('graceful child did not exit after draining')), 10_000);
-      child.once('exit', (code, signal) => { clearTimeout(timeout); resolve({ code, signal }); });
-      child.once('error', reject);
-    });
+    const exit = await Promise.race([
+      childExit,
+      new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('graceful child did not exit after draining')), 10_000)),
+    ]);
     assert.equal(exit.code, 0, `graceful child exited unexpectedly: ${JSON.stringify(exit)}`);
     assert.equal(fs.readFileSync(closedPath, 'utf8'), 'store-closed',
       'store close must run only after the active request has completed');
