@@ -4,6 +4,7 @@ import path from 'path';
 import zlib from 'zlib';
 import crypto from 'crypto';
 import type { NativeReceiptDirectoryCapability } from './receiptArchive/nativeCapability.ts';
+import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
 import { publishNativeBackupFile, readNativeBackupFile, quarantineNativeBackupFile } from './receiptArchive/nativeBackupOperations.ts';
 import type {
   AuditArchiveStatus,
@@ -1144,9 +1145,32 @@ export function cleanupAbandonedStagingDirs(params: {
   stagingRootDir: string;
   activeStageDirs?: Set<string>;
   maxAgeMs?: number;
+  stagingDirectoryCapability?: NativeReceiptDirectoryCapability;
 }): { cleanedCount: number; cleanedDirs: string[]; errors: string[] } {
-  const { stagingRootDir, activeStageDirs, maxAgeMs = 0 } = params;
+  const { stagingRootDir, activeStageDirs, maxAgeMs = 0, stagingDirectoryCapability } = params;
   const resolvedRoot = path.resolve(stagingRootDir);
+  if (stagingDirectoryCapability) {
+    stagingDirectoryCapability.assertPrivate();
+    const nowMs = Date.now();
+    const cleanedDirs: string[] = [];
+    const errors: string[] = [];
+    for (const entry of stagingDirectoryCapability.listEntries()) {
+      const candidatePath = path.join(resolvedRoot, entry.name);
+      if (activeStageDirs?.has(candidatePath)) continue;
+      if (entry.type !== 'directory') {
+        errors.push(`Refusing abandoned staging entry with type ${entry.type}: ${entry.name}`);
+        continue;
+      }
+      if (maxAgeMs > 0 && nowMs - entry.mtimeMs < maxAgeMs) continue;
+      try {
+        removePinnedDirectoryTree(stagingDirectoryCapability, entry.name, entry);
+        cleanedDirs.push(candidatePath);
+      } catch (error) {
+        errors.push(`Unable to remove abandoned staging dir ${entry.name}: ${error instanceof Error ? error.message : 'unknown error'}`);
+      }
+    }
+    return { cleanedCount: cleanedDirs.length, cleanedDirs, errors };
+  }
   if (!fs.existsSync(resolvedRoot)) {
     return { cleanedCount: 0, cleanedDirs: [], errors: [] };
   }
@@ -1357,6 +1381,7 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
   bundleInput: unknown;
   passphrase: string;
   stagingRootDir?: string;
+  stagingDirectoryCapability?: NativeReceiptDirectoryCapability;
   validateState: (obj: unknown) => obj is T;
 }): {
   ok: boolean;
@@ -1673,7 +1698,15 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
     checks.push({ name: 'isolated_tmpdir_staging', passed: false, detail: msg });
     if (stagedDir) {
       try {
+        if (params.stagingDirectoryCapability) {
+          removePinnedDirectoryTree(params.stagingDirectoryCapability, path.basename(stagedDir));
+        } else {
+          if (params.stagingDirectoryCapability) {
+        removePinnedDirectoryTree(params.stagingDirectoryCapability, path.basename(stagedDir));
+      } else {
         fs.rmSync(stagedDir, { recursive: true, force: true });
+      }
+        }
       } catch {
         // Ignore cleanup error
       }
