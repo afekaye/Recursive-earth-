@@ -2088,6 +2088,7 @@ export function archiveOverflowAuditEntries(
         totalArchivedCount: existingIndex?.total_archived_entries || 0,
       };
     }
+    const validatedBatch = validateAuditArchiveEntries(dedupedBatch);
 
     const now = new Date().toISOString();
     const safeTs = now.replace(/[:.]/g, '-');
@@ -2144,20 +2145,19 @@ export function archiveOverflowAuditEntries(
     if (diskChunkSha !== expectedChunkSha) {
       throw new Error('Audit archive chunk SHA-256 verification failed after write.');
     }
-    const readBackChunk = JSON.parse(diskChunkBytes.toString('utf-8')) as AuditArchiveChunkPayload;
-    if (!Array.isArray(readBackChunk.entries) || readBackChunk.entries.length !== dedupedBatch.length) {
-      throw new Error('Audit archive chunk read-back entry count mismatch.');
-    }
-
     const newChunkMeta: AuditArchiveChunkMeta = {
       chunk_id: chunkId,
       filename,
       created_at: now,
-      entry_count: dedupedBatch.length,
+      entry_count: validatedBatch.length,
       sha256: expectedChunkSha,
       oldest_created_at: sortedTimestamps[0] || now,
       newest_created_at: sortedTimestamps[sortedTimestamps.length - 1] || now,
     };
+    const readBackEntries = parseAuditArchiveChunkBytes(diskChunkBytes, newChunkMeta);
+    if (readBackEntries.length !== validatedBatch.length) {
+      throw new Error('Audit archive chunk read-back entry count mismatch.');
+    }
 
     const totalArchived = chunks.reduce((sum, c) => sum + Number(c.entry_count || 0), 0) + dedupedBatch.length;
     const nextIndex: AuditArchiveIndex = {
