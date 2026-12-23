@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/random.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <time.h>
@@ -39,6 +40,7 @@ struct re_dir {
   int lock_fd;
 #ifdef RE_TESTING
   int test_unlock_error;
+  int test_swap_pinned_tombstone_after_rename;
 #endif
   int close_error;
 };
@@ -224,6 +226,19 @@ int re_dir_test_fail_next_unlock(re_dir *dir, int error_code) {
 }
 #endif
 
+#ifdef RE_TESTING
+int re_dir_test_swap_pinned_tombstone_after_rename(re_dir *dir) {
+  if (!dir) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
+  else if (dir->test_swap_pinned_tombstone_after_rename) rc = EBUSY;
+  else dir->test_swap_pinned_tombstone_after_rename = 1;
+  pthread_mutex_unlock(&dir->mutex);
+  return rc;
+}
+#endif
+
 int re_dir_assert_private(re_dir *dir) {
   int fd = -1;
   int rc = dir_acquire(dir, &fd);
@@ -383,17 +398,14 @@ int re_dir_open_read_archive(re_dir *parent, const char *name, const re_archive_
   return rc;
 }
 
-static double stat_mtime_ms(const struct stat *st) {
-  return (double)st->st_mtim.tv_sec * 1000.0 + (double)st->st_mtim.tv_nsec / 1000000.0;
-}
-static double stat_ctime_ms(const struct stat *st) {
-  return (double)st->st_ctim.tv_sec * 1000.0 + (double)st->st_ctim.tv_nsec / 1000000.0;
-}
 static int stat_matches_identity(const struct stat *st, const re_entry_identity *expected) {
   return expected && (uint64_t)st->st_dev == expected->dev &&
     (uint64_t)st->st_ino == expected->ino && (int64_t)st->st_size == expected->size &&
     (uint32_t)st->st_mode == expected->mode &&
-    stat_mtime_ms(st) == expected->mtime_ms && stat_ctime_ms(st) == expected->ctime_ms;
+    (int64_t)st->st_mtim.tv_sec == expected->mtime_sec &&
+    (uint32_t)st->st_mtim.tv_nsec == expected->mtime_nsec &&
+    (int64_t)st->st_ctim.tv_sec == expected->ctime_sec &&
+    (uint32_t)st->st_ctim.tv_nsec == expected->ctime_nsec;
 }
 int re_dir_assert_child_identity(re_dir *parent, const char *name, re_dir *pinned_child) {
   if (!valid_name(name) || !pinned_child) return EINVAL;
@@ -804,6 +816,160 @@ int re_dir_rmdir(re_dir *dir, const char *name) {
   return rc;
 }
 
+static int make_private_tombstone(char name[48]) {
+  unsigned char random_bytes[16];
+  size_t offset = 0;
+  while (offset < sizeof(random_bytes)) {
+    ssize_t count = getrandom(random_bytes + offset, sizeof(random_bytes) - offset, 0);
+    if (count < 0) {
+      if (errno == EINTR) continue;
+      return errno;
+    }
+    if (count == 0) return EIO;
+    offset += (size_t)count;
+  }
+  static const char hex[] = "0123456789abcdef";
+  memcpy(name, ".re-pin-", 8);
+  for (size_t i = 0; i < sizeof(random_bytes); ++i) {
+    name[8 + i * 2] = hex[random_bytes[i] >> 4];
+    name[9 + i * 2] = hex[random_bytes[i] & 0x0f];
+  }
+  name[40] = '\0';
+  return 0;
+}
+
+static int same_inode_type(const struct stat *a, const struct stat *b, int directory) {
+  return a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
+    (directory ? (S_ISDIR(a->st_mode) && S_ISDIR(b->st_mode))
+               : (S_ISREG(a->st_mode) && S_ISREG(b->st_mode)));
+}
+
+/*
+ * Linux has no compare-and-unlink syscall. This protocol moves the current
+ * basename to an unguessable same-directory tombstone, verifies the moved
+ * inode against the retained descriptor, and only then unlinks the tombstone.
+ * It requires a service-private directory and its cooperative cross-process
+ * flock. It is not a defense against a malicious same-UID process that ignores
+ * the lock and can mutate the private namespace.
+ */
+static int pinned_remove(re_dir *parent, const char *name, int directory,
+                         re_file *identity_file, re_dir *identity_directory,
+                         re_pinned_remove_outcome *outcome) {
+  if (!outcome) return EINVAL;
+  *outcome = RE_PINNED_UNCERTAIN;
+  if (!valid_name(name) || !parent || (directory ? !identity_directory : !identity_file)) return EINVAL;
+  int rc = re_dir_assert_private(parent);
+  if (rc) return rc;
+  rc = re_dir_assert_locked(parent);
+  if (rc) return rc;
+
+  int parent_fd = -1, identity_fd = -1;
+  rc = dir_acquire(parent, &parent_fd);
+  if (rc) return rc;
+  if (directory) rc = dir_acquire(identity_directory, &identity_fd);
+  else rc = file_acquire(identity_file, &identity_fd);
+  if (rc) { dir_release(parent); return rc; }
+
+  struct stat pinned, named;
+  if (fstat(identity_fd, &pinned) != 0) rc = errno;
+  else if (directory ? !S_ISDIR(pinned.st_mode) : !S_ISREG(pinned.st_mode)) rc = EINVAL;
+  else if (fstatat(parent_fd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
+    if (errno == ENOENT) { *outcome = RE_PINNED_ABSENT; rc = 0; }
+    else rc = errno;
+  } else if (!same_inode_type(&pinned, &named, directory)) {
+    *outcome = RE_PINNED_STALE;
+    rc = 0;
+  } else {
+    char tombstone[48];
+    rc = make_private_tombstone(tombstone);
+    if (!rc) {
+      if (syscall(SYS_renameat2, parent_fd, name, parent_fd, tombstone, RENAME_NOREPLACE) != 0) {
+        if (errno == ENOENT) { *outcome = RE_PINNED_ABSENT; rc = 0; }
+        else rc = (errno == ENOSYS || errno == EPERM || errno == EINVAL) ? ENOTSUP : errno;
+      } else {
+#ifdef RE_TESTING
+        int inject_tombstone_swap = 0;
+        pthread_mutex_lock(&parent->mutex);
+        if (parent->test_swap_pinned_tombstone_after_rename) {
+          parent->test_swap_pinned_tombstone_after_rename = 0;
+          inject_tombstone_swap = 1;
+        }
+        pthread_mutex_unlock(&parent->mutex);
+        if (inject_tombstone_swap) {
+          if (syscall(SYS_renameat2, parent_fd, tombstone, parent_fd,
+                      ".re-pinned-test-displaced", RENAME_NOREPLACE) != 0) {
+            *outcome = RE_PINNED_UNCERTAIN;
+          } else {
+            int replacement_fd = openat2_call(parent_fd, tombstone,
+              O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            if (replacement_fd < 0) {
+              *outcome = RE_PINNED_UNCERTAIN;
+            } else {
+              const char replacement[] = "replacement-after-rename";
+              ssize_t count = write(replacement_fd, replacement, sizeof(replacement) - 1);
+              *outcome = RE_PINNED_REMOVED; /* Sentinel: continue into moved-inode verification. */
+              if (count != (ssize_t)(sizeof(replacement) - 1) || fsync(replacement_fd) != 0) {
+                *outcome = RE_PINNED_UNCERTAIN;
+              }
+              if (close(replacement_fd) != 0) *outcome = RE_PINNED_UNCERTAIN;
+            }
+          }
+        }
+#endif
+        struct stat moved;
+        if (
+#ifdef RE_TESTING
+            inject_tombstone_swap && *outcome == RE_PINNED_UNCERTAIN
+#else
+            0
+#endif
+        ) {
+          rc = 0;
+        } else if (fstatat(parent_fd, tombstone, &moved, AT_SYMLINK_NOFOLLOW) != 0) {
+          *outcome = RE_PINNED_UNCERTAIN;
+          rc = 0;
+        } else if (!same_inode_type(&pinned, &moved, directory)) {
+          /* Never delete a replacement. Restore it only if the original name is still vacant. */
+          if (syscall(SYS_renameat2, parent_fd, tombstone, parent_fd, name, RENAME_NOREPLACE) != 0) {
+            *outcome = RE_PINNED_UNCERTAIN; /* Preserve the unexpected occupant under its tombstone. */
+          } else {
+            *outcome = RE_PINNED_STALE;
+          }
+          rc = 0;
+        } else if (unlinkat(parent_fd, tombstone, directory ? AT_REMOVEDIR : 0) != 0) {
+          /* A nonempty directory is safely restored; other ambiguous outcomes retain evidence. */
+          if (directory && errno == ENOTEMPTY &&
+              syscall(SYS_renameat2, parent_fd, tombstone, parent_fd, name, RENAME_NOREPLACE) == 0) {
+            *outcome = RE_PINNED_STALE;
+          } else {
+            *outcome = RE_PINNED_UNCERTAIN;
+          }
+          rc = 0;
+        } else {
+          int sync_rc;
+          do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
+          *outcome = sync_rc == 0 ? RE_PINNED_REMOVED : RE_PINNED_UNCERTAIN;
+          rc = 0; /* An fsync error is a typed uncertain outcome, not a blind retry signal. */
+        }
+      }
+    }
+  }
+
+  if (directory) dir_release(identity_directory);
+  else file_release(identity_file);
+  dir_release(parent);
+  return rc;
+}
+
+int re_dir_unlink_pinned(re_dir *dir, const char *name, re_file *identity_file,
+                         re_pinned_remove_outcome *outcome) {
+  return pinned_remove(dir, name, 0, identity_file, NULL, outcome);
+}
+
+int re_dir_rmdir_pinned(re_dir *dir, const char *name, re_dir *identity_directory,
+                        re_pinned_remove_outcome *outcome) {
+  return pinned_remove(dir, name, 1, NULL, identity_directory, outcome);
+}
 int re_dir_sync(re_dir *dir) {
   int fd, rc = dir_acquire(dir, &fd);
   if (rc) return rc;

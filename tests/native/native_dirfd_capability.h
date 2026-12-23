@@ -11,7 +11,7 @@
 
 typedef struct re_dir re_dir;
 typedef struct re_file re_file;
-typedef struct { uint64_t dev, ino; int64_t size; uint32_t mode; double mtime_ms, ctime_ms; } re_entry_identity;
+typedef struct { uint64_t dev, ino; int64_t size; uint32_t mode; int64_t mtime_sec, ctime_sec; uint32_t mtime_nsec, ctime_nsec; } re_entry_identity;
 typedef struct { uint64_t dev, ino; int64_t size; uint32_t mode; int64_t mtime_sec, ctime_sec; uint32_t mtime_nsec, ctime_nsec; } re_archive_entry_identity;
 typedef struct { char *name; struct stat metadata; } re_dir_entry;
 
@@ -52,6 +52,10 @@ int re_dir_publish_between(re_dir *source, const char *staged, re_dir *target_di
 int re_dir_publish_file_between(re_dir *source, const char *source_name, re_file *identity_file, re_dir *target_dir, const char *target_name, int no_replace);
 int re_dir_unlink(re_dir *dir, const char *name);
 int re_dir_rmdir(re_dir *dir, const char *name);
+typedef enum { RE_PINNED_REMOVED = 0, RE_PINNED_STALE = 1, RE_PINNED_ABSENT = 2, RE_PINNED_UNCERTAIN = 3 } re_pinned_remove_outcome;
+/* Requires a private, exclusively locked parent. The exact opened inode is moved to a random tombstone, verified, then removed. */
+int re_dir_unlink_pinned(re_dir *dir, const char *name, re_file *identity_file, re_pinned_remove_outcome *outcome);
+int re_dir_rmdir_pinned(re_dir *dir, const char *name, re_dir *identity_directory, re_pinned_remove_outcome *outcome);
 int re_dir_list(re_dir *dir, char ***names, size_t *count);
 void re_dir_list_free(char **names, size_t count);
 int re_dir_sync(re_dir *dir);
@@ -61,6 +65,7 @@ int re_dir_destroy(re_dir *dir);
 int re_file_destroy(re_file *file);
 #ifdef RE_TESTING
 int re_dir_test_hold(re_dir *dir, pthread_barrier_t *barrier);
+int re_dir_test_swap_pinned_tombstone_after_rename(re_dir *dir);
 int re_dir_test_fail_next_unlock(re_dir *dir, int error_code);
 #endif
 

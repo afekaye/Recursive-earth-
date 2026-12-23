@@ -143,6 +143,75 @@ int main(void) {
   check(re_file_close(safe_identity), "close safe cleanup identity");
   check(re_file_destroy(safe_identity), "destroy safe cleanup identity");
 
+  /* Deterministically replace the tombstone after rename but before its identity check.
+     The pinned original must be preserved under the displaced name and the
+     replacement must be restored to the requested basename. */
+  const char pinned_race_payload[] = "original-pinned-inode";
+  const char pinned_race_replacement[] = "replacement-after-rename";
+  check(re_dir_create_exclusive(dir, "cleanup-pinned-race.tmp", 0600, &file),
+        "create post-rename pinned race candidate");
+  size_t pinned_race_written = 0;
+  check(re_file_write(file, pinned_race_payload, sizeof(pinned_race_payload) - 1, &pinned_race_written),
+        "write post-rename pinned race candidate");
+  if (pinned_race_written != sizeof(pinned_race_payload) - 1) fail("short post-rename pinned race write", EIO);
+  check(re_file_sync(file), "sync post-rename pinned race candidate");
+  check(re_file_close(file), "close post-rename pinned race candidate");
+  check(re_file_destroy(file), "destroy post-rename pinned race candidate");
+  re_file *pinned_race_identity = NULL;
+  check(re_dir_open_read(dir, "cleanup-pinned-race.tmp", &pinned_race_identity),
+        "pin post-rename race candidate");
+  check(re_dir_lock_exclusive(dir), "lock pinned deletion namespace");
+  check(re_dir_test_swap_pinned_tombstone_after_rename(dir), "arm deterministic tombstone substitution");
+  re_pinned_remove_outcome pinned_race_outcome = RE_PINNED_UNCERTAIN;
+  check(re_dir_unlink_pinned(dir, "cleanup-pinned-race.tmp", pinned_race_identity, &pinned_race_outcome),
+        "run post-rename pinned deletion race");
+  if (pinned_race_outcome != RE_PINNED_STALE) fail("post-rename replacement must return stale", EIO);
+  check(re_dir_unlock(dir), "unlock post-rename pinned deletion namespace");
+
+  re_file *race_replacement_read = NULL;
+  check(re_dir_open_read(dir, "cleanup-pinned-race.tmp", &race_replacement_read),
+        "open replacement restored to requested basename");
+  char race_buffer[64] = {0}; size_t race_count = 0;
+  check(re_file_read(race_replacement_read, race_buffer, sizeof(race_buffer), &race_count),
+        "read restored replacement");
+  if (race_count != sizeof(pinned_race_replacement) - 1 ||
+      memcmp(race_buffer, pinned_race_replacement, race_count) != 0) {
+    fail("replacement must remain at requested basename after tombstone mismatch", EIO);
+  }
+  check(re_file_close(race_replacement_read), "close restored replacement");
+  check(re_file_destroy(race_replacement_read), "destroy restored replacement");
+  re_file *race_original_read = NULL;
+  check(re_dir_open_read(dir, ".re-pinned-test-displaced", &race_original_read),
+        "open preserved original inode after tombstone mismatch");
+  memset(race_buffer, 0, sizeof(race_buffer)); race_count = 0;
+  check(re_file_read(race_original_read, race_buffer, sizeof(race_buffer), &race_count),
+        "read preserved original inode");
+  if (race_count != sizeof(pinned_race_payload) - 1 ||
+      memcmp(race_buffer, pinned_race_payload, race_count) != 0) {
+    fail("original pinned inode must be preserved after tombstone mismatch", EIO);
+  }
+  check(re_file_close(race_original_read), "close preserved original inode");
+  check(re_file_destroy(race_original_read), "destroy preserved original inode");
+  check(re_file_close(pinned_race_identity), "close post-rename pinned identity");
+  check(re_file_destroy(pinned_race_identity), "destroy post-rename pinned identity");
+  check(re_dir_lock_exclusive(dir), "relock pinned deletion namespace for cleanup");
+  re_file *race_replacement_pin = NULL;
+  re_file *race_original_pin = NULL;
+  check(re_dir_open_read(dir, "cleanup-pinned-race.tmp", &race_replacement_pin), "pin test replacement");
+  check(re_dir_open_read(dir, ".re-pinned-test-displaced", &race_original_pin), "pin preserved original");
+  re_pinned_remove_outcome cleanup_outcome = RE_PINNED_UNCERTAIN;
+  check(re_dir_unlink_pinned(dir, "cleanup-pinned-race.tmp", race_replacement_pin, &cleanup_outcome),
+        "remove test replacement by identity");
+  if (cleanup_outcome != RE_PINNED_REMOVED) fail("test replacement cleanup outcome", EIO);
+  check(re_dir_unlink_pinned(dir, ".re-pinned-test-displaced", race_original_pin, &cleanup_outcome),
+        "remove preserved original by identity");
+  if (cleanup_outcome != RE_PINNED_REMOVED) fail("preserved original cleanup outcome", EIO);
+  check(re_file_close(race_replacement_pin), "close test replacement pin");
+  check(re_file_destroy(race_replacement_pin), "destroy test replacement pin");
+  check(re_file_close(race_original_pin), "close preserved original pin");
+  check(re_file_destroy(race_original_pin), "destroy preserved original pin");
+  check(re_dir_unlock(dir), "unlock after pinned race cleanup");
+
   /* A substituted source name is rejected; neither the replacement nor the
      previously inspected inode is deleted by the quarantine attempt. */
   char substitute_saved[320];

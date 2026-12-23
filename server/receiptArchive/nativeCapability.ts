@@ -1,4 +1,5 @@
 export interface NativeReceiptEntryMetadata {
+  identityVersion: 2;
   name: string;
   type: "file" | "directory" | "symlink" | "other";
   dev: number;
@@ -26,6 +27,8 @@ export interface NativeReceiptFileCapability {
   closeAsync(): Promise<void>;
 }
 
+export type NativePinnedRemovalOutcome = 'removed' | 'stale' | 'absent' | 'uncertain';
+
 export interface NativeReceiptDirectoryCapability {
   assertPrivate(): void;
   lockExclusive(): void;
@@ -48,6 +51,8 @@ export interface NativeReceiptDirectoryCapability {
   publishFileBetween(sourceName: string, pinnedFile: NativeReceiptFileCapability, targetDirectory: NativeReceiptDirectoryCapability, targetName: string, noReplace?: boolean): void;
   unlink(name: string): void;
   rmdir(name: string): void;
+  unlinkPinned(name: string, pinnedFile: NativeReceiptFileCapability): NativePinnedRemovalOutcome;
+  rmdirPinned(name: string, pinnedDirectory: NativeReceiptDirectoryCapability): NativePinnedRemovalOutcome;
   list(): string[];
   sync(): void;
   close(): void;
@@ -70,7 +75,7 @@ export interface NativeReceiptDescriptorAddon {
 
 const DIRECTORY_METHODS = [
   "assertPrivate", "lockExclusive", "assertLocked", "unlock", "assertIdentity", "assertChildIdentity", "assertChildArchiveIdentity", "assertArchiveEntryIdentity", "listEntries", "openChild", "openChildArchive", "openReadArchive", "mkdir", "openRead", "openLock", "assertEntryIdentity", "createExclusive",
-  "publish", "publishFileBetween", "unlink", "rmdir", "list", "sync", "close",
+  "publish", "publishFileBetween", "unlink", "rmdir", "unlinkPinned", "rmdirPinned", "list", "sync", "close",
   "openChildAsync", "mkdirAsync", "openReadAsync", "createExclusiveAsync",
   "publishAsync", "unlinkAsync", "rmdirAsync", "listAsync", "syncAsync", "closeAsync"
 ] as const;

@@ -19,8 +19,8 @@ static const char *errno_name(int e) {
     case EACCES: return "EACCES"; case EBADF: return "EBADF";
     case EEXIST: return "EEXIST"; case EINVAL: return "EINVAL";
     case EIO: return "EIO"; case ELOOP: return "ELOOP";
-    case ENOENT: return "ENOENT"; case ENOMEM: return "ENOMEM";
-    case ENOSPC: return "ENOSPC"; case ENOTDIR: return "ENOTDIR";
+    case ENOENT: return "ENOENT"; case ENOLCK: return "ENOLCK"; case ENOMEM: return "ENOMEM";
+    case ENOSPC: return "ENOSPC"; case ENOTDIR: return "ENOTDIR"; case ENOTEMPTY: return "ENOTEMPTY";
     case ENOTSUP: return "ENOTSUP"; case EPERM: return "EPERM";
     case EXDEV: return "EXDEV"; case EBUSY: return "EBUSY"; case ESTALE: return "ESTALE";
     default: return "NATIVE_FS_ERROR";
@@ -306,20 +306,27 @@ static napi_value dir_publish_file_between(napi_env env, napi_callback_info info
 
 static int read_entry_identity(napi_env env, napi_value value, re_entry_identity *out) {
   napi_value field;
-  double dev, ino, size, mtime_ms, ctime_ms;
-  uint32_t mode;
-  if (napi_get_named_property(env, value, "dev", &field) != napi_ok || napi_get_value_double(env, field, &dev) != napi_ok ||
+  double dev, ino, size, mtime_sec, ctime_sec;
+  uint32_t mode, mtime_nsec, ctime_nsec, identity_version;
+  if (napi_get_named_property(env, value, "identityVersion", &field) != napi_ok ||
+      napi_get_value_uint32(env, field, &identity_version) != napi_ok || identity_version != 2 ||
+      napi_get_named_property(env, value, "dev", &field) != napi_ok || napi_get_value_double(env, field, &dev) != napi_ok ||
       napi_get_named_property(env, value, "ino", &field) != napi_ok || napi_get_value_double(env, field, &ino) != napi_ok ||
       napi_get_named_property(env, value, "size", &field) != napi_ok || napi_get_value_double(env, field, &size) != napi_ok ||
       napi_get_named_property(env, value, "mode", &field) != napi_ok || napi_get_value_uint32(env, field, &mode) != napi_ok ||
-      napi_get_named_property(env, value, "mtimeMs", &field) != napi_ok || napi_get_value_double(env, field, &mtime_ms) != napi_ok ||
-      napi_get_named_property(env, value, "ctimeMs", &field) != napi_ok || napi_get_value_double(env, field, &ctime_ms) != napi_ok ||
-      !isfinite(dev) || !isfinite(ino) || !isfinite(size) || !isfinite(mtime_ms) || !isfinite(ctime_ms) ||
+      napi_get_named_property(env, value, "mtimeSec", &field) != napi_ok || napi_get_value_double(env, field, &mtime_sec) != napi_ok ||
+      napi_get_named_property(env, value, "mtimeNsec", &field) != napi_ok || napi_get_value_uint32(env, field, &mtime_nsec) != napi_ok ||
+      napi_get_named_property(env, value, "ctimeSec", &field) != napi_ok || napi_get_value_double(env, field, &ctime_sec) != napi_ok ||
+      napi_get_named_property(env, value, "ctimeNsec", &field) != napi_ok || napi_get_value_uint32(env, field, &ctime_nsec) != napi_ok ||
+      !isfinite(dev) || !isfinite(ino) || !isfinite(size) || !isfinite(mtime_sec) || !isfinite(ctime_sec) ||
       dev < 0 || ino < 0 || size < 0 || floor(dev) != dev || floor(ino) != ino ||
-      floor(size) != size || dev > 9007199254740991.0 || ino > 9007199254740991.0 ||
-      size > 9007199254740991.0) return EINVAL;
+      floor(size) != size || floor(mtime_sec) != mtime_sec || floor(ctime_sec) != ctime_sec ||
+      dev > 9007199254740991.0 || ino > 9007199254740991.0 || size > 9007199254740991.0 ||
+      fabs(mtime_sec) > 9007199254740991.0 || fabs(ctime_sec) > 9007199254740991.0 ||
+      mtime_nsec >= 1000000000U || ctime_nsec >= 1000000000U) return EINVAL;
   out->dev = (uint64_t)dev; out->ino = (uint64_t)ino; out->size = (int64_t)size;
-  out->mode = mode; out->mtime_ms = mtime_ms; out->ctime_ms = ctime_ms;
+  out->mode = mode; out->mtime_sec = (int64_t)mtime_sec; out->mtime_nsec = mtime_nsec;
+  out->ctime_sec = (int64_t)ctime_sec; out->ctime_nsec = ctime_nsec;
   return 0;
 }
 
@@ -341,6 +348,7 @@ static napi_value dir_list_entries(napi_env env, napi_callback_info info) {
     const char *type = S_ISREG(st->st_mode) ? "file" : S_ISDIR(st->st_mode) ? "directory" :
       S_ISLNK(st->st_mode) ? "symlink" : "other";
     napi_create_object(env, &item);
+    napi_create_uint32(env, 2, &value); napi_set_named_property(env, item, "identityVersion", value);
     napi_create_string_utf8(env, entries[i].name, NAPI_AUTO_LENGTH, &value); napi_set_named_property(env, item, "name", value);
     napi_create_string_utf8(env, type, NAPI_AUTO_LENGTH, &value); napi_set_named_property(env, item, "type", value);
     napi_create_double(env, (double)st->st_dev, &value); napi_set_named_property(env, item, "dev", value);
@@ -461,6 +469,45 @@ static napi_value dir_rmdir(napi_env env, napi_callback_info info) {
   free(name);
   if (rc) return throw_errno(env, rc, "rmdir");
   napi_value result; napi_get_undefined(env, &result); return result;
+}
+
+static napi_value pinned_remove_outcome_value(napi_env env, re_pinned_remove_outcome outcome) {
+  const char *value = outcome == RE_PINNED_REMOVED ? "removed" :
+    outcome == RE_PINNED_STALE ? "stale" :
+    outcome == RE_PINNED_ABSENT ? "absent" : "uncertain";
+  napi_value result;
+  napi_create_string_utf8(env, value, NAPI_AUTO_LENGTH, &result);
+  return result;
+}
+
+static napi_value dir_unlink_pinned(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *dir = NULL; re_file *file = NULL; napi_unwrap(env, self, (void **)&dir);
+  if (!dir || argc != 2) { napi_throw_type_error(env, "ERR_ARGUMENTS", "unlinkPinned requires a name and pinned file capability."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  if (!rc) napi_unwrap(env, argv[1], (void **)&file);
+  if (!rc && !file) rc = EINVAL;
+  re_pinned_remove_outcome outcome = RE_PINNED_UNCERTAIN;
+  if (!rc) rc = re_dir_unlink_pinned(dir, name, file, &outcome);
+  free(name);
+  if (rc) return throw_errno(env, rc, "unlinkPinned");
+  return pinned_remove_outcome_value(env, outcome);
+}
+
+static napi_value dir_rmdir_pinned(napi_env env, napi_callback_info info) {
+  size_t argc = 2; napi_value argv[2], self;
+  napi_get_cb_info(env, info, &argc, argv, &self, NULL);
+  re_dir *dir = NULL; re_dir *child = NULL; napi_unwrap(env, self, (void **)&dir);
+  if (!dir || argc != 2) { napi_throw_type_error(env, "ERR_ARGUMENTS", "rmdirPinned requires a name and pinned child directory."); return NULL; }
+  char *name = NULL; int rc = get_string(env, argv[0], &name);
+  if (!rc) napi_unwrap(env, argv[1], (void **)&child);
+  if (!rc && !child) rc = EINVAL;
+  re_pinned_remove_outcome outcome = RE_PINNED_UNCERTAIN;
+  if (!rc) rc = re_dir_rmdir_pinned(dir, name, child, &outcome);
+  free(name);
+  if (rc) return throw_errno(env, rc, "rmdirPinned");
+  return pinned_remove_outcome_value(env, outcome);
 }
 
 static napi_value dir_assert_private(napi_env env, napi_callback_info info) {
@@ -955,6 +1002,8 @@ static napi_value init(napi_env env, napi_value exports) {
     {"publishAsync", 0, dir_publish_async, 0, 0, 0, napi_default, 0},
     {"unlink", 0, dir_unlink, 0, 0, 0, napi_default, 0},
     {"rmdir", 0, dir_rmdir, 0, 0, 0, napi_default, 0},
+    {"unlinkPinned", 0, dir_unlink_pinned, 0, 0, 0, napi_default, 0},
+    {"rmdirPinned", 0, dir_rmdir_pinned, 0, 0, 0, napi_default, 0},
     {"unlinkAsync", 0, dir_unlink_async, 0, 0, 0, napi_default, 0},
     {"rmdirAsync", 0, dir_rmdir_async, 0, 0, 0, napi_default, 0},
     {"list", 0, dir_list, 0, 0, 0, napi_default, 0},

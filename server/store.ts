@@ -92,6 +92,7 @@ import type {
   NativeReceiptDirectoryCapability,
   NativeReceiptFileCapability,
 } from './receiptArchive/nativeCapability.ts';
+import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
 import { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
 import {
   createDefaultAntiRePolicy,
@@ -1881,7 +1882,7 @@ export interface NativeStorePersistenceDependencies {
   backupDirectory: NativeReceiptDirectoryCapability;
   quarantineDirectory: NativeReceiptDirectoryCapability;
   onTransactionPhase?: (phase: import('./nativeStoreTransactionCoordinator.ts').NativeStoreTransactionPhase, index?: number) => void;
-  beforeCapabilityClose?: (name: 'quarantine' | 'backup' | 'store') => void;
+  beforeCapabilityClose?: (name: 'quarantine' | 'backup' | 'staging' | 'store') => void;
 }
 
 export interface NativeStorePersistencePaths {
@@ -1933,6 +1934,7 @@ export class RecursiveEarthStore {
   private readonly nativeStoreTransactions: NativeStoreTransactionCoordinator | null;
   private nativeBackupDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null = null;
+  private nativeImportStagingDirectory: NativeReceiptDirectoryCapability | null = null;
   private lastPersistAt: string | null = null;
   private lastPersistError: string | null = null;
   private lastRecordAuditPersisted = true;
@@ -2025,6 +2027,7 @@ export class RecursiveEarthStore {
     const capabilities = [
       ['quarantine', this.nativeQuarantineDirectory],
       ['backup', this.nativeBackupDirectory],
+      ['staging', this.nativeImportStagingDirectory],
       ['store', this.nativeStoreDirectory],
     ] as const;
     for (const [name, directory] of capabilities) {
@@ -10092,30 +10095,57 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   // Stage 1A-2: Encrypted Off-Host Backup Export & Safe Staged Import/Restore
   // ---------------------------------------------------------------------------
+  private getNativeImportStagingDirectory(): NativeReceiptDirectoryCapability {
+    if (!this.nativeStoreDirectory) {
+      throw new Error('Native staged-import cleanup is unavailable outside native persistence mode.');
+    }
+    if (!this.nativeImportStagingDirectory) {
+      const addon = loadNativeReceiptDescriptorAddon();
+      const directory = addon.openTrusted(path.resolve(this.importStagingDir));
+      try {
+        directory.assertPrivate();
+        this.nativeImportStagingDirectory = directory;
+      } catch (error) {
+        try { directory.close(); } catch { /* preserve validation error */ }
+        throw error;
+      }
+    }
+    return this.nativeImportStagingDirectory;
+  }
+
+  private removeStagedImportDirectory(stagedDir: string): void {
+    if (!this.nativeStoreDirectory) {
+      // Non-native development/test mode only. Production native mode never falls back to recursive pathname deletion.
+      fs.rmSync(stagedDir, { recursive: true, force: true });
+      return;
+    }
+    const root = this.getNativeImportStagingDirectory();
+    removePinnedDirectoryTree(root, path.basename(stagedDir));
+  }
+
   private pruneExpiredStagedImports(): void {
     const now = Date.now();
     for (const [stageId, entry] of this.stagedEncryptedImports.entries()) {
       if (entry.expiresAtMs <= now) {
         try {
-          fs.rmSync(entry.stagedDir, { recursive: true, force: true });
+          this.removeStagedImportDirectory(entry.stagedDir);
+          this.stagedEncryptedImports.delete(stageId);
         } catch {
-          // Ignore temp dir cleanup error
+          // Keep the entry and its path so a later reconciliation can retry by re-enumerating descriptors.
         }
-        this.stagedEncryptedImports.delete(stageId);
       }
     }
     while (this.stagedEncryptedImports.size > 5) {
       const oldestKey = this.stagedEncryptedImports.keys().next().value;
       if (!oldestKey) break;
       const oldest = this.stagedEncryptedImports.get(oldestKey);
-      if (oldest) {
-        try {
-          fs.rmSync(oldest.stagedDir, { recursive: true, force: true });
-        } catch {
-          // Ignore temp dir cleanup error
-        }
+      if (!oldest) { this.stagedEncryptedImports.delete(oldestKey); continue; }
+      try {
+        this.removeStagedImportDirectory(oldest.stagedDir);
+        this.stagedEncryptedImports.delete(oldestKey);
+      } catch {
+        break;
       }
-      this.stagedEncryptedImports.delete(oldestKey);
     }
   }
 
@@ -10190,10 +10220,16 @@ export class RecursiveEarthStore {
     try {
       this.pruneExpiredStagedImports();
 
+      let stagingDirectoryCapability: NativeReceiptDirectoryCapability | undefined;
+      if (this.nativeStoreDirectory) {
+        fs.mkdirSync(this.importStagingDir, { recursive: true, mode: 0o700 });
+        stagingDirectoryCapability = this.getNativeImportStagingDirectory();
+      }
       const isolated = decryptAndVerifyEncryptedBackupInIsolation<RecursiveEarthState>({
         bundleInput,
         passphrase,
         stagingRootDir: this.importStagingDir,
+        stagingDirectoryCapability,
         validateState: isValidLoadedState,
       });
 
@@ -10270,12 +10306,13 @@ export class RecursiveEarthStore {
     const entry = this.stagedEncryptedImports.get(stageId);
     if (!entry) return false;
     try {
-      fs.rmSync(entry.stagedDir, { recursive: true, force: true });
+      this.removeStagedImportDirectory(entry.stagedDir);
+      this.stagedEncryptedImports.delete(stageId);
+      return true;
     } catch {
-      // Ignore temp dir cleanup error
+      // Preserve the staged-import record when cleanup is uncertain.
+      return false;
     }
-    this.stagedEncryptedImports.delete(stageId);
-    return true;
   }
 
   public confirmEncryptedBackupRestore(params: {
@@ -10553,11 +10590,12 @@ export class RecursiveEarthStore {
       return { ok: false, persistenceFailed: persistenceFailure, error: msg };
     } finally {
       try {
-        fs.rmSync(staged.stagedDir, { recursive: true, force: true });
-      } catch {
-        // Ignore temp dir cleanup error
+        this.removeStagedImportDirectory(staged.stagedDir);
+        this.stagedEncryptedImports.delete(stageId);
+      } catch (cleanupError) {
+        // Keep the record for a later descriptor-based reconciliation; do not mask the restore result.
+        this.lastPersistError = `Staged import cleanup is uncertain: ${cleanupError instanceof Error ? cleanupError.message : 'unknown error'}`;
       }
-      this.stagedEncryptedImports.delete(stageId);
     }
   }
 }

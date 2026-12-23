@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -144,10 +144,132 @@ test('store startup and process-local expiry pruning preserve staging directorie
 });
 
 
+test('expired native staged imports are removed post-order through pinned descriptors and unknown entries are preserved', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-staged-import-pinned-cleanup-'));
+  const stagingRoot = path.join(root, 'staging');
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(root, 'recursive-earth-state.json'),
+    backupRoot: root,
+    nativePersistenceFactory: (paths) => createNativeStoreTestDependencies(paths),
+  });
+  type StageRecord = {
+    stageId: string; backupId: string; stagedDir: string; stagedFilePath: string;
+    payloadSha256: string; expiresAtMs: number; preview: object;
+  };
+  const internals = store as unknown as {
+    stagedEncryptedImports: Map<string, StageRecord>;
+    pruneExpiredStagedImports(): void;
+  };
+  try {
+    fs.mkdirSync(stagingRoot, { recursive: true, mode: 0o700 });
+    const stagedDir = fs.mkdtempSync(path.join(stagingRoot, 're-import-stage-owned-'));
+    const nestedDir = path.join(stagedDir, 'nested');
+    fs.mkdirSync(nestedDir, { mode: 0o700 });
+    const stagedFilePath = path.join(stagedDir, 'decrypted-state.json');
+    fs.writeFileSync(stagedFilePath, '{"safe":true}', { mode: 0o600 });
+    fs.writeFileSync(path.join(stagedDir, '.staging-meta.json'), '{"owned":true}', { mode: 0o600 });
+    fs.writeFileSync(path.join(nestedDir, 'nested.txt'), 'nested', { mode: 0o600 });
+    internals.stagedEncryptedImports.set('stg_expired_native', {
+      stageId: 'stg_expired_native', backupId: 'backup-test', stagedDir, stagedFilePath,
+      payloadSha256: 'a'.repeat(64), expiresAtMs: Date.now() - 1, preview: {},
+    });
+    internals.pruneExpiredStagedImports();
+    assert.equal(fs.existsSync(stagedDir), false, 'post-order pinned cleanup removes the staged directory tree');
+    assert.equal(internals.stagedEncryptedImports.has('stg_expired_native'), false);
+
+    const unsafeDir = fs.mkdtempSync(path.join(stagingRoot, 're-import-stage-unsafe-'));
+    fs.symlinkSync('/etc/passwd', path.join(unsafeDir, 'unexpected-link'));
+    internals.stagedEncryptedImports.set('stg_unsafe_native', {
+      stageId: 'stg_unsafe_native', backupId: 'backup-test', stagedDir: unsafeDir,
+      stagedFilePath: path.join(unsafeDir, 'missing.json'), payloadSha256: 'b'.repeat(64),
+      expiresAtMs: Date.now() - 1, preview: {},
+    });
+    internals.pruneExpiredStagedImports();
+    assert.equal(fs.existsSync(path.join(unsafeDir, 'unexpected-link')), true,
+      'unknown symlink entries are not followed or deleted');
+    assert.equal(internals.stagedEncryptedImports.has('stg_unsafe_native'), true,
+      'cleanup uncertainty retains the in-memory stage record for reconciliation');
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('real SIGTERM drains an in-flight HTTP request before store close and ignores a signal storm', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-graceful-process-'));
+  const readyPath = path.join(root, 'ready.json');
+  const activePath = path.join(root, 'request-active');
+  const closedPath = path.join(root, 'store-closed');
+  const fixture = path.join(process.cwd(), 'tests/fixtures/gracefulShutdownChild.ts');
+  const child = spawn('bun', ['run', fixture], {
+    stdio: 'ignore',
+    env: {
+      ...process.env,
+      RE_GRACEFUL_ROOT: root,
+      RE_GRACEFUL_READY: readyPath,
+      RE_GRACEFUL_ACTIVE: activePath,
+      RE_GRACEFUL_CLOSED: closedPath,
+    },
+  });
+  const childExit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    child.once('exit', (code, signal) => resolve({ code, signal }));
+    child.once('error', reject);
+  });
+  const waitForFile = async (filePath: string): Promise<void> => {
+    const deadline = Date.now() + 10_000;
+    while (!fs.existsSync(filePath)) {
+      if (child.exitCode !== null) throw new Error(`graceful fixture exited early with ${child.exitCode}`);
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${filePath}`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  try {
+    await waitForFile(readyPath);
+    const { port } = JSON.parse(fs.readFileSync(readyPath, 'utf8')) as { port: number };
+    const responsePromise = fetch(`http://127.0.0.1:${port}/in-flight`);
+    await waitForFile(activePath);
+    child.kill('SIGTERM');
+    setTimeout(() => { if (child.exitCode === null) child.kill('SIGINT'); }, 10);
+    const response = await responsePromise;
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'request-drained');
+    const exit = await Promise.race([
+      childExit,
+      new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error('graceful child did not exit after draining')), 10_000)),
+    ]);
+    assert.equal(exit.code, 0, `graceful child exited unexpectedly: ${JSON.stringify(exit)}`);
+    assert.equal(fs.readFileSync(closedPath, 'utf8'), 'store-closed',
+      'store close must run only after the active request has completed');
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('HTTP drain callback error does not close persistence beneath uncertain in-flight work', () => {
+  let signalListener: (() => void) | undefined;
+  let closeCallback: ((error?: Error) => void) | undefined;
+  let storeClosed = false;
+  let exitCode = 0;
+  const errors: unknown[] = [];
+  registerGracefulShutdown(
+    { close: (callback) => { closeCallback = callback; } },
+    { close: () => { storeClosed = true; } },
+    { once: (_signal, listener) => { signalListener = listener; } },
+    { log: () => undefined, error: (_message, error) => { errors.push(error); } },
+    (code) => { exitCode = code; },
+  );
+  signalListener?.();
+  closeCallback?.(new Error('in-flight drain uncertain'));
+  assert.equal(storeClosed, false);
+  assert.equal(exitCode, 1);
+  assert.equal(errors.length, 1);
+});
+
 test('store close retries only native capabilities whose close previously failed', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-close-retry-'));
   let failBackupClose = true;
-  const closeAttempts = { quarantine: 0, backup: 0, store: 0 };
+  const closeAttempts = { quarantine: 0, backup: 0, staging: 0, store: 0 };
   const store = new RecursiveEarthStore({
     dataFile: path.join(root, 'recursive-earth-state.json'),
     backupRoot: root,
@@ -165,9 +287,9 @@ test('store close retries only native capabilities whose close previously failed
   try {
     assert.throws(() => store.close(), /close is incomplete/);
     assert.equal(store.isClosed(), true, 'store rejects new work after the first close attempt');
-    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 1, store: 1 });
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 1, staging: 0, store: 1 });
     store.close();
-    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 2, store: 1 },
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 2, staging: 0, store: 1 },
       'only the capability whose close failed is retried');
   } finally {
     store.close();
