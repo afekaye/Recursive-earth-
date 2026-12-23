@@ -52,6 +52,57 @@ try {
   lockTwo.close();
   assert.equal(fs.statSync(lockPath).isFile(), true, 'lock inode remains present after release');
 
+  // Pinned deletion is available only under the private directory's cross-process lock.
+  dir.lockExclusive();
+  try {
+    assert.throws(() => dir.unlinkPinned('missing', dir.openRead.bind(dir)), { code: 'EINVAL' });
+    const pinnedDeletePath = path.join(archive, 'pinned-delete.txt');
+    const pinnedDelete = dir.createExclusive('pinned-delete.txt');
+    pinnedDelete.write(Buffer.from('pinned payload'));
+    pinnedDelete.sync();
+    pinnedDelete.close();
+    const pinnedDeleteRead = dir.openRead('pinned-delete.txt');
+    dir.unlinkPinned('pinned-delete.txt', pinnedDeleteRead);
+    pinnedDeleteRead.close();
+    assert.equal(fs.existsSync(pinnedDeletePath), false, 'pinned unlink removes the exact opened inode');
+
+    const replacedPath = path.join(archive, 'pinned-replaced.txt');
+    const savedOriginalPath = path.join(archive, 'pinned-replaced-original.txt');
+    const original = dir.createExclusive('pinned-replaced.txt');
+    original.write(Buffer.from('original inode'));
+    original.sync();
+    original.close();
+    const originalPinned = dir.openRead('pinned-replaced.txt');
+    fs.renameSync(replacedPath, savedOriginalPath);
+    fs.writeFileSync(replacedPath, 'replacement inode', { mode: 0o600 });
+    assert.throws(() => dir.unlinkPinned('pinned-replaced.txt', originalPinned), { code: 'ESTALE' },
+      'a replacement basename must never be unlinked as the pinned object');
+    assert.equal(fs.readFileSync(replacedPath, 'utf8'), 'replacement inode');
+    assert.equal(fs.readFileSync(savedOriginalPath, 'utf8'), 'original inode');
+    originalPinned.close();
+    fs.unlinkSync(replacedPath);
+    fs.unlinkSync(savedOriginalPath);
+
+    dir.mkdir('pinned-rmdir');
+    const pinnedDirectory = dir.openChild('pinned-rmdir');
+    dir.rmdirPinned('pinned-rmdir', pinnedDirectory);
+    pinnedDirectory.close();
+    assert.equal(fs.existsSync(path.join(archive, 'pinned-rmdir')), false,
+      'pinned rmdir removes the exact opened empty directory');
+
+    dir.mkdir('pinned-rmdir-nonempty');
+    fs.writeFileSync(path.join(archive, 'pinned-rmdir-nonempty', 'keep.txt'), 'keep');
+    const nonemptyDirectory = dir.openChild('pinned-rmdir-nonempty');
+    assert.throws(() => dir.rmdirPinned('pinned-rmdir-nonempty', nonemptyDirectory), { code: 'ENOTEMPTY' });
+    nonemptyDirectory.close();
+    assert.equal(fs.readFileSync(path.join(archive, 'pinned-rmdir-nonempty', 'keep.txt'), 'utf8'), 'keep',
+      'nonempty directory must be restored and preserved');
+    fs.unlinkSync(path.join(archive, 'pinned-rmdir-nonempty', 'keep.txt'));
+    fs.rmdirSync(path.join(archive, 'pinned-rmdir-nonempty'));
+  } finally {
+    dir.unlock();
+  }
+
   const initialEntries = dir.listEntries();
   const nestedMetadata = initialEntries.find(entry => entry.name === 'nested');
   assert.equal(nestedMetadata.type, 'directory');
