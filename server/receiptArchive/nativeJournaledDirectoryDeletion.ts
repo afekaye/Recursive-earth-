@@ -170,7 +170,7 @@ function validateIntent(value: unknown): Intent {
   }
   component(item.original_name);
   component(item.tombstone_name);
-  if (!item.tombstone_name.startsWith('.re-dir-tombstone-') || item.original_name === item.tombstone_name) {
+  if (!item.tombstone_name.startsWith('.re-tombstone-dir-') || item.original_name === item.tombstone_name) {
     throw new NativeJournaledDirectoryDeletionError('Directory tombstone binding is invalid', 'CORRUPT');
   }
   const expected = validateIdentity(item.expected);
@@ -216,7 +216,7 @@ export class NativeJournaledDirectoryDeletion {
     component(name);
     this.acquire();
     const operationId = crypto.randomUUID();
-    const tombstoneName = `.re-dir-tombstone-${operationId}`;
+    const tombstoneName = `.re-tombstone-dir-${operationId}`;
     const intentName = `${INTENT_PREFIX}${operationId}.json`;
     let durable = false;
     try {
