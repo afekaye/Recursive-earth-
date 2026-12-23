@@ -36,7 +36,11 @@ test('native store coordinator publishes primary and last-good as one recoverabl
   }
 });
 
-for (const crashPhase of ['after_intent_durable', 'after_target_published']) {
+for (const crashPhase of [
+  'after_intent_durable',
+  'after_target_published',
+  'after_journal_unlinked_before_sync',
+]) {
   test(`fresh-process recovery rolls forward after process termination at ${crashPhase}`, () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-transaction-crash-'));
     fs.writeFileSync(path.join(root, 'recursive-earth-state.json'), '{"generation":1}');
