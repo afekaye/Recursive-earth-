@@ -159,3 +159,45 @@ test('Owner proof issue retry survives clock changes and signing-key rotation; c
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('Owner effect receipt retry preserves the first durable completion record', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-receipt-retry-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  let now = 1_900_000_000_000;
+  try {
+    const ledger = new NativeOwnerProofLedger(directory, signer, () => now);
+    const auth = authorization({
+      authorizationId: 'authz-effect-retry',
+      nonce: 'nonce-effect-retry',
+      expiresAtMs: now + 30_000,
+    });
+    const capability = await ledger.reserveAndIssue(auth, 5);
+    assert.equal(await ledger.consume(capability, auth), 'consumed');
+    const receipt = {
+      effectId: 'restore-effect-retry',
+      targetIdentity: 'store-generation-12',
+      resultDigest: 'e'.repeat(64),
+      completedAtMs: now + 1,
+      outcome: 'committed' as const,
+    };
+    assert.equal(ledger.recordEffectReceipt(auth.authorizationId, receipt), 'recorded');
+    now += 50;
+    assert.equal(ledger.recordEffectReceipt(auth.authorizationId, {
+      ...receipt,
+      completedAtMs: now,
+    }), 'already_recorded',
+    'retry time must not make an identical durable effect receipt conflict');
+    assert.throws(() => ledger.recordEffectReceipt(auth.authorizationId, {
+      ...receipt,
+      resultDigest: 'f'.repeat(64),
+      completedAtMs: now,
+    }), /owner_proof_effect_receipt_conflict/,
+    'the same effect ID cannot be rebound to different result bytes');
+    assert.equal(ledger.status(auth.authorizationId).state, 'completed');
+  } finally {
+    try { directory.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
