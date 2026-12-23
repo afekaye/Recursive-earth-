@@ -2269,7 +2269,7 @@ async function startServer() {
             severity: 'critical',
             resource_type: 'owner_proof',
             resource_id: payload.authorizationId,
-            outcome: 'pending_unknown',
+            outcome: 'recorded',
             details: `Project archive response finished but durable Owner proof receipt persistence failed: ${getSafeErrorMessage(receiptError)}`,
           });
         }
