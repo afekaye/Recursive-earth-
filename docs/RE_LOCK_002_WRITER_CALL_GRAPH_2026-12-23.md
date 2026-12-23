@@ -36,7 +36,7 @@ Status: source inventory in progress; the graph is not yet globally serialized. 
 - Expiry, cancellation and restore-finally cleanup in RecursiveEarthStore now use the retained staging-root capability, parent/child flocks, explicit post-order traversal, openReadArchive / openChildArchive, unlinkPinned / rmdirPinned, and directory syncs.
 - Unknown entry types, symlinks, non-private directories, stale identities and ambiguous failures are preserved; the in-memory stage record is retained when cleanup is uncertain.
 - The staging root is created private (0700) before use.
-- Remaining bypasses: decryptAndVerifyEncryptedBackupInIsolation still has pathname-recursive cleanup on its own failure/invalid-structure branches; cleanupAbandonedStagingDirs remains a pathname-based helper and is not connected to the new capability traversal. These must be migrated or explicitly disabled for native production use before this namespace is complete.
+- decryptAndVerifyEncryptedBackupInIsolation now accepts the retained staging-root capability and uses the shared descriptor-relative post-order cleanup on its failure/invalid-structure branches when invoked by RecursiveEarthStore. cleanupAbandonedStagingDirs also has a native-capability branch using pinned traversal; its pathname fallback remains only for callers that do not supply a capability. No production caller of cleanupAbandonedStagingDirs was found in this source snapshot, so its invocation policy still needs an explicit decision.
 
 ## E. Audit and displaced-checkpoint archives
 
