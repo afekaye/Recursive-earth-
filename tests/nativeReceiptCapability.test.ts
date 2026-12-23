@@ -46,6 +46,10 @@ directory = {
   rmdir: (_name: string) => undefined,
   unlinkPinned: (_name: string, _pinnedFile: NativeReceiptFileCapability) => 'removed',
   rmdirPinned: (_name: string, _pinnedDirectory: NativeReceiptDirectoryCapability) => 'removed',
+  movePinnedToTombstone: (_name, _tombstone, _pinnedFile) => 'moved',
+  moveDirectoryToTombstone: (_name, _tombstone, _pinnedDirectory) => 'moved',
+  unlinkPinnedTombstone: (_tombstone, _pinnedFile) => 'removed',
+  rmdirPinnedTombstone: (_tombstone, _pinnedDirectory) => 'removed',
   list: () => [],
   sync: () => undefined,
   close: () => undefined,
@@ -86,19 +90,24 @@ import { removePinnedDirectoryTree } from "../server/receiptArchive/nativeDirect
 
 test("uncertain root tombstone removal preserves the staged directory for reconciliation", () => {
   const expected = {
-    identityVersion: 2 as const,
+    identityVersion: 3 as const,
     name: "stage-root",
     type: "directory" as const,
     dev: 1,
     ino: 2,
     size: 0,
+    dev64: 1n,
+    ino64: 2n,
+    size64: 0n,
     mode: 0o700,
     mtimeMs: 0,
     ctimeMs: 0,
     mtimeSec: 0,
     mtimeNsec: 0,
     ctimeSec: 0,
-    ctimeNsec: 0
+    ctimeNsec: 0,
+    mtimeSec64: 0n,
+    ctimeSec64: 0n
   };
   let parentListCalls = 0;
   let parentUnlocked = false;
