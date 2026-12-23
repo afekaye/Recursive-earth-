@@ -2178,6 +2178,11 @@ async function startServer() {
         prunePendingProjectArchives(now);
         pendingProjectArchives.set(scope.authorizationId, { archive, expiresAtMs: scope.expiresAtMs });
         prunePendingProjectArchives(now);
+        const expiryTimer = setTimeout(() => {
+          const current = pendingProjectArchives.get(scope.authorizationId);
+          if (current && current.expiresAtMs <= Date.now()) pendingProjectArchives.delete(scope.authorizationId);
+        }, OWNER_PROOF_TTL_MS + 100);
+        expiryTimer.unref?.();
         setOwnerProofCookie(req, res, issued);
         res.setHeader('X-Owner-Proof-Authorization-Id', scope.authorizationId);
         const separator = req.originalUrl.includes('?') ? '&' : '?';
