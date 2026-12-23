@@ -7,20 +7,22 @@ const root = process.env.RE_STORE_RECOVERY_ROOT;
 if (!mode || !root) throw new Error('Fresh-process store fixture requires mode and root.');
 
 const dataFile = `${root}/recursive-earth-state.json`;
+let armCrash = false;
 const store = new RecursiveEarthStore({
   dataFile,
   backupRoot: root,
   nativePersistenceFactory: (paths) => createNativeStoreTestDependencies(
     paths,
     (phase, index) => {
-      if (mode === 'crash' && phase === 'after_target_published' && index === 0) {
-        process.exit(86);
-      }
+      if (!armCrash) return;
+      if (mode === 'crash' && phase === 'after_target_published' && index === 0) process.exit(86);
+      if (mode === 'crash-unlink' && phase === 'after_journal_unlinked_before_sync') process.exit(87);
     },
   ),
 });
 
-if (mode === 'crash') {
+if (mode === 'crash' || mode === 'crash-unlink') {
+  armCrash = true;
   store.authenticateUser('missing-recovery-fixture@example.invalid', 'not-a-password');
   store.close();
   process.exit(0);
