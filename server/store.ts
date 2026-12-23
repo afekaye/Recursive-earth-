@@ -1883,6 +1883,7 @@ export interface NativeStorePersistenceDependencies {
   backupDirectory: NativeReceiptDirectoryCapability;
   quarantineDirectory: NativeReceiptDirectoryCapability;
   auditArchiveDirectory?: NativeReceiptDirectoryCapability;
+  displacedCheckpointDirectory?: NativeReceiptDirectoryCapability;
   onTransactionPhase?: (phase: import('./nativeStoreTransactionCoordinator.ts').NativeStoreTransactionPhase, index?: number) => void;
   beforeCapabilityClose?: (name: 'quarantine' | 'backup' | 'staging' | 'store') => void;
 }
@@ -1892,6 +1893,7 @@ export interface NativeStorePersistencePaths {
   backupDirectoryPath: string;
   quarantineDirectoryPath: string;
   auditArchiveDirectoryPath?: string;
+  displacedCheckpointDirectoryPath?: string;
 }
 
 export type NativeStorePersistenceFactory = (
@@ -1906,16 +1908,20 @@ function createNativeStorePersistenceDependencies(
   let backupDirectory: NativeReceiptDirectoryCapability | null = null;
   let quarantineDirectory: NativeReceiptDirectoryCapability | null = null;
   let auditArchiveDirectory: NativeReceiptDirectoryCapability | null = null;
+  let displacedCheckpointDirectory: NativeReceiptDirectoryCapability | null = null;
   try {
     backupDirectory = openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.backupDirectoryPath);
     quarantineDirectory = openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.quarantineDirectoryPath);
     auditArchiveDirectory = paths.auditArchiveDirectoryPath
       ? openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.auditArchiveDirectoryPath)
       : null;
-    return { storeDirectory, backupDirectory, quarantineDirectory, auditArchiveDirectory: auditArchiveDirectory ?? undefined };
+    displacedCheckpointDirectory = paths.displacedCheckpointDirectoryPath
+      ? openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.displacedCheckpointDirectoryPath)
+      : null;
+    return { storeDirectory, backupDirectory, quarantineDirectory, auditArchiveDirectory: auditArchiveDirectory ?? undefined, displacedCheckpointDirectory: displacedCheckpointDirectory ?? undefined };
   } catch (error) {
     const closeErrors: unknown[] = [];
-    for (const directory of [auditArchiveDirectory, quarantineDirectory, backupDirectory, storeDirectory]) {
+    for (const directory of [displacedCheckpointDirectory, auditArchiveDirectory, quarantineDirectory, backupDirectory, storeDirectory]) {
       if (!directory) continue;
       try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
     }
@@ -1941,6 +1947,8 @@ export class RecursiveEarthStore {
   private readonly nativeStoreTransactions: NativeStoreTransactionCoordinator | null;
   private readonly nativeBackupTransactions: NativeStoreTransactionCoordinator | null;
   private readonly nativeAuditTransactions: NativeStoreTransactionCoordinator | null;
+  private readonly nativeDisplacedTransactions: NativeStoreTransactionCoordinator | null;
+  private nativeDisplacedDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeAuditDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeBackupDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null = null;
@@ -1992,12 +2000,14 @@ export class RecursiveEarthStore {
           backupDirectoryPath: this.localBackupDir,
           quarantineDirectoryPath: this.quarantineDir,
           auditArchiveDirectoryPath: this.auditArchiveDir,
+          displacedCheckpointDirectoryPath: this.displacedCheckpointDir,
         })
       : null;
     this.nativeStoreDirectory = nativeDependencies?.storeDirectory ?? null;
     this.nativeBackupDirectory = nativeDependencies?.backupDirectory ?? null;
     this.nativeQuarantineDirectory = nativeDependencies?.quarantineDirectory ?? null;
     this.nativeAuditDirectory = nativeDependencies?.auditArchiveDirectory ?? null;
+    this.nativeDisplacedDirectory = nativeDependencies?.displacedCheckpointDirectory ?? null;
     this.beforeNativeCapabilityClose = nativeDependencies?.beforeCapabilityClose;
     this.nativeStoreTransactions = this.nativeStoreDirectory
       ? new NativeStoreTransactionCoordinator(this.nativeStoreDirectory, nativeDependencies?.onTransactionPhase)
@@ -2008,15 +2018,19 @@ export class RecursiveEarthStore {
     this.nativeAuditTransactions = this.nativeAuditDirectory
       ? new NativeStoreTransactionCoordinator(this.nativeAuditDirectory)
       : null;
+    this.nativeDisplacedTransactions = this.nativeDisplacedDirectory
+      ? new NativeStoreTransactionCoordinator(this.nativeDisplacedDirectory)
+      : null;
     try {
-      // Recover state, backup pairs and audit archive index/chunk pairs before any reader selects a recovery point.
+      // Recover state, backup pairs, audit chunks and displaced-checkpoint archive/manifest pairs before any reader selects a recovery point.
       this.nativeStoreTransactions?.recover();
       this.nativeBackupTransactions?.recover();
       this.nativeAuditTransactions?.recover();
+      this.nativeDisplacedTransactions?.recover();
       this.state = this.loadFromDisk();
     } catch (startupError) {
       const closeErrors: unknown[] = [];
-      for (const directory of [this.nativeAuditDirectory, this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
+      for (const directory of [this.nativeDisplacedDirectory, this.nativeAuditDirectory, this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
         if (!directory) continue;
         try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
       }
@@ -2049,6 +2063,7 @@ export class RecursiveEarthStore {
       ['backup', this.nativeBackupDirectory],
       ['audit', this.nativeAuditDirectory],
       ['staging', this.nativeImportStagingDirectory],
+      ['audit', this.nativeDisplacedDirectory],
       ['store', this.nativeStoreDirectory],
     ] as const;
     for (const [name, directory] of capabilities) {
@@ -7026,7 +7041,7 @@ export class RecursiveEarthStore {
         preservedCreationOverrides: preservedOverrides,
         preservedRecoinWallets: linkedWallets,
         conflictReport,
-      });
+      }, this.nativeDisplacedDirectory ?? undefined, this.nativeDisplacedTransactions ?? undefined);
       if (!archiveRes.ok || !archiveRes.meta) {
         const archiveFailureAudit = this.recordAuditDurably({
           actor_id: owner.id,
