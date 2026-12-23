@@ -67,6 +67,20 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Build the production native addon at its deployment path
         run: bun run build:native
+      - name: Build isolated RE_TESTING addon with native process-crash failpoints
+        env:
+          NATIVE_ADDON_TESTING: "1"
+          NATIVE_ADDON_OUTPUT_DIR: build/native-test
+        run: bun run build:native
+      - name: Exercise native C directory rename and rmdir crash boundaries
+        env:
+          NATIVE_DIRFD_ADDON: ${{ github.workspace }}/build/native-test/native_dirfd_capability.node
+        run: node tests/native/native_crash_boundary_test.cjs
+      - name: Exercise journaled directory recovery across fresh OS processes
+        env:
+          RE_NATIVE_DIRFD_ADDON: ${{ github.workspace }}/build/native/native_dirfd_capability.node
+          RE_TEST_NATIVE_DIRFD_ADDON: ${{ github.workspace }}/build/native-test/native_dirfd_capability.node
+        run: bun run tsx --test tests/nativeJournaledDirectoryDeletion.crash.integration.test.ts
       - name: Exercise production addon loader and store transaction rollback matrix
         env:
           RE_NATIVE_DIRFD_ADDON: ${{ github.workspace }}/build/native/native_dirfd_capability.node
