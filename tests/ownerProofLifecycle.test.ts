@@ -183,7 +183,7 @@ test('Owner effect receipt retry preserves the first durable completion record',
       ...receipt,
       resultDigest: 'f'.repeat(64),
       completedAtMs: now,
-    }), /owner_proof_effect_receipt_conflict/);
+    }), /owner_proof_delivery_acknowledgement_conflict/);
     assert.equal(ledger.status(auth.authorizationId).state, 'completed');
   } finally {
     try { directory.close(); } catch {}
@@ -228,7 +228,7 @@ test('local protected effect and Owner receipt commit under one journal with com
       targetName: 'protected-state.json',
       expectedCurrentSha256: expected,
       bytes: Buffer.from('different-result'),
-    }), /owner_proof_effect_receipt_conflict/);
+    }), /owner_proof_delivery_acknowledgement_conflict/);
   } finally {
     try { directory.close(); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
@@ -281,6 +281,77 @@ test('fresh-process recovery completes a local protected effect and its receipt 
   } finally {
     try { directory.close(); } catch {}
     try { reopened?.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('project archive proof remains pending_unknown until authenticated client digest acknowledgement', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-client-ack-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  try {
+    const ledger = new NativeOwnerProofLedger(directory, signer);
+    const auth = authorization({
+      operation: 'project_archive_download',
+      archiveId: 'recursive-earth-project-test.zip',
+      manifestSha256: 'e'.repeat(64),
+      authorizationId: 'authz-client-ack',
+      nonce: 'nonce-client-ack',
+    });
+    const capability = await ledger.reserveAndIssue(auth, 4);
+    assert.equal(await ledger.consume(capability, auth), 'consumed');
+    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
+
+    const scope = ledger.getClientDeliveryAcknowledgementScope(auth.authorizationId);
+    assert.deepEqual(scope, {
+      operation: auth.operation,
+      archiveId: auth.archiveId,
+      generation: auth.generation,
+      manifestSha256: auth.manifestSha256,
+      expiresAtMs: auth.expiresAtMs,
+      nonce: auth.nonce,
+      authorizationId: auth.authorizationId,
+    });
+
+    // A legacy response-finish receipt is not proof that the browser received
+    // and verified the archive bytes.
+    assert.equal(ledger.recordEffectReceipt(auth.authorizationId, {
+      effectId: auth.authorizationId,
+      targetIdentity: `project-archive:${auth.archiveId}`,
+      resultDigest: auth.manifestSha256,
+      completedAtMs: Date.now(),
+      outcome: 'committed',
+    }), 'recorded');
+    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
+
+    assert.throws(
+      () => ledger.recordClientDeliveryAcknowledgement(
+        auth.authorizationId,
+        { ...auth, manifestSha256: 'f'.repeat(64) },
+        4096,
+      ),
+      /owner_proof_delivery_acknowledgement_scope_mismatch/,
+    );
+    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
+
+    assert.equal(
+      ledger.recordClientDeliveryAcknowledgement(auth.authorizationId, auth, 4096),
+      'recorded',
+    );
+    assert.equal(ledger.status(auth.authorizationId).state, 'completed');
+    assert.equal(
+      ledger.recordClientDeliveryAcknowledgement(auth.authorizationId, auth, 4096),
+      'already_recorded',
+      'the same digest-bound client acknowledgement is idempotent',
+    );
+    assert.throws(
+      () => ledger.recordClientDeliveryAcknowledgement(auth.authorizationId, auth, 4097),
+      /owner_proof_delivery_acknowledgement_conflict/,
+      'a duplicate acknowledgement cannot alter the recorded byte count',
+    );
+  } finally {
+    directory.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

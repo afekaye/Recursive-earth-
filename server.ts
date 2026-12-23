@@ -17,6 +17,7 @@ import {
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
 import {
+  authorizeOwnerArchiveSession,
   type OwnerArchiveScope,
   type OwnerSessionAdapterDependencies,
   type TrustedOwnerSessionContext,
@@ -2257,28 +2258,10 @@ async function startServer() {
       res.setHeader('X-Archive-Sha256', archive.sha256);
       res.setHeader('X-Owner-Proof-Authorization-Id', payload.authorizationId);
       res.setHeader('Content-Length', String(archive.buffer.length));
-      res.once('finish', () => {
-        try {
-          ledger.recordEffectReceipt(payload.authorizationId, {
-            effectId: payload.authorizationId,
-            targetIdentity: `project-archive:${archive.filename}`,
-            resultDigest: archive.sha256,
-            completedAtMs: Date.now(),
-            outcome: 'committed',
-          });
-        } catch (receiptError) {
-          store.recordAuditDurably({
-            actor_id: resolvedUser!.id,
-            actor_email: resolvedUser!.email,
-            event_type: 'OWNER_PROOF_EFFECT_RECEIPT_PERSISTENCE_FAILED',
-            severity: 'critical',
-            resource_type: 'owner_proof',
-            resource_id: payload.authorizationId,
-            outcome: 'recorded',
-            details: `Project archive response finished but durable Owner proof receipt persistence failed: ${getSafeErrorMessage(receiptError)}`,
-          });
-        }
-      });
+      // A response 'finish' event proves only that Node handed bytes to the
+      // transport. It is not a client receipt. Keep the consumed proof in
+      // pending_unknown until the authenticated client verifies SHA-256 and
+      // posts the explicit acknowledgement endpoint below.
       res.status(200).send(archive.buffer);
     } catch (err) {
       clearOwnerProofCookie(res);
@@ -2286,6 +2269,70 @@ async function startServer() {
       const status = message.includes('owner_proof_native_store_capability_unavailable') ||
         message.includes('owner_proof_signer') ? 503 : message.includes('owner_proof') ? 403 : 500;
       res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/owner/project-archive/acknowledge', requireAuth, requireOwner, async (req: AuthenticatedRequest, res: Response) => {
+    if (!OWNER_PROOF_SIGNER) {
+      res.status(503).json({ error: 'Owner proof signing is not configured.' });
+      return;
+    }
+    const context = req[OWNER_SESSION_CONTEXT];
+    if (!context) {
+      res.status(403).json({ error: 'Trusted Owner session context is unavailable.' });
+      return;
+    }
+    const body = req.body as {
+      authorization_id?: unknown;
+      archive_id?: unknown;
+      sha256?: unknown;
+      bytes?: unknown;
+    } | undefined;
+    if (!body || typeof body.authorization_id !== 'string' ||
+        typeof body.archive_id !== 'string' || body.archive_id.length < 1 || body.archive_id.length > 180 ||
+        typeof body.sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(body.sha256) ||
+        typeof body.bytes !== 'number' || !Number.isSafeInteger(body.bytes) ||
+        body.bytes < 1 || body.bytes > MAX_PENDING_PROJECT_ARCHIVE_BYTES) {
+      res.status(400).json({ error: 'Invalid archive delivery acknowledgement.' });
+      return;
+    }
+    try {
+      const ledger = store.getNativeOwnerProofLedger(OWNER_PROOF_SIGNER);
+      const scope = ledger.getClientDeliveryAcknowledgementScope(body.authorization_id);
+      if (!scope || scope.operation !== 'project_archive_download' ||
+          scope.archiveId !== body.archive_id ||
+          scope.manifestSha256 !== body.sha256) {
+        res.status(409).json({ error: 'Archive acknowledgement does not match the consumed Owner proof scope.' });
+        return;
+      }
+      const authorization = await authorizeOwnerArchiveSession(
+        context,
+        scope,
+        ownerSessionAdapterDependencies(),
+        { allowExpiredConsumedAcknowledgement: true },
+      );
+      if (!authorization.ok) {
+        res.status(403).json({ error: `Owner session revalidation failed: ${authorization.reason}` });
+        return;
+      }
+      const acknowledgement = ledger.recordClientDeliveryAcknowledgement(
+        body.authorization_id,
+        authorization,
+        body.bytes as number,
+      );
+      const status = ledger.status(body.authorization_id);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(200).json({
+        authorization_id: body.authorization_id,
+        acknowledgement,
+        state: status.state,
+        sha256: body.sha256,
+        bytes: body.bytes,
+      });
+    } catch (err) {
+      const message = getSafeErrorMessage(err);
+      res.status(message.includes('owner_proof_native_store_capability_unavailable') ? 503 : 409).json({ error: message });
     }
   });
 

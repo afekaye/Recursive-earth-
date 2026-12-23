@@ -376,6 +376,113 @@ export class NativeOwnerProofLedger {
     return created ? 'consumed' : 'already_consumed';
   }
 
+  /**
+   * Return the server-held scope for a client delivery acknowledgement. The
+   * caller must still revalidate the live Owner session before recording it.
+   */
+  getClientDeliveryAcknowledgementScope(authorizationId: string): OwnerArchiveScope | null {
+    if (!/^[A-Za-z0-9._:-]{1,160}$/.test(authorizationId)) return null;
+    const state = this.status(authorizationId);
+    if (state.state !== 'pending_unknown' && state.state !== 'completed') return null;
+    const reservedBytes = this.readRecord(`${this.artifactPrefix(authorizationId)}.reserved`);
+    if (!reservedBytes) return null;
+    try {
+      const reserved = JSON.parse(reservedBytes.toString('utf8')) as {
+        payload?: OwnerProofPayload;
+        payloadSha256?: string;
+      };
+      const payload = reserved.payload;
+      if (!payload || payload.authorizationId !== authorizationId ||
+          payload.operation !== 'project_archive_download' ||
+          !SAFE_SHA256.test(reserved.payloadSha256 || '') ||
+          sha256(encode(payload)) !== reserved.payloadSha256) return null;
+      return {
+        operation: payload.operation,
+        archiveId: payload.archiveId,
+        generation: payload.generation,
+        manifestSha256: payload.manifestSha256,
+        expiresAtMs: payload.expiresAtMs,
+        nonce: payload.nonce,
+        authorizationId: payload.authorizationId,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Record delivery only after the client has received the response body and
+   * independently verified its SHA-256. The session authorization is rebuilt
+   * by the route from the current trusted Owner context, not from request data.
+   */
+  recordClientDeliveryAcknowledgement(
+    authorizationId: string,
+    authorization: OwnerSessionAuthorization,
+    acknowledgedBytes: number,
+  ): 'recorded' | 'already_recorded' {
+    if (!Number.isSafeInteger(acknowledgedBytes) || acknowledgedBytes < 1 ||
+        acknowledgedBytes > 128 * 1024 * 1024 ||
+        authorization.authorizationId !== authorizationId) {
+      throw new Error('owner_proof_delivery_acknowledgement_invalid');
+    }
+    const prefix = this.artifactPrefix(authorizationId);
+    const reservedBytes = this.readRecord(`${prefix}.reserved`);
+    if (!reservedBytes) throw new Error('owner_proof_not_reserved');
+    const reserved = JSON.parse(reservedBytes.toString('utf8')) as {
+      payload?: OwnerProofPayload;
+      payloadSha256?: string;
+    };
+    const payload = reserved.payload;
+    if (!payload || payload.authorizationId !== authorizationId ||
+        payload.operation !== 'project_archive_download' ||
+        !SAFE_SHA256.test(reserved.payloadSha256 || '') ||
+        sha256(encode(payload)) !== reserved.payloadSha256 ||
+        !encode(canonicalPayload(authorization, payload.policyVersion)).equals(encode(payload))) {
+      throw new Error('owner_proof_delivery_acknowledgement_scope_mismatch');
+    }
+    const consumedBytes = this.readRecord(`${prefix}.consumed`);
+    if (!consumedBytes) throw new Error('owner_proof_not_consumed');
+    const consumed = JSON.parse(consumedBytes.toString('utf8')) as {
+      payloadSha256?: string;
+      consumedAtMs?: number;
+    };
+    if (consumed.payloadSha256 !== reserved.payloadSha256 ||
+        !Number.isSafeInteger(consumed.consumedAtMs)) {
+      throw new Error('owner_proof_consumption_corrupt');
+    }
+    const acknowledgement = encode({
+      authorizationId,
+      payloadSha256: reserved.payloadSha256,
+      archiveId: payload.archiveId,
+      resultDigest: payload.manifestSha256,
+      acknowledgedBytes,
+      acknowledgedAtMs: Math.max(this.now(), consumed.consumedAtMs as number),
+    });
+    const created = this.writeImmutable(`${prefix}.client-ack`, acknowledgement, (existingBytes) => {
+      let existing: {
+        authorizationId?: string;
+        payloadSha256?: string;
+        archiveId?: string;
+        resultDigest?: string;
+        acknowledgedBytes?: number;
+        acknowledgedAtMs?: number;
+      };
+      try { existing = JSON.parse(existingBytes.toString('utf8')) as typeof existing; }
+      catch { throw new Error('owner_proof_delivery_acknowledgement_corrupt'); }
+      if (existing.authorizationId !== authorizationId ||
+          existing.payloadSha256 !== reserved.payloadSha256 ||
+          existing.archiveId !== payload.archiveId ||
+          existing.resultDigest !== payload.manifestSha256 ||
+          existing.acknowledgedBytes !== acknowledgedBytes ||
+          !Number.isSafeInteger(existing.acknowledgedAtMs) ||
+          (existing.acknowledgedAtMs as number) < (consumed.consumedAtMs as number)) {
+        throw new Error('owner_proof_delivery_acknowledgement_conflict');
+      }
+      return true;
+    });
+    return created ? 'recorded' : 'already_recorded';
+  }
+
   recordEffectReceipt(
     authorizationId: string,
     receipt: OwnerProofEffectReceipt,
@@ -561,6 +668,31 @@ export class NativeOwnerProofLedger {
       };
       if (consumed.payloadSha256 !== reserved.payloadSha256 || !Number.isSafeInteger(consumed.consumedAtMs)) {
         return { state: 'corrupt' };
+      }
+      if (reserved.payload.operation === 'project_archive_download') {
+        // A legacy response-finish receipt is not a client acknowledgement.
+        // Only the separate digest-bound client-ack record can complete this
+        // operation, so pre-upgrade finish receipts remain pending_unknown.
+        const acknowledgementBytes = this.readRecord(`${prefix}.client-ack`);
+        if (!acknowledgementBytes) return { state: 'pending_unknown' };
+        const acknowledgement = JSON.parse(acknowledgementBytes.toString('utf8')) as {
+          authorizationId?: string;
+          payloadSha256?: string;
+          archiveId?: string;
+          resultDigest?: string;
+          acknowledgedBytes?: number;
+          acknowledgedAtMs?: number;
+        };
+        if (acknowledgement.authorizationId !== authorizationId ||
+            acknowledgement.payloadSha256 !== reserved.payloadSha256 ||
+            acknowledgement.archiveId !== reserved.payload.archiveId ||
+            acknowledgement.resultDigest !== reserved.payload.manifestSha256 ||
+            !Number.isSafeInteger(acknowledgement.acknowledgedBytes) ||
+            (acknowledgement.acknowledgedBytes as number) < 1 ||
+            (acknowledgement.acknowledgedBytes as number) > 128 * 1024 * 1024 ||
+            !Number.isSafeInteger(acknowledgement.acknowledgedAtMs) ||
+            (acknowledgement.acknowledgedAtMs as number) < (consumed.consumedAtMs as number)) return { state: 'corrupt' };
+        return { state: 'completed' };
       }
       const receiptBytes = this.readRecord(`${prefix}.receipt`);
       if (!receiptBytes) return { state: 'pending_unknown' };
