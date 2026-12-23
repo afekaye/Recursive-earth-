@@ -1932,6 +1932,7 @@ export class RecursiveEarthStore {
   /** Retained descriptor root used for all production primary/.last-good commits. */
   private readonly nativeStoreDirectory: NativeReceiptDirectoryCapability | null;
   private readonly nativeStoreTransactions: NativeStoreTransactionCoordinator | null;
+  private readonly nativeBackupTransactions: NativeStoreTransactionCoordinator | null;
   private nativeBackupDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeImportStagingDirectory: NativeReceiptDirectoryCapability | null = null;
@@ -1990,9 +1991,13 @@ export class RecursiveEarthStore {
     this.nativeStoreTransactions = this.nativeStoreDirectory
       ? new NativeStoreTransactionCoordinator(this.nativeStoreDirectory, nativeDependencies?.onTransactionPhase)
       : null;
+    this.nativeBackupTransactions = this.nativeBackupDirectory
+      ? new NativeStoreTransactionCoordinator(this.nativeBackupDirectory)
+      : null;
     try {
-      // Replay any durable multi-file store intent before reading either state generation.
+      // Recover both state generations and backup archive/manifest pairs before any reader selects a recovery point.
       this.nativeStoreTransactions?.recover();
+      this.nativeBackupTransactions?.recover();
       this.state = this.loadFromDisk();
     } catch (startupError) {
       const closeErrors: unknown[] = [];
@@ -2114,6 +2119,7 @@ export class RecursiveEarthStore {
         actorEmail,
         backupDir: this.localBackupDir,
         nativeDirectory: this.nativeBackupDirectory ?? undefined,
+        nativeTransactions: this.nativeBackupTransactions ?? undefined,
         reason: `Automatic pre-operation safety backup before ${actionDescription}.`,
         preOperationAction: actionDescription,
       });
@@ -2648,6 +2654,7 @@ export class RecursiveEarthStore {
               actorEmail: parsed.owner_email || resolveValidOwnerEmail(),
               backupDir: this.localBackupDir,
               nativeDirectory: this.nativeBackupDirectory ?? undefined,
+        nativeTransactions: this.nativeBackupTransactions ?? undefined,
               reason: 'Automatic pre-operation safety backup before startup schema backfill.',
               preOperationAction: 'loadFromDisk:startup_backfill',
             });
@@ -2743,6 +2750,7 @@ export class RecursiveEarthStore {
         validateState: isValidLoadedState,
         nativeDirectory: this.nativeBackupDirectory ?? undefined,
         nativeStoreDirectory: this.nativeStoreDirectory ?? undefined,
+        nativeBackupTransactions: this.nativeBackupTransactions ?? undefined,
       });
 
       if (recovered) {
@@ -2812,6 +2820,7 @@ export class RecursiveEarthStore {
       validateState: isValidLoadedState,
       nativeDirectory: this.nativeBackupDirectory ?? undefined,
       nativeStoreDirectory: this.nativeStoreDirectory ?? undefined,
+        nativeBackupTransactions: this.nativeBackupTransactions ?? undefined,
     });
     if (recoveredMissing) {
       const recState = recoveredMissing.recoveredState;
@@ -10029,6 +10038,7 @@ export class RecursiveEarthStore {
         actorEmail: owner.email,
         backupDir: this.localBackupDir,
         nativeDirectory: this.nativeBackupDirectory ?? undefined,
+        nativeTransactions: this.nativeBackupTransactions ?? undefined,
         reason: 'Manual Owner-initiated verified local backup.',
         note: typeof note === 'string' ? note : null,
       });
@@ -10066,7 +10076,7 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may verify backups.' };
     }
-    const report = verifyBackupRestorability(backupId, this.localBackupDir, this.nativeBackupDirectory ?? undefined);
+    const report = verifyBackupRestorability(backupId, this.localBackupDir, this.nativeBackupDirectory ?? undefined, this.nativeBackupTransactions ?? undefined);
     let auditPersisted = false;
     if (report.valid_and_recoverable) {
       const audit = this.recordAuditDurably({

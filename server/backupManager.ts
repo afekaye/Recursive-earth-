@@ -4,6 +4,7 @@ import path from 'path';
 import zlib from 'zlib';
 import crypto from 'crypto';
 import type { NativeReceiptDirectoryCapability } from './receiptArchive/nativeCapability.ts';
+import type { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
 import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
 import { publishNativeBackupFile, readNativeBackupFile, quarantineNativeBackupFile } from './receiptArchive/nativeBackupOperations.ts';
 import type {
@@ -604,8 +605,9 @@ export function createBackupBundle(params: {
   note?: string | null;
   preOperationAction?: string | null;
   nativeDirectory?: NativeReceiptDirectoryCapability;
+  nativeTransactions?: NativeStoreTransactionCoordinator;
 }): BackupManifest {
-  const { state, trigger, actorEmail, backupDir, reason, note = null, preOperationAction = null, nativeDirectory } = params;
+  const { state, trigger, actorEmail, backupDir, reason, note = null, preOperationAction = null, nativeDirectory, nativeTransactions } = params;
   if (!nativeDirectory) fs.mkdirSync(backupDir, { recursive: true });
 
   const now = new Date().toISOString();
@@ -644,7 +646,12 @@ export function createBackupBundle(params: {
 
   const archivePath = path.join(backupDir, archiveFilename);
   const manifestPath = path.join(backupDir, `${id}.manifest.json`);
-  if (nativeDirectory) {
+  if (nativeDirectory && nativeTransactions) {
+    nativeTransactions.commit([
+      { name: archiveFilename, bytes: gzBuf },
+      { name: `${id}.manifest.json`, bytes: Buffer.from(JSON.stringify(manifest, null, 2)) },
+    ]);
+  } else if (nativeDirectory) {
     publishNativeBackupFile(nativeDirectory, archiveFilename, gzBuf, 0o600, true);
     publishNativeBackupFile(nativeDirectory, `${id}.manifest.json`, Buffer.from(JSON.stringify(manifest, null, 2)), 0o600, true);
   } else {
@@ -654,7 +661,7 @@ export function createBackupBundle(params: {
 
   // A backup is not publishable and retention must not run until the exact
   // on-disk archive + manifest pair has passed the independent restore verifier.
-  const verification = verifyBackupRestorability(id, backupDir, nativeDirectory);
+  const verification = verifyBackupRestorability(id, backupDir, nativeDirectory, nativeTransactions);
   if (!verification.valid_and_recoverable) {
     throw new Error(
       `New backup ${id} failed read-back verification: ${verification.errors.join('; ') || 'unknown verification failure'}`
@@ -663,23 +670,16 @@ export function createBackupBundle(params: {
 
   manifest.last_verified_at = verification.verified_at;
   manifest.last_verification = verification;
-  if (nativeDirectory) {
-    // Native mode must keep the final manifest publication inside the retained
-    // directory capability. Replacing by staged descriptor-relative publish
-    // preserves the prior manifest if staging fails and reports uncertain
-    // durability if the rename completed but directory fsync did not.
-    publishNativeBackupFile(
-      nativeDirectory,
-      `${id}.manifest.json`,
-      Buffer.from(JSON.stringify(manifest, null, 2)),
-      0o600,
-      false,
-    );
+  if (nativeDirectory && nativeTransactions) {
+    nativeTransactions.commit([{ name: `${id}.manifest.json`, bytes: Buffer.from(JSON.stringify(manifest, null, 2)) }]);
+  } else if (nativeDirectory) {
+    // Compatibility path for callers that have not yet adopted the shared coordinator.
+    publishNativeBackupFile(nativeDirectory, `${id}.manifest.json`, Buffer.from(JSON.stringify(manifest, null, 2)), 0o600, false);
   } else {
     atomicWriteFile(manifestPath, JSON.stringify(manifest, null, 2));
   }
 
-  const publishedVerification = verifyBackupRestorability(id, backupDir, nativeDirectory);
+  const publishedVerification = verifyBackupRestorability(id, backupDir, nativeDirectory, nativeTransactions);
   if (!publishedVerification.valid_and_recoverable) {
     throw new Error(
       `New backup ${id} failed post-manifest publication verification: ${publishedVerification.errors.join('; ') || 'unknown verification failure'}`
@@ -716,7 +716,8 @@ export function listBackupManifests(backupDir: string, nativeDirectory?: NativeR
 export function verifyBackupRestorability(
   backupId: string,
   backupDir: string,
-  nativeDirectory?: NativeReceiptDirectoryCapability
+  nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
 ): BackupVerificationReport {
   const verifiedAt = new Date().toISOString();
   const checks: BackupVerificationCheck[] = [];
@@ -1016,16 +1017,11 @@ export function verifyBackupRestorability(
       last_verified_at: verifiedAt,
       last_verification: report,
     };
-    if (nativeDirectory) {
-      // Do not silently downgrade native verification metadata persistence to
-      // pathname I/O. A publication/durability error must reach the caller.
-      publishNativeBackupFile(
-        nativeDirectory,
-        manifestName,
-        Buffer.from(JSON.stringify(updatedManifest, null, 2)),
-        0o600,
-        false,
-      );
+    if (nativeDirectory && nativeTransactions) {
+      nativeTransactions.commit([{ name: manifestName, bytes: Buffer.from(JSON.stringify(updatedManifest, null, 2)) }]);
+    } else if (nativeDirectory) {
+      // Do not silently downgrade native verification metadata persistence to pathname I/O.
+      publishNativeBackupFile(nativeDirectory, manifestName, Buffer.from(JSON.stringify(updatedManifest, null, 2)), 0o600, false);
     } else {
       try {
         atomicWriteFile(manifestPath, JSON.stringify(updatedManifest, null, 2));
@@ -1042,9 +1038,10 @@ export function readVerifiedBackupState<T>(
   backupId: string,
   backupDir: string,
   validateState: (obj: unknown) => obj is T,
-  nativeDirectory?: NativeReceiptDirectoryCapability
+  nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
 ): { state: T; report: BackupVerificationReport } | null {
-  const report = verifyBackupRestorability(backupId, backupDir, nativeDirectory);
+  const report = verifyBackupRestorability(backupId, backupDir, nativeDirectory, nativeTransactions);
   if (!report.valid_and_recoverable) return null;
   const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
   const manifest = JSON.parse(nativeDirectory ? readNativeBackupFile(nativeDirectory, `${backupId}.manifest.json`, 1024 * 1024).toString('utf-8') : fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
@@ -1072,13 +1069,14 @@ export function recoverStateFromBackups<T>(params: {
   validateState: (obj: unknown) => obj is T;
   nativeDirectory?: NativeReceiptDirectoryCapability;
   nativeStoreDirectory?: NativeReceiptDirectoryCapability;
+  nativeBackupTransactions?: NativeStoreTransactionCoordinator;
 }): {
   recoveredState: T;
   source: 'last_good' | 'backup_archive';
   backupId: string | null;
   verification: BackupVerificationReport | null;
 } | null {
-  const { lastGoodFile, backupDir, validateState, nativeDirectory, nativeStoreDirectory } = params;
+  const { lastGoodFile, backupDir, validateState, nativeDirectory, nativeStoreDirectory, nativeBackupTransactions } = params;
 
   const lastGoodName = path.basename(lastGoodFile);
   const lastGoodExists = nativeStoreDirectory
@@ -1107,7 +1105,7 @@ export function recoverStateFromBackups<T>(params: {
   const manifests = listBackupManifests(backupDir);
   for (const m of manifests) {
     try {
-      const loaded = readVerifiedBackupState(m.id, backupDir, validateState, nativeDirectory);
+      const loaded = readVerifiedBackupState(m.id, backupDir, validateState, nativeDirectory, nativeBackupTransactions);
       if (loaded) {
         return {
           recoveredState: loaded.state,

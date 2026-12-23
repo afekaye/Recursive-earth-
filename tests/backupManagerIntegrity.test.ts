@@ -16,6 +16,8 @@ import {
 } from '../server/backupManager.ts';
 import { RecursiveEarthStore } from '../server/store.ts';
 import { hashSecret } from '../server/security.ts';
+import { loadNativeReceiptDescriptorAddon } from '../server/receiptArchive/nativeAddonLoader.ts';
+import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
 
 
 function withPrimaryRenameFailure<T>(dataFile: string, action: () => T): { result: T; injected: boolean } {
@@ -4191,5 +4193,59 @@ test('AT-145: directory-fsync commit uncertainty retains the caller operation in
     (fs as unknown as { openSync: typeof fs.openSync }).openSync = originalOpen;
     (fs as unknown as { fsyncSync: typeof fs.fsyncSync }).fsyncSync = originalFsync;
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('native backup archive and manifest recover as one shared-coordinator transaction', () => {
+  if (!process.env.RE_NATIVE_DIRFD_ADDON) {
+    return test.skip('native descriptor addon is required for the shared backup transaction test');
+  }
+  const fixture = isolatedBackupState();
+  const backupDir = path.join(fixture.root, 'native-backup-pair');
+  fs.mkdirSync(backupDir, { mode: 0o700 });
+  fs.chmodSync(backupDir, 0o700);
+  const addon = loadNativeReceiptDescriptorAddon();
+  const firstDirectory = addon.openTrusted(backupDir);
+  try {
+    const firstCoordinator = new NativeStoreTransactionCoordinator(firstDirectory, phase => {
+      if (phase === 'after_target_published') throw new Error('simulated backup-pair process crash');
+    });
+    assert.throws(() => createBackupBundle({
+      state: fixture.state,
+      trigger: 'manual_owner',
+      actorEmail: 'owner@test.invalid',
+      backupDir,
+      nativeDirectory: firstDirectory,
+      nativeTransactions: firstCoordinator,
+      reason: 'shared coordinator archive/manifest crash recovery',
+    }), /simulated backup-pair process crash/);
+  } finally {
+    firstDirectory.close();
+  }
+
+  const recoveryDirectory = addon.openTrusted(backupDir);
+  try {
+    const recoveryCoordinator = new NativeStoreTransactionCoordinator(recoveryDirectory);
+    recoveryCoordinator.recover();
+    const names = recoveryDirectory.list();
+    const manifests = names.filter(name => name.endsWith('.manifest.json'));
+    const archives = names.filter(name => name.endsWith('.json.gz'));
+    assert.equal(manifests.length, 1, 'recovery must publish the matching manifest');
+    assert.equal(archives.length, 1, 'the already-published archive remains intact');
+    assert.equal(names.includes('re-store-transaction.json'), false, 'recovery removes the durable transaction journal');
+    const manifestFile = recoveryDirectory.openRead(manifests[0]);
+    let manifest: { id: string; archive_filename: string };
+    try {
+      manifest = JSON.parse(manifestFile.read(1024 * 1024).toString('utf8')) as { id: string; archive_filename: string };
+    } finally {
+      manifestFile.close();
+    }
+    assert.equal(manifest.archive_filename, archives[0]);
+    const verification = verifyBackupRestorability(manifest.id, backupDir, recoveryDirectory, recoveryCoordinator);
+    assert.equal(verification.valid_and_recoverable, true);
+  } finally {
+    recoveryDirectory.close();
+    fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
