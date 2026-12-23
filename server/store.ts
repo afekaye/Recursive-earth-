@@ -1957,7 +1957,7 @@ export class RecursiveEarthStore {
     }
   >();
 
-  constructor(options?: { dataFile?: string; backupRoot?: string; nativePersistenceFactory?: NativeStorePersistenceFactory | null }) {
+  constructor(options?: { dataFile?: string; backupRoot?: string; nativePersistenceFactory?: NativeStorePersistenceFactory }) {
     this.dataFile = path.resolve(options?.dataFile || DATA_FILE);
     this.lastGoodFile = `${this.dataFile}.last-good`;
     const backupRoot = path.resolve(options?.backupRoot || DEFAULT_BACKUP_ROOT);
@@ -1966,10 +1966,12 @@ export class RecursiveEarthStore {
     this.importStagingDir = path.join(backupRoot, 'staging');
     this.auditArchiveDir = path.join(backupRoot, 'audit-archive');
     this.displacedCheckpointDir = path.join(backupRoot, 'displaced-checkpoints');
+    if (options?.nativePersistenceFactory && process.env.NODE_ENV === 'production') {
+      throw new Error('Custom native persistence factories are test-only and cannot replace production native capability loading.');
+    }
     const nativePersistenceRequired =
-      options?.nativePersistenceFactory !== null &&
-      (Boolean(options?.nativePersistenceFactory) ||
-        process.env.NODE_ENV === 'production' || Boolean(process.env.RE_NATIVE_DIRFD_ADDON?.trim()));
+      Boolean(options?.nativePersistenceFactory) ||
+      process.env.NODE_ENV === 'production' || Boolean(process.env.RE_NATIVE_DIRFD_ADDON?.trim());
     const nativeDependencies = nativePersistenceRequired
       ? (options?.nativePersistenceFactory || createNativeStorePersistenceDependencies)({
           storeDirectoryPath: path.dirname(this.dataFile),
