@@ -21,7 +21,8 @@ export type NativeStoreTransactionPhase =
   | 'after_journal_removed'
   | 'after_journal_unlinked_before_sync'
   | 'after_remove_tombstone_moved'
-  | 'after_remove_tombstone_unlinked';
+  | 'after_remove_tombstone_unlinked'
+  | 'after_remove_receipt_staged';
 
 export interface NativeStoreTransactionEntry {
   name: string;
@@ -756,6 +757,7 @@ export class NativeStoreTransactionCoordinator {
     };
     const receipt = { ...receiptBody, receipt_sha256: sha256(encodeV2Canonical(receiptBody)) };
     writeStage(this.directory, receiptStage, encodeV2Canonical(receipt));
+    this.onPhase?.('after_remove_receipt_staged', index);
     this.publishStage(receiptStage, operation.receipt_name, true);
     this.directory.sync();
   }
