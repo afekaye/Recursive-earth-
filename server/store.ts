@@ -1881,7 +1881,7 @@ export interface NativeStorePersistenceDependencies {
   backupDirectory: NativeReceiptDirectoryCapability;
   quarantineDirectory: NativeReceiptDirectoryCapability;
   onTransactionPhase?: (phase: import('./nativeStoreTransactionCoordinator.ts').NativeStoreTransactionPhase, index?: number) => void;
-  beforeCapabilityClose?: (name: 'quarantine' | 'backup' | 'store') => void;
+  beforeCapabilityClose?: (name: 'quarantine' | 'backup' | 'staging' | 'store') => void;
 }
 
 export interface NativeStorePersistencePaths {
