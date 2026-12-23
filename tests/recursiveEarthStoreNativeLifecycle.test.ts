@@ -29,15 +29,20 @@ test('RecursiveEarthStore native dependency factory is injectable and close is i
 
 test('store close releases a retained uncertain-transaction lock for fresh-process recovery', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-close-lock-'));
+  let injectUncertainCommit = false;
   const store = new RecursiveEarthStore({
     dataFile: path.join(root, 'recursive-earth-state.json'),
     backupRoot: root,
     nativePersistenceFactory: (paths) => createNativeStoreTestDependencies(paths, (phase) => {
-      if (phase === 'after_intent_durable') throw new Error('injected uncertain transaction outcome');
+      if (injectUncertainCommit && phase === 'after_intent_durable') {
+        throw new Error('injected uncertain transaction outcome');
+      }
     }),
   });
   const fixture = path.join(process.cwd(), 'tests/fixtures/recursiveEarthStoreRecoveryChild.ts');
   try {
+    // Let the constructor commit its initial state before arming the fault.
+    injectUncertainCommit = true;
     const failed = store.authenticateUser('missing-lock-fixture@example.invalid', 'not-a-password');
     assert.equal(failed.persistenceFailed, true);
     store.close();
@@ -61,7 +66,7 @@ test('fresh RecursiveEarthStore process replays a transaction interrupted after 
   const run = (mode: 'crash' | 'recover') => spawnSync(
     'bun',
     ['run', fixture],
-    { encoding: 'utf8', env: { ...process.env, RE_STORE_RECOVERY_ROOT: root, RE_STORE_RECOVERY_MODE: mode } },
+    { encoding: 'utf8', timeout: 10_000, env: { ...process.env, RE_STORE_RECOVERY_ROOT: root, RE_STORE_RECOVERY_MODE: mode } },
   );
   try {
     const crashed = run('crash');
