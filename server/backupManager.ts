@@ -1647,7 +1647,7 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
   let tmpdirRoundtripOk = false;
   try {
     const baseTmp = params.stagingRootDir || os.tmpdir();
-    fs.mkdirSync(baseTmp, { recursive: true });
+    fs.mkdirSync(baseTmp, { recursive: true, mode: 0o700 });
     stagedDir = fs.mkdtempSync(path.join(baseTmp, 're-import-stage-'));
     stagedFilePath = path.join(stagedDir, 'decrypted-state.json');
     atomicWriteFile(stagedFilePath, rawBuf);
