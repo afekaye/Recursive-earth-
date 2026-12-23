@@ -521,6 +521,7 @@ test('native audit archive status and retrieval use only the retained descriptor
       event_type: 'NATIVE_AUDIT_DESCRIPTOR_TEST',
       severity: 'info',
       resource_type: 'test',
+      outcome: 'recorded',
       resource_id: 'descriptor-only',
       details: 'descriptor-relative audit archive regression',
     } as never;
