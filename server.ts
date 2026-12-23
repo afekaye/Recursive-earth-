@@ -2278,8 +2278,9 @@ async function startServer() {
     } catch (err) {
       clearOwnerProofCookie(res);
       const message = getSafeErrorMessage(err);
-      res.status(message.includes('owner_proof_native_store_capability_unavailable') ||
-        message.includes('owner_proof_signer') ? 503 : 403).json({ error: message });
+      const status = message.includes('owner_proof_native_store_capability_unavailable') ||
+        message.includes('owner_proof_signer') ? 503 : message.includes('owner_proof') ? 403 : 500;
+      res.status(status).json({ error: message });
     }
   });
 
