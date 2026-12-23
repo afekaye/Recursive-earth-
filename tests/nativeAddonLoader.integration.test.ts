@@ -1,14 +1,76 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { NativeReceiptDirectoryCapability } from '../server/receiptArchive/nativeCapability.ts';
+import { NativeJournaledDeletion } from '../server/receiptArchive/nativeJournaledDeletion.ts';
 import {
   loadNativeReceiptDescriptorAddon,
   openNativeReceiptRoot,
   openNativeReceiptStoreDirectory,
 } from '../server/receiptArchive/nativeAddonLoader.ts';
+
+
+test('fresh OS process recovers a durable journaled tombstone using the production Node-API addon', () => {
+  assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the built production artifact');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-journaled-delete-'));
+  fs.chmodSync(root, 0o700);
+  const target = 'recovery-target.bin';
+  fs.writeFileSync(path.join(root, target), Buffer.from('exact durable deletion target'), { mode: 0o600 });
+  const childProgram = `
+    import { loadNativeReceiptDescriptorAddon, openNativeReceiptStoreDirectory } from './server/receiptArchive/nativeAddonLoader.ts';
+    import { NativeJournaledDeletion } from './server/receiptArchive/nativeJournaledDeletion.ts';
+    const addon = loadNativeReceiptDescriptorAddon();
+    const directory = openNativeReceiptStoreDirectory(addon, process.env.RE_TEST_ROOT);
+    const deletion = new NativeJournaledDeletion(directory, (phase) => {
+      if (process.env.RE_TEST_CRASH_AT && phase === process.env.RE_TEST_CRASH_AT) process.exit(73);
+    });
+    if (process.env.RE_TEST_MODE === 'remove') deletion.remove(process.env.RE_TEST_TARGET);
+    else deletion.recover();
+    directory.close();
+  `;
+  try {
+    const crash = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', childProgram], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: {
+        ...process.env,
+        RE_TEST_ROOT: root,
+        RE_TEST_TARGET: target,
+        RE_TEST_MODE: 'remove',
+        RE_TEST_CRASH_AT: 'after_tombstone_moved',
+      },
+    });
+    assert.equal(crash.status, 73, `first process must terminate at the injected crash point: ${crash.stderr}`);
+    assert.equal(fs.existsSync(path.join(root, target)), false);
+    assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-tombstone-')), true,
+      'the first process leaves its caller-bound tombstone for recovery');
+    assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-delete-intent-')), true,
+      'the durable intent remains after the process exits');
+
+    const recovery = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', childProgram], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: {
+        ...process.env,
+        RE_TEST_ROOT: root,
+        RE_TEST_MODE: 'recover',
+      },
+    });
+    assert.equal(recovery.status, 0, `fresh process must recover the journal: ${recovery.stderr}`);
+    const remaining = fs.readdirSync(root);
+    assert.equal(remaining.some(name => name.startsWith('.re-tombstone-')), false);
+    assert.equal(remaining.some(name => name.startsWith('.re-delete-intent-')), false);
+    assert.equal(remaining.some(name => name.startsWith('.re-delete-receipt-')), true,
+      'the durable completion receipt survives journal cleanup');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('production native addon loads and performs descriptor-relative async file lifecycle', async () => {
   assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the built production artifact');
