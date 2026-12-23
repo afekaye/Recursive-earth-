@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -192,6 +192,74 @@ test('expired native staged imports are removed post-order through pinned descri
     store.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('real SIGTERM drains an in-flight HTTP request before store close and ignores a signal storm', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-graceful-process-'));
+  const readyPath = path.join(root, 'ready.json');
+  const activePath = path.join(root, 'request-active');
+  const closedPath = path.join(root, 'store-closed');
+  const fixture = path.join(process.cwd(), 'tests/fixtures/gracefulShutdownChild.ts');
+  const child = spawn('bun', ['run', fixture], {
+    stdio: 'ignore',
+    env: {
+      ...process.env,
+      RE_GRACEFUL_ROOT: root,
+      RE_GRACEFUL_READY: readyPath,
+      RE_GRACEFUL_ACTIVE: activePath,
+      RE_GRACEFUL_CLOSED: closedPath,
+    },
+  });
+  const waitForFile = async (filePath: string): Promise<void> => {
+    const deadline = Date.now() + 10_000;
+    while (!fs.existsSync(filePath)) {
+      if (child.exitCode !== null) throw new Error(`graceful fixture exited early with ${child.exitCode}`);
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${filePath}`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  try {
+    await waitForFile(readyPath);
+    const { port } = JSON.parse(fs.readFileSync(readyPath, 'utf8')) as { port: number };
+    const responsePromise = fetch(`http://127.0.0.1:${port}/in-flight`);
+    await waitForFile(activePath);
+    child.kill('SIGTERM');
+    setTimeout(() => { if (child.exitCode === null) child.kill('SIGINT'); }, 10);
+    const response = await responsePromise;
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), 'request-drained');
+    const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('graceful child did not exit after draining')), 10_000);
+      child.once('exit', (code, signal) => { clearTimeout(timeout); resolve({ code, signal }); });
+      child.once('error', reject);
+    });
+    assert.equal(exit.code, 0, `graceful child exited unexpectedly: ${JSON.stringify(exit)}`);
+    assert.equal(fs.readFileSync(closedPath, 'utf8'), 'store-closed',
+      'store close must run only after the active request has completed');
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('HTTP drain callback error does not close persistence beneath uncertain in-flight work', () => {
+  let signalListener: (() => void) | undefined;
+  let closeCallback: ((error?: Error) => void) | undefined;
+  let storeClosed = false;
+  let exitCode = 0;
+  const errors: unknown[] = [];
+  registerGracefulShutdown(
+    { close: (callback) => { closeCallback = callback; } },
+    { close: () => { storeClosed = true; } },
+    { once: (_signal, listener) => { signalListener = listener; } },
+    { log: () => undefined, error: (_message, error) => { errors.push(error); } },
+    (code) => { exitCode = code; },
+  );
+  signalListener?.();
+  closeCallback?.(new Error('in-flight drain uncertain'));
+  assert.equal(storeClosed, false);
+  assert.equal(exitCode, 1);
+  assert.equal(errors.length, 1);
 });
 
 test('store close retries only native capabilities whose close previously failed', () => {
