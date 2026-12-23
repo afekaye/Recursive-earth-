@@ -225,8 +225,10 @@ export class NativeJournaledDirectoryDeletion {
         const intent: Intent = { ...body, intent_sha256: digest(body) };
         writeExclusive(this.parent, stage, Buffer.from(JSON.stringify(intent), 'utf8'));
         this.parent.publish(stage, intentName, true);
-        this.parent.sync();
+        // Publication may already have changed the namespace even if the following
+        // fsync reports an error. Keep the transaction fence on every ambiguous result.
         durable = true;
+        this.parent.sync();
         this.onPhase?.('after_intent_durable', operationId);
         const moved = this.parent.moveDirectoryToTombstone(name, tombstone, pinned);
         if (moved !== 'moved') throw new NativeJournaledDirectoryDeletionError(`Directory tombstone move: ${moved}`, 'UNCERTAIN');
@@ -285,6 +287,9 @@ export class NativeJournaledDirectoryDeletion {
     const bytes = readBounded(this.parent, intentName);
     if (!bytes) throw new NativeJournaledDirectoryDeletionError('Directory intent disappeared', 'UNCERTAIN');
     const intent = validateIntent(decode(bytes));
+    if (this.find(intent.original_name)) {
+      throw new NativeJournaledDirectoryDeletionError('Original name reappeared while its tombstone is pending; preserving both', 'UNCERTAIN');
+    }
     const tombstone = this.find(intent.tombstone_name);
     if (!tombstone) throw new NativeJournaledDirectoryDeletionError('Directory tombstone is absent', 'UNCERTAIN');
     const pinned = this.parent.openChild(intent.tombstone_name);
