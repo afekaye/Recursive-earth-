@@ -1067,8 +1067,6 @@ static int pinned_unlink_named_tombstone(re_dir *parent, const char *tombstone_n
   else if (directory ? !S_ISDIR(pinned.st_mode) : !S_ISREG(pinned.st_mode)) rc = EINVAL;
   else if (!directory && (!identity_file->has_opened_stat ||
       !same_file_snapshot(&identity_file->opened_stat, &pinned))) rc = ESTALE;
-  else if (!directory && (!identity_file->has_opened_stat ||
-      !same_file_snapshot(&identity_file->opened_stat, &pinned))) rc = ESTALE;
   else if (fstatat(parent_fd, tombstone_name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
     if (errno == ENOENT) { *outcome = RE_PINNED_ABSENT; rc = 0; }
     else rc = errno;
