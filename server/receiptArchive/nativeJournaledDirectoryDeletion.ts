@@ -63,10 +63,9 @@ function canonical(value: object): Buffer {
 }
 
 function component(name: string): void {
-  if (typeof name !== 'string' || name.length < 1 || name.length > 180 ||
-      name === '.' || name === '..' || /[\\/\\\\:\\u0000-\\u001f\\u007f]/.test(name) ||
-      !/^[A-Za-z0-9._-]+$/.test(name)) {
-    throw new NativeJournaledDirectoryDeletionError('Directory deletion component is invalid', 'CORRUPT');
+  if (typeof name !== 'string' || name === '.' || name === '..' ||
+      !/^[A-Za-z0-9._-]{1,180}$/.test(name)) {
+    throw new NativeJournaledDirectoryDeletionError(`Directory deletion component is invalid: ${String(name)}`, 'CORRUPT');
   }
 }
 
