@@ -284,3 +284,58 @@ test('fresh-process recovery completes a local protected effect and its receipt 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('project archive proof remains pending_unknown until authenticated client digest acknowledgement', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-client-ack-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  try {
+    const ledger = new NativeOwnerProofLedger(directory, signer);
+    const auth = authorization({
+      operation: 'project_archive_download',
+      archiveId: 'recursive-earth-project-test.zip',
+      manifestSha256: 'e'.repeat(64),
+      authorizationId: 'authz-client-ack',
+      nonce: 'nonce-client-ack',
+    });
+    const capability = await ledger.reserveAndIssue(auth, 4);
+    assert.equal(await ledger.consume(capability, auth), 'consumed');
+    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
+
+    const scope = ledger.getClientDeliveryAcknowledgementScope(auth.authorizationId);
+    assert.deepEqual(scope, {
+      operation: auth.operation,
+      archiveId: auth.archiveId,
+      generation: auth.generation,
+      manifestSha256: auth.manifestSha256,
+      expiresAtMs: auth.expiresAtMs,
+      nonce: auth.nonce,
+      authorizationId: auth.authorizationId,
+    });
+
+    assert.throws(
+      () => ledger.recordClientDeliveryAcknowledgement(
+        auth.authorizationId,
+        { ...auth, manifestSha256: 'f'.repeat(64) },
+        4096,
+      ),
+      /owner_proof_delivery_acknowledgement_scope_mismatch/,
+    );
+    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
+
+    assert.equal(
+      ledger.recordClientDeliveryAcknowledgement(auth.authorizationId, auth, 4096),
+      'recorded',
+    );
+    assert.equal(ledger.status(auth.authorizationId).state, 'completed');
+    assert.equal(
+      ledger.recordClientDeliveryAcknowledgement(auth.authorizationId, auth, 4096),
+      'already_recorded',
+      'the same digest-bound client acknowledgement is idempotent',
+    );
+  } finally {
+    directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
