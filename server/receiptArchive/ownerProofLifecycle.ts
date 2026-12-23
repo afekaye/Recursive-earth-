@@ -212,23 +212,20 @@ export class NativeOwnerProofLedger {
     } catch {
       throw new Error('owner_proof_issue_record_conflict');
     }
+    const keyId = record.keyId;
+    const signatureBase64 = record.signatureBase64;
     if (record.payloadSha256 !== payloadSha256 || !record.payload ||
-        !encode(record.payload).equals(payloadBytes) || !SAFE_KEY_ID.test(record.keyId || '') ||
-        typeof record.signatureBase64 !== 'string') {
+        !encode(record.payload).equals(payloadBytes) || typeof keyId !== 'string' ||
+        !SAFE_KEY_ID.test(keyId) || typeof signatureBase64 !== 'string') {
       throw new Error('owner_proof_issue_record_conflict');
     }
-    const signature = Buffer.from(record.signatureBase64, 'base64');
+    const signature = Buffer.from(signatureBase64, 'base64');
     if (signature.length === 0 || signature.length > 4096 ||
-        signature.toString('base64') !== record.signatureBase64 ||
-        !(await this.signer.verify(payloadBytes, signature, record.keyId))) {
+        signature.toString('base64') !== signatureBase64 ||
+        !(await this.signer.verify(payloadBytes, signature, keyId))) {
       throw new Error('owner_proof_issue_record_conflict');
     }
-    return {
-      payload,
-      payloadSha256,
-      keyId: record.keyId!,
-      signatureBase64: record.signatureBase64,
-    };
+    return { payload, payloadSha256, keyId, signatureBase64 };
   }
 
   /** Remove only stale internal stage files while holding the same namespace flock. */
