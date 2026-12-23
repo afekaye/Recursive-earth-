@@ -2149,7 +2149,7 @@ async function startServer() {
           clearOwnerProofCookie(res);
           res.status(428).json({
             error: 'Owner proof cookie was not retained. Enable first-party cookies and retry the project archive request.',
-            retry_required: false,
+            retry_required: true,
           });
           return;
         }
@@ -2294,7 +2294,8 @@ async function startServer() {
       res.setHeader('Cache-Control', 'no-store');
       res.json({ authorization_id: req.params.authorizationId, state: status.state });
     } catch (err) {
-      res.status(400).json({ error: getSafeErrorMessage(err) });
+      const message = getSafeErrorMessage(err);
+      res.status(message.includes('owner_proof_native_store_capability_unavailable') ? 503 : 400).json({ error: message });
     }
   });
 
