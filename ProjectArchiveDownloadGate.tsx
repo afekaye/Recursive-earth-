@@ -54,7 +54,19 @@ export const ProjectArchiveDownloadGate: React.FC<ProjectArchiveDownloadGateProp
         filenameMatch?.[1] ||
         `recursive-earth-project-${new Date().toISOString().slice(0, 10)}.zip`;
       const fileCount = res.headers.get('X-Archive-File-Count');
-      const sha256 = res.headers.get('X-Archive-Sha256');
+      const sha256 = res.headers.get('X-Archive-Sha256')?.toLowerCase() || null;
+      const authorizationId = res.headers.get('X-Owner-Proof-Authorization-Id');
+      if (!sha256 || !/^[a-f0-9]{64}$/.test(sha256) || !authorizationId) {
+        throw new Error('The archive response is missing its digest-bound Owner acknowledgement metadata.');
+      }
+
+      const digestBuffer = await window.crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      const actualDigest = Array.from(new Uint8Array(digestBuffer))
+        .map((byte) => byte.toString(16).padStart(2, '0'))
+        .join('');
+      if (actualDigest !== sha256) {
+        throw new Error('The downloaded archive failed SHA-256 verification; no delivery acknowledgement was sent.');
+      }
 
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
@@ -64,6 +76,31 @@ export const ProjectArchiveDownloadGate: React.FC<ProjectArchiveDownloadGateProp
       anchor.click();
       document.body.removeChild(anchor);
       URL.revokeObjectURL(url);
+
+      const acknowledgement = await fetch('/api/owner/project-archive/acknowledge', {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          authorization_id: authorizationId,
+          archive_id: filename,
+          sha256,
+          bytes: blob.size,
+        }),
+      });
+      if (!acknowledgement.ok) {
+        const ackError = (await acknowledgement.json().catch(() => ({}))) as { error?: string };
+        throw new Error(
+          ackError.error ||
+          'Archive bytes were received and verified, but the durable Owner acknowledgement remains pending_unknown.',
+        );
+      }
+      const acknowledgementResult = (await acknowledgement.json()) as { state?: string };
+      if (acknowledgementResult.state !== 'completed') {
+        throw new Error('Archive bytes were verified, but the durable Owner proof is not yet completed.');
+      }
 
       setDownloadMeta({
         filename,
@@ -154,7 +191,7 @@ export const ProjectArchiveDownloadGate: React.FC<ProjectArchiveDownloadGateProp
                 <div className="p-4 rounded-xl bg-emerald-950/20 border border-emerald-500/40 space-y-1.5 text-xs">
                   <div className="flex items-center gap-2 text-emerald-300 font-semibold">
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Download started automatically</span>
+                    <span>Archive received, SHA-256 verified and acknowledged</span>
                   </div>
                   <p className="font-mono text-slate-200 break-all">{downloadMeta.filename}</p>
                   <p className="font-mono text-slate-400">
