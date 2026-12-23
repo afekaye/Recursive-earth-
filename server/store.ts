@@ -2063,7 +2063,7 @@ export class RecursiveEarthStore {
       ['backup', this.nativeBackupDirectory],
       ['audit', this.nativeAuditDirectory],
       ['staging', this.nativeImportStagingDirectory],
-      ['backup', this.nativeDisplacedDirectory],
+      ['audit', this.nativeDisplacedDirectory],
       ['store', this.nativeStoreDirectory],
     ] as const;
     for (const [name, directory] of capabilities) {
