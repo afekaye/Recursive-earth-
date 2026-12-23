@@ -56,6 +56,7 @@ class FakeDirectory {
 
   private wrap(record: FakeFileRecord): NativeReceiptFileCapability {
     const owner = this;
+    let readOffset = 0;
     const file = {
       assertIdentity(expected: NativeReceiptEntryMetadata) {
         assert.equal(record.metadata.dev64, expected.dev64);
@@ -66,7 +67,11 @@ class FakeDirectory {
         assert.equal(record.metadata.ctimeSec64, expected.ctimeSec64);
         assert.equal(record.metadata.ctimeNsec, expected.ctimeNsec);
       },
-      read(maxBytes: number) { return Buffer.from(record.bytes.subarray(0, maxBytes)); },
+      read(maxBytes: number) {
+        const chunk = Buffer.from(record.bytes.subarray(readOffset, readOffset + maxBytes));
+        readOffset += chunk.length;
+        return chunk;
+      },
       assertUnchanged() { assert.ok(record.bytes); },
       write(bytes: Buffer) {
         record.bytes = Buffer.concat([record.bytes, bytes]);
