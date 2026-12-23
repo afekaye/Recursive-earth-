@@ -94,6 +94,16 @@ try {
     ...directorySnapshot,
     ctimeNsec: (directorySnapshot.ctimeNsec + 1) % 1_000_000_000
   };
+  assert.equal(staleDirectoryTimestamp.ctimeMs, directorySnapshot.ctimeMs,
+    'nanosecond collision fixture must preserve the legacy millisecond projection');
+  const exactDirectory = dir.openChild('enumeration-race');
+  assert.throws(() => exactDirectory.assertIdentity(staleDirectoryTimestamp), { code: 'ESTALE' },
+    'generic directory identity must reject distinct nanoseconds hidden by the same millisecond projection');
+  const legacyDirectoryIdentity = { ...directorySnapshot };
+  delete legacyDirectoryIdentity.identityVersion;
+  assert.throws(() => exactDirectory.assertIdentity(legacyDirectoryIdentity), { code: 'EINVAL' },
+    'destructive identity assertions must reject unversioned legacy millisecond metadata');
+  exactDirectory.close();
   assert.throws(
     () => dir.openChildArchive('enumeration-race', staleDirectoryTimestamp),
     { code: 'ESTALE' },
@@ -117,6 +127,12 @@ try {
     ...fileSnapshot,
     mtimeNsec: (fileSnapshot.mtimeNsec + 1) % 1_000_000_000
   };
+  assert.equal(staleFileTimestamp.mtimeMs, fileSnapshot.mtimeMs,
+    'nanosecond collision fixture must preserve the legacy millisecond projection');
+  const exactFile = dir.openRead('enumeration-file.txt');
+  assert.throws(() => exactFile.assertIdentity(staleFileTimestamp), { code: 'ESTALE' },
+    'generic file identity must reject distinct nanoseconds hidden by the same millisecond projection');
+  exactFile.close();
   assert.throws(
     () => dir.openReadArchive('enumeration-file.txt', staleFileTimestamp),
     { code: 'ESTALE' },
