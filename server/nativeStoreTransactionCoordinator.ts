@@ -19,6 +19,8 @@ export type NativeStoreTransactionPhase =
 export interface NativeStoreTransactionEntry {
   name: string;
   bytes: Buffer;
+  /** Optional compare-and-swap guard. null means the target must be absent. */
+  expectedCurrentSha256?: string | null;
 }
 
 interface JournalEntry {
@@ -37,7 +39,7 @@ interface TransactionJournal {
 }
 
 export class NativeStoreTransactionError extends Error {
-  readonly code: 'CORRUPT' | 'LIMIT' | 'UNCERTAIN' | 'LOCKED';
+  readonly code: 'CORRUPT' | 'LIMIT' | 'UNCERTAIN' | 'LOCKED' | 'CONFLICT';
 
   constructor(message: string, code: NativeStoreTransactionError['code'], options?: ErrorOptions) {
     super(message, options);
@@ -176,7 +178,9 @@ export class NativeStoreTransactionCoordinator {
     for (const entry of entries) {
       assertComponent(entry.name);
       if (entry.name === JOURNAL_NAME || entry.name.startsWith('.re-store-stage-') ||
-          names.has(entry.name) || !Buffer.isBuffer(entry.bytes) || entry.bytes.length > MAX_FILE_BYTES) {
+          names.has(entry.name) || !Buffer.isBuffer(entry.bytes) || entry.bytes.length > MAX_FILE_BYTES ||
+          (entry.expectedCurrentSha256 !== undefined && entry.expectedCurrentSha256 !== null &&
+            (typeof entry.expectedCurrentSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.expectedCurrentSha256)))) {
         throw new NativeStoreTransactionError('Store transaction entry is invalid', 'LIMIT');
       }
       names.add(entry.name);
@@ -186,6 +190,23 @@ export class NativeStoreTransactionCoordinator {
     let intentDurable = false;
     try {
       this.recoverLocked();
+      // Compare-and-swap preconditions are checked while the same directory
+      // flock that protects journal publication is held. An already-published
+      // exact desired generation is accepted as an idempotent retry.
+      for (const entry of entries) {
+        if (entry.expectedCurrentSha256 === undefined) continue;
+        const current = readBounded(this.directory, entry.name, MAX_FILE_BYTES);
+        const desiredMatches = current !== null &&
+          current.length === entry.bytes.length && sha256(current) === sha256(entry.bytes);
+        if (desiredMatches) continue;
+        if (entry.expectedCurrentSha256 === null) {
+          if (current !== null) {
+            throw new NativeStoreTransactionError(`Transaction precondition failed: ${entry.name} must be absent`, 'CONFLICT');
+          }
+        } else if (!current || sha256(current) !== entry.expectedCurrentSha256) {
+          throw new NativeStoreTransactionError(`Transaction precondition failed: ${entry.name} no longer matches the expected generation`, 'CONFLICT');
+        }
+      }
       const transactionId = crypto.randomUUID();
       // Do not create staged artifacts for destinations that already contain
       // the exact requested generation. This keeps idempotent/no-op commits
