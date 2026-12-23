@@ -1,10 +1,15 @@
 import crypto from 'node:crypto';
 import type {
   NativeReceiptDirectoryCapability,
+  NativeReceiptEntryMetadata,
   NativeReceiptFileCapability,
 } from './receiptArchive/nativeCapability.ts';
 
 const JOURNAL_NAME = 're-store-transaction.json';
+const JOURNAL_V2_NAME = 're-store-transaction-v2.json';
+const V2_STAGE_PREFIX = '.re-store-v2-stage-';
+const V2_TOMBSTONE_PREFIX = '.re-store-v2-tombstone-';
+const V2_RECEIPT_PREFIX = '.re-store-v2-receipt-';
 const FORMAT_VERSION = 1;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_JOURNAL_BYTES = 64 * 1024;
@@ -14,13 +19,20 @@ export type NativeStoreTransactionPhase =
   | 'after_target_published'
   | 'after_targets_synced'
   | 'after_journal_removed'
-  | 'after_journal_unlinked_before_sync';
+  | 'after_journal_unlinked_before_sync'
+  | 'after_remove_tombstone_moved'
+  | 'after_remove_tombstone_unlinked';
 
 export interface NativeStoreTransactionEntry {
   name: string;
   bytes: Buffer;
   /** Optional compare-and-swap guard. null means the target must be absent. */
   expectedCurrentSha256?: string | null;
+}
+
+export interface NativeStoreTransactionRemoval {
+  name: string;
+  expected: NativeReceiptEntryMetadata;
 }
 
 interface JournalEntry {
@@ -36,6 +48,163 @@ interface TransactionJournal {
   created_at: string;
   entries: JournalEntry[];
   journal_sha256: string;
+}
+
+interface V2ExactIdentity {
+  identity_version: 3;
+  type: 'file' | 'directory';
+  dev64: string;
+  ino64: string;
+  size64: string;
+  mode: number;
+  mtime_sec64: string;
+  mtime_nsec: number;
+  ctime_sec64: string;
+  ctime_nsec: number;
+}
+
+type V2Operation =
+  | { kind: 'publish'; name: string; stage_name: string; sha256: string; byte_length: number }
+  | { kind: 'remove'; name: string; tombstone_name: string; receipt_name: string; expected: V2ExactIdentity };
+
+interface V2JournalBody {
+  format_version: 2;
+  transaction_id: string;
+  created_at: string;
+  operations: V2Operation[];
+}
+interface V2Journal extends V2JournalBody { journal_sha256: string; }
+
+function exactIdentity(entry: NativeReceiptEntryMetadata): V2ExactIdentity {
+  if (entry.identityVersion !== 3 || (entry.type !== 'file' && entry.type !== 'directory') ||
+      typeof entry.dev64 !== 'bigint' || typeof entry.ino64 !== 'bigint' ||
+      typeof entry.size64 !== 'bigint' || typeof entry.mtimeSec64 !== 'bigint' ||
+      typeof entry.ctimeSec64 !== 'bigint' || entry.dev64 < 0n || entry.ino64 < 0n ||
+      entry.size64 < 0n || !Number.isInteger(entry.mode) ||
+      !Number.isInteger(entry.mtimeNsec) || entry.mtimeNsec < 0 || entry.mtimeNsec >= 1_000_000_000 ||
+      !Number.isInteger(entry.ctimeNsec) || entry.ctimeNsec < 0 || entry.ctimeNsec >= 1_000_000_000) {
+    throw new NativeStoreTransactionError('Deletion-capable transaction requires exact native identity v3', 'CORRUPT');
+  }
+  return {
+    identity_version: 3,
+    type: entry.type,
+    dev64: entry.dev64.toString(),
+    ino64: entry.ino64.toString(),
+    size64: entry.size64.toString(),
+    mode: entry.mode,
+    mtime_sec64: entry.mtimeSec64.toString(),
+    mtime_nsec: entry.mtimeNsec,
+    ctime_sec64: entry.ctimeSec64.toString(),
+    ctime_nsec: entry.ctimeNsec,
+  };
+}
+
+function validateV2Identity(value: unknown): V2ExactIdentity {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new NativeStoreTransactionError('Transaction removal identity is malformed', 'CORRUPT');
+  }
+  const item = value as Partial<V2ExactIdentity>;
+  const unsigned = (v: unknown) => typeof v === 'string' && /^(0|[1-9][0-9]*)$/.test(v);
+  const signed = (v: unknown) => typeof v === 'string' && /^(0|-?[1-9][0-9]*)$/.test(v);
+  if (item.identity_version !== 3 || (item.type !== 'file' && item.type !== 'directory') ||
+      !unsigned(item.dev64) || !unsigned(item.ino64) || !unsigned(item.size64) ||
+      !signed(item.mtime_sec64) || !signed(item.ctime_sec64) || !Number.isInteger(item.mode) ||
+      !Number.isInteger(item.mtime_nsec) || (item.mtime_nsec as number) < 0 ||
+      (item.mtime_nsec as number) >= 1_000_000_000 ||
+      !Number.isInteger(item.ctime_nsec) || (item.ctime_nsec as number) < 0 ||
+      (item.ctime_nsec as number) >= 1_000_000_000) {
+    throw new NativeStoreTransactionError('Transaction removal identity fields are invalid', 'CORRUPT');
+  }
+  return item as V2ExactIdentity;
+}
+
+function assertV2Identity(actual: NativeReceiptEntryMetadata, expected: V2ExactIdentity, afterRename: boolean): void {
+  const ctimeSec = actual.ctimeSec64;
+  const expectedCtimeSec = BigInt(expected.ctime_sec64);
+  const ctimeValid = afterRename
+    ? ctimeSec > expectedCtimeSec || (ctimeSec === expectedCtimeSec && actual.ctimeNsec >= expected.ctime_nsec)
+    : ctimeSec === expectedCtimeSec && actual.ctimeNsec === expected.ctime_nsec;
+  if (actual.identityVersion !== 3 || actual.type !== expected.type ||
+      actual.dev64 !== BigInt(expected.dev64) || actual.ino64 !== BigInt(expected.ino64) ||
+      actual.mode !== expected.mode ||
+      (!afterRename || expected.type === 'file') &&
+        (actual.size64 !== BigInt(expected.size64) || actual.mtimeSec64 !== BigInt(expected.mtime_sec64) ||
+          actual.mtimeNsec !== expected.mtime_nsec) ||
+      !ctimeValid) {
+    throw new NativeStoreTransactionError('Pinned removal target no longer matches its exact transaction identity', 'UNCERTAIN');
+  }
+}
+
+function validateV2Journal(value: unknown): V2Journal {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new NativeStoreTransactionError('Deletion-capable transaction journal is not an object', 'CORRUPT');
+  }
+  const item = value as Partial<V2Journal>;
+  if (item.format_version !== 2 || typeof item.transaction_id !== 'string' ||
+      !/^[a-f0-9-]{36}$/.test(item.transaction_id) ||
+      typeof item.created_at !== 'string' || !Number.isFinite(Date.parse(item.created_at)) ||
+      !Array.isArray(item.operations) || item.operations.length < 1 || item.operations.length > 8) {
+    throw new NativeStoreTransactionError('Deletion-capable transaction journal header is invalid', 'CORRUPT');
+  }
+  const { journal_sha256, ...body } = item;
+  if (typeof journal_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(journal_sha256) ||
+      sha256(Buffer.from(JSON.stringify(body), 'utf8')) !== journal_sha256) {
+    throw new NativeStoreTransactionError('Deletion-capable transaction journal digest is invalid', 'CORRUPT');
+  }
+  const names = new Set<string>();
+  const artifacts = new Set<string>([JOURNAL_NAME, JOURNAL_V2_NAME]);
+  for (const operation of item.operations) {
+    if (!operation || typeof operation !== 'object' || Array.isArray(operation)) {
+      throw new NativeStoreTransactionError('Transaction operation is invalid', 'CORRUPT');
+    }
+    assertComponent(operation.name);
+    if (names.has(operation.name) || operation.name === JOURNAL_NAME || operation.name === JOURNAL_V2_NAME) {
+      throw new NativeStoreTransactionError('Transaction target names are duplicated or reserved', 'CORRUPT');
+    }
+    names.add(operation.name);
+    if (operation.kind === 'publish') {
+      assertComponent(operation.stage_name);
+      if (!operation.stage_name.startsWith(V2_STAGE_PREFIX) ||
+          typeof operation.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(operation.sha256) ||
+          !Number.isSafeInteger(operation.byte_length) || operation.byte_length < 0 ||
+          operation.byte_length > MAX_FILE_BYTES || artifacts.has(operation.stage_name)) {
+        throw new NativeStoreTransactionError('Transaction publish operation is malformed', 'CORRUPT');
+      }
+      artifacts.add(operation.stage_name);
+    } else if (operation.kind === 'remove') {
+      assertComponent(operation.tombstone_name);
+      assertComponent(operation.receipt_name);
+      if (!operation.tombstone_name.startsWith(V2_TOMBSTONE_PREFIX) ||
+          !operation.receipt_name.startsWith(V2_RECEIPT_PREFIX) ||
+          artifacts.has(operation.tombstone_name) || artifacts.has(operation.receipt_name)) {
+        throw new NativeStoreTransactionError('Transaction removal artifacts are malformed', 'CORRUPT');
+      }
+      validateV2Identity(operation.expected);
+      artifacts.add(operation.tombstone_name);
+      artifacts.add(operation.receipt_name);
+    } else {
+      throw new NativeStoreTransactionError('Transaction operation kind is unknown', 'CORRUPT');
+    }
+  }
+  return item as V2Journal;
+}
+
+function encodeV2Canonical(value: object): Buffer {
+  return Buffer.from(JSON.stringify(value), 'utf8');
+}
+
+function decodeV2Canonical(bytes: Buffer): unknown {
+  if (bytes.length > MAX_JOURNAL_BYTES) throw new NativeStoreTransactionError('Transaction v2 journal exceeds its read limit', 'LIMIT');
+  let raw: string;
+  try { raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+  catch { throw new NativeStoreTransactionError('Transaction v2 journal is not valid UTF-8', 'CORRUPT'); }
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); }
+  catch { throw new NativeStoreTransactionError('Transaction v2 journal JSON is invalid', 'CORRUPT'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || JSON.stringify(parsed) !== raw) {
+    throw new NativeStoreTransactionError('Transaction v2 journal is not canonical JSON', 'CORRUPT');
+  }
+  return parsed;
 }
 
 export class NativeStoreTransactionError extends Error {
