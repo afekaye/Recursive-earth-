@@ -704,6 +704,9 @@ export class NativeStoreTransactionCoordinator {
     }
 
     let tombstone = this.findEntry(operation.tombstone_name);
+    if (tombstone && this.findEntry(operation.name)) {
+      throw new NativeStoreTransactionError('Original target name reappeared while its tombstone exists', 'UNCERTAIN');
+    }
     if (!tombstone) {
       const original = this.findEntry(operation.name);
       if (!original) throw new NativeStoreTransactionError('Removal target and tombstone are both absent without a durable receipt', 'UNCERTAIN');
@@ -747,6 +750,9 @@ export class NativeStoreTransactionCoordinator {
     }
     this.onPhase?.('after_remove_tombstone_unlinked', index);
     this.directory.sync();
+    if (this.findEntry(operation.name)) {
+      throw new NativeStoreTransactionError('Original target name reappeared before the removal receipt was published', 'UNCERTAIN');
+    }
     const receiptBody = {
       format_version: 2,
       transaction_id: journal.transaction_id,
