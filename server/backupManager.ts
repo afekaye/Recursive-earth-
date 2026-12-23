@@ -36,7 +36,7 @@ export const MAX_BACKUP_PLAINTEXT_BYTES = 128 * 1024 * 1024;
  * and after the bounded read detects replacement-in-place or concurrent
  * modification while the archive is being consumed.
  */
-function readRegularFileNoFollow(filePath: string): Buffer {
+function readRegularFileNoFollow(filePath: string, maxBytes = MAX_BACKUP_COMPRESSED_BYTES): Buffer {
   const noFollow = fs.constants.O_NOFOLLOW;
   if (typeof noFollow !== 'number') {
     throw new Error('Safe no-follow archive opening is unavailable on this platform.');
@@ -48,8 +48,8 @@ function readRegularFileNoFollow(filePath: string): Buffer {
     if (!before.isFile()) {
       throw new Error('Backup archive is not a regular file.');
     }
-    if (before.size < 0 || before.size > MAX_BACKUP_COMPRESSED_BYTES) {
-      throw new Error(`Archive exceeds compressed-size limit (${before.size} bytes).`);
+    if (before.size < 0 || before.size > maxBytes) {
+      throw new Error(`Archive exceeds bounded read limit (${before.size} bytes).`);
     }
 
     const chunks: Buffer[] = [];
@@ -58,8 +58,8 @@ function readRegularFileNoFollow(filePath: string): Buffer {
     let bytesRead = 0;
     while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
       totalBytes += bytesRead;
-      if (totalBytes > MAX_BACKUP_COMPRESSED_BYTES) {
-        throw new Error(`Archive exceeds compressed-size limit (${totalBytes} bytes).`);
+      if (totalBytes > maxBytes) {
+        throw new Error(`Archive exceeds bounded read limit (${totalBytes} bytes).`);
       }
       chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
     }
@@ -2013,7 +2013,7 @@ function parseAuditArchiveChunkBytes(raw: Buffer, meta: AuditArchiveChunkMeta): 
 
 function readAuditArchiveIndex(indexPath: string): AuditArchiveIndex | null {
   if (!fs.existsSync(indexPath)) return null;
-  return parseAuditArchiveIndexBytes(fs.readFileSync(indexPath));
+  return parseAuditArchiveIndexBytes(readRegularFileNoFollow(indexPath, 4 * 1024 * 1024));
 }
 function readNativeAuditFile(
   directory: NativeReceiptDirectoryCapability,
@@ -2441,7 +2441,7 @@ export function readArchivedAuditEntries(
         errors.push(`Missing audit archive chunk ${safeName}.`);
         continue;
       }
-      const chunkBytes = fs.readFileSync(chunkPath);
+      const chunkBytes = readRegularFileNoFollow(chunkPath, MAX_BACKUP_PLAINTEXT_BYTES);
       if (sha256Hex(chunkBytes) !== meta.sha256) {
         errors.push(`SHA-256 verification failed for audit archive chunk ${safeName}.`);
         continue;
