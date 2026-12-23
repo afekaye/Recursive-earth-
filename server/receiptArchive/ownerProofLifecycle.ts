@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { NativeStoreTransactionCoordinator } from '../nativeStoreTransactionCoordinator.ts';
 import type { NativeReceiptDirectoryCapability, NativeReceiptFileCapability } from './nativeCapability.ts';
 import { authorizeOwnerArchiveSession, type OwnerArchiveScope, type OwnerSessionAdapterDependencies, type OwnerSessionAuthorization, type TrustedOwnerSessionContext } from './ownerSessionAdapter.ts';
 
@@ -115,6 +116,7 @@ export class NativeOwnerProofLedger {
     private readonly directory: NativeReceiptDirectoryCapability,
     private readonly signer: OwnerProofSigner,
     private readonly now: () => number = Date.now,
+    private readonly transactionCoordinator?: NativeStoreTransactionCoordinator,
   ) {
     if (!SAFE_KEY_ID.test(signer.keyId)) throw new Error('owner_proof_signing_key_id_invalid');
     directory.assertPrivate();
@@ -418,6 +420,89 @@ export class NativeOwnerProofLedger {
       return true;
     });
     return created ? 'recorded' : 'already_recorded';
+  }
+
+  /**
+   * Commit a local protected effect and its durable proof receipt in the same
+   * directory journal/lock authority. The caller supplies an expected current
+   * content digest (null means absent); a retry accepts only the exact already
+   * published target generation and matching immutable receipt.
+   */
+  commitLocalEffectWithReceipt(
+    authorizationId: string,
+    effect: {
+      effectId: string;
+      targetName: string;
+      expectedCurrentSha256: string | null;
+      bytes: Buffer;
+    },
+  ): 'recorded' | 'already_recorded' {
+    if (!/^[A-Za-z0-9._:-]{1,160}$/.test(authorizationId) ||
+        !effect || !/^[A-Za-z0-9._:-]{1,160}$/.test(effect.effectId) ||
+        typeof effect.targetName !== 'string' ||
+        !/^[A-Za-z0-9._-]{1,180}$/.test(effect.targetName) ||
+        effect.targetName === '.' || effect.targetName === '..' ||
+        effect.targetName === 're-store-transaction.json' ||
+        effect.targetName.startsWith('.owner-proof-') ||
+        effect.targetName.startsWith('.re-store-stage-') ||
+        (effect.expectedCurrentSha256 !== null && !SAFE_SHA256.test(effect.expectedCurrentSha256)) ||
+        !Buffer.isBuffer(effect.bytes) || effect.bytes.length > 128 * 1024 * 1024) {
+      throw new Error('owner_proof_local_effect_invalid');
+    }
+    const prefix = this.artifactPrefix(authorizationId);
+    const consumedBytes = this.readRecord(`${prefix}.consumed`);
+    if (!consumedBytes) throw new Error('owner_proof_not_consumed');
+    const consumed = JSON.parse(consumedBytes.toString('utf8')) as {
+      payloadSha256?: string;
+      consumedAtMs?: number;
+    };
+    if (!SAFE_SHA256.test(consumed.payloadSha256 || '') ||
+        !Number.isSafeInteger(consumed.consumedAtMs)) {
+      throw new Error('owner_proof_consumption_corrupt');
+    }
+
+    const resultDigest = sha256(effect.bytes);
+    const targetIdentity = `${effect.targetName}:${effect.expectedCurrentSha256 ?? 'absent'}`;
+    const receipt: OwnerProofEffectReceipt = {
+      effectId: effect.effectId,
+      targetIdentity,
+      resultDigest,
+      completedAtMs: this.now(),
+      outcome: 'committed',
+    };
+    const receiptName = `${prefix}.receipt`;
+    const receiptBytes = encode({ authorizationId, payloadSha256: consumed.payloadSha256, receipt });
+    const existingReceipt = this.readRecord(receiptName);
+    if (existingReceipt) {
+      let existing: { authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt };
+      try { existing = JSON.parse(existingReceipt.toString('utf8')) as typeof existing; }
+      catch { throw new Error('owner_proof_effect_receipt_corrupt'); }
+      const prior = existing.receipt;
+      if (existing.authorizationId !== authorizationId ||
+          existing.payloadSha256 !== consumed.payloadSha256 ||
+          !prior || prior.effectId !== effect.effectId ||
+          prior.targetIdentity !== targetIdentity || prior.resultDigest !== resultDigest ||
+          prior.outcome !== 'committed' || !Number.isSafeInteger(prior.completedAtMs) ||
+          prior.completedAtMs < consumed.consumedAtMs!) {
+        throw new Error('owner_proof_effect_receipt_conflict');
+      }
+      return 'already_recorded';
+    }
+
+    const coordinator = this.transactionCoordinator ?? new NativeStoreTransactionCoordinator(this.directory);
+    coordinator.commit([
+      {
+        name: effect.targetName,
+        bytes: effect.bytes,
+        expectedCurrentSha256: effect.expectedCurrentSha256,
+      },
+      {
+        name: receiptName,
+        bytes: receiptBytes,
+        expectedCurrentSha256: null,
+      },
+    ]);
+    return 'recorded';
   }
 
   status(authorizationId: string): OwnerProofStatus {
