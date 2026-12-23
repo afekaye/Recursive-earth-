@@ -911,6 +911,7 @@ static int pinned_remove(re_dir *parent, const char *name, int directory,
                 *outcome = RE_PINNED_UNCERTAIN;
               }
               if (close(replacement_fd) != 0) *outcome = RE_PINNED_UNCERTAIN;
+              if (*outcome != RE_PINNED_UNCERTAIN) *outcome = RE_PINNED_REMOVED; /* Continue into moved-inode verification. */
             }
           }
         }
