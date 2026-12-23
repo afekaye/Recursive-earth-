@@ -17,10 +17,17 @@ import {
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
 import {
-  authorizeOwnerArchiveSession,
   type OwnerArchiveScope,
+  type OwnerSessionAdapterDependencies,
   type TrustedOwnerSessionContext,
 } from './server/receiptArchive/ownerSessionAdapter.ts';
+import {
+  authorizeAndIssueOwnerProof,
+  revalidateAndConsumeOwnerProof,
+  type OwnerProofCapability,
+  type OwnerProofSigner,
+} from './server/receiptArchive/ownerProofLifecycle.ts';
+import { loadOwnerProofSignerFromEnvironment } from './server/receiptArchive/ownerProofSigner.ts';
 import {
   inspectSupabaseUrlShape,
   verifySupabaseReadWrite,
@@ -68,6 +75,21 @@ import type {
 } from './src/types/recursiveEarth.ts';
 
 const OWNER_SESSION_CONTEXT = Symbol('recursive-earth:trusted-owner-session-context');
+let OWNER_PROOF_SIGNER: OwnerProofSigner | null = null;
+let OWNER_PROOF_SIGNER_CONFIG_ERROR: string | null = null;
+try {
+  OWNER_PROOF_SIGNER = loadOwnerProofSignerFromEnvironment();
+} catch (error) {
+  OWNER_PROOF_SIGNER_CONFIG_ERROR = getSafeErrorMessage(error);
+  console.error('Owner proof signer unavailable; privileged project archive downloads remain disabled.', OWNER_PROOF_SIGNER_CONFIG_ERROR);
+}
+const OWNER_PROOF_COOKIE_NAME = 're_owner_project_archive_proof';
+const OWNER_PROOF_TTL_MS = 60_000;
+const MAX_PENDING_PROJECT_ARCHIVE_BYTES = 128 * 1024 * 1024;
+const pendingProjectArchives = new Map<string, {
+  archive: ReturnType<typeof buildRecursiveEarthProjectZip>;
+  expiresAtMs: number;
+}>();
 
 interface AuthenticatedRequest extends Request {
   authUser?: EcosystemUser;
@@ -98,14 +120,8 @@ function attachTrustedOwnerSessionContext(
  * It consumes only the symbol-bound context created by requireAuth; no HTTP
  * body, header, cookie, query, or IPC field can supply this principal.
  */
-async function authorizeOwnerArchiveRequest(
-  req: AuthenticatedRequest,
-  scope: OwnerArchiveScope
-) {
-  const context = req[OWNER_SESSION_CONTEXT];
-  if (!context) return { ok: false as const, reason: 'invalid_context' as const };
-
-  return authorizeOwnerArchiveSession(context, scope, {
+function ownerSessionAdapterDependencies(): OwnerSessionAdapterDependencies {
+  return {
     getCurrentUser: (internalUserId) => store.getUserById(internalUserId),
     isSessionRevoked: (sessionId) => store.isSessionRevoked(sessionId),
     resolveSupabaseIdentity: async (verifiedAuthUserId) => {
@@ -113,8 +129,9 @@ async function authorizeOwnerArchiveRequest(
       if (!sb) return null;
       return resolveInternalIdentityId(sb as never, verifiedAuthUserId);
     },
-  });
+  };
 }
+
 
 function getClientIp(req: Request): string {
   // Express resolves req.ip using only the explicitly trusted proxy chain.
@@ -171,6 +188,59 @@ function clearArchiveSessionCookie(res: Response): void {
     'Set-Cookie',
     `${ARCHIVE_COOKIE_NAME}=; HttpOnly; SameSite=Lax; Path=/api/owner/project-archive; Max-Age=0`
   );
+}
+
+function extractOwnerProofCookie(req: Request): OwnerProofCapability | null {
+  const rawCookie = req.headers.cookie;
+  if (!rawCookie) return null;
+  for (const part of rawCookie.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0 || part.slice(0, idx).trim() !== OWNER_PROOF_COOKIE_NAME) continue;
+    const encoded = part.slice(idx + 1).trim();
+    if (!encoded || encoded.length > 16 * 1024) return null;
+    try {
+      const json = Buffer.from(decodeURIComponent(encoded), 'base64url').toString('utf8');
+      const value = JSON.parse(json) as Partial<OwnerProofCapability>;
+      if (!value || typeof value !== 'object' || !value.payload || typeof value.payload !== 'object' || Array.isArray(value.payload) ||
+          typeof value.payloadSha256 !== 'string' || typeof value.keyId !== 'string' ||
+          typeof value.signatureBase64 !== 'string') return null;
+      return value as OwnerProofCapability;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function setOwnerProofCookie(req: Request, res: Response, capability: OwnerProofCapability): void {
+  const encoded = encodeURIComponent(Buffer.from(JSON.stringify(capability)).toString('base64url'));
+  const attrs = [
+    `${OWNER_PROOF_COOKIE_NAME}=${encoded}`,
+    'HttpOnly',
+    'SameSite=Strict',
+    'Path=/api/owner/project-archive',
+    `Max-Age=${Math.floor(OWNER_PROOF_TTL_MS / 1000)}`,
+  ];
+  if (req.secure) attrs.push('Secure');
+  res.setHeader('Set-Cookie', attrs.join('; '));
+}
+
+function clearOwnerProofCookie(res: Response): void {
+  res.setHeader(
+    'Set-Cookie',
+    `${OWNER_PROOF_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/api/owner/project-archive; Max-Age=0`
+  );
+}
+
+function prunePendingProjectArchives(now = Date.now()): void {
+  for (const [id, item] of pendingProjectArchives) {
+    if (item.expiresAtMs <= now) pendingProjectArchives.delete(id);
+  }
+  while (pendingProjectArchives.size > 1) {
+    const oldest = pendingProjectArchives.keys().next().value as string | undefined;
+    if (!oldest) break;
+    pendingProjectArchives.delete(oldest);
+  }
 }
 
 async function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): Promise<void> {
@@ -370,7 +440,10 @@ async function startServer() {
         /^\/api\/owner\/backups\/import\/[a-z0-9_-]+(\/confirm)?$/.test(normalizedPath));
 
     const isAllowedOwnerProjectArchiveRoute =
-      !hasPathTraversal && normalizedPath === '/api/owner/project-archive';
+      !hasPathTraversal && (
+        normalizedPath === '/api/owner/project-archive' ||
+        /^\/api\/owner\/project-archive\/proof-status\/[a-z0-9_-]+$/.test(normalizedPath)
+      );
 
     const hasSensitiveKeyExtension = (p: string) =>
       p.endsWith('.keystore') ||
@@ -459,6 +532,7 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
+      ownerProofSignerConfigured: Boolean(OWNER_PROOF_SIGNER),
       supabaseConfigured: isSupabaseConfigured(),
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       env: {
@@ -1965,12 +2039,18 @@ async function startServer() {
       req.accepts(['html', 'json']) === 'html';
 
     let resolvedUser: EcosystemUser | undefined;
+    let trustedContext: TrustedOwnerSessionContext | null = null;
     if (token) {
       const payload = verifySessionToken(token);
       if (payload && !store.isSessionRevoked(payload.sid)) {
         const candidate = store.getUserById(payload.uid);
         if (candidate && candidate.role !== 'suspended') {
           resolvedUser = candidate;
+          trustedContext = {
+            provider: 'local_hmac_session',
+            internalUserId: candidate.id,
+            sessionId: payload.sid,
+          };
         }
       } else if (!payload) {
         const sbIdentity = await verifySupabaseAccessToken(token);
@@ -1978,15 +2058,19 @@ async function startServer() {
           const candidate = store.getUserById(sbIdentity.internalUserId);
           if (candidate && candidate.role !== 'suspended') {
             resolvedUser = candidate;
+            trustedContext = {
+              provider: 'supabase_verified_session',
+              internalUserId: candidate.id,
+              sessionId: sbIdentity.sessionId,
+              verifiedAuthUserId: sbIdentity.authUserId,
+            };
           }
         }
       }
     }
 
-    if (!resolvedUser) {
-      if (cookieToken) {
-        clearArchiveSessionCookie(res);
-      }
+    if (!resolvedUser || !trustedContext) {
+      if (cookieToken) clearArchiveSessionCookie(res);
       if (isDirectBrowserNav) {
         res.redirect(302, '/download-project');
         return;
@@ -2039,8 +2123,123 @@ async function startServer() {
       return;
     }
 
+    attachTrustedOwnerSessionContext(
+      req,
+      trustedContext.provider,
+      trustedContext.internalUserId,
+      trustedContext.sessionId,
+      trustedContext.verifiedAuthUserId,
+    );
+
+    if (!OWNER_PROOF_SIGNER) {
+      res.status(503).json({
+        error: 'Owner proof signing is not configured. Project archive download is disabled until the Owner signing key is provisioned.',
+      });
+      return;
+    }
+
     try {
-      const archive = buildRecursiveEarthProjectZip();
+      const ledger = store.getNativeOwnerProofLedger(OWNER_PROOF_SIGNER);
+      const context = req[OWNER_SESSION_CONTEXT];
+      if (!context) throw new Error('owner_proof_trusted_context_unavailable');
+      const capability = extractOwnerProofCookie(req);
+
+      if (!capability) {
+        if (req.query.owner_proof_retry === '1') {
+          clearOwnerProofCookie(res);
+          res.status(428).json({
+            error: 'Owner proof cookie was not retained. Enable first-party cookies and retry the project archive request.',
+            retry_required: true,
+          });
+          return;
+        }
+        const archive = buildRecursiveEarthProjectZip();
+        if (archive.buffer.length > MAX_PENDING_PROJECT_ARCHIVE_BYTES) {
+          res.status(413).json({ error: 'Project archive exceeds the bounded in-memory proof handoff limit.' });
+          return;
+        }
+        const now = Date.now();
+        const scope: OwnerArchiveScope = {
+          operation: 'project_archive_download',
+          archiveId: archive.filename,
+          generation: 1,
+          manifestSha256: archive.sha256,
+          expiresAtMs: now + OWNER_PROOF_TTL_MS,
+          nonce: crypto.randomUUID(),
+          authorizationId: crypto.randomUUID(),
+        };
+        const issued = await authorizeAndIssueOwnerProof(
+          context,
+          scope,
+          ownerSessionAdapterDependencies(),
+          ledger,
+          1,
+        );
+        prunePendingProjectArchives(now);
+        pendingProjectArchives.set(scope.authorizationId, { archive, expiresAtMs: scope.expiresAtMs });
+        prunePendingProjectArchives(now);
+        const expiryTimer = setTimeout(() => {
+          const current = pendingProjectArchives.get(scope.authorizationId);
+          if (current && current.expiresAtMs <= Date.now()) pendingProjectArchives.delete(scope.authorizationId);
+        }, OWNER_PROOF_TTL_MS + 100);
+        expiryTimer.unref?.();
+        setOwnerProofCookie(req, res, issued);
+        res.setHeader('X-Owner-Proof-Authorization-Id', scope.authorizationId);
+        const separator = req.originalUrl.includes('?') ? '&' : '?';
+        res.redirect(303, `${req.originalUrl}${separator}owner_proof_retry=1`);
+        return;
+      }
+
+      const payload = capability.payload;
+      const pending = pendingProjectArchives.get(payload.authorizationId);
+      if (!pending || pending.expiresAtMs <= Date.now()) {
+        pendingProjectArchives.delete(payload.authorizationId);
+        clearOwnerProofCookie(res);
+        res.status(409).json({
+          error: 'The in-memory project archive bound to this Owner proof is no longer available. Request a fresh proof; no download was replayed.',
+          authorization_id: payload.authorizationId,
+        });
+        return;
+      }
+      const archive = pending.archive;
+      const scope: OwnerArchiveScope = {
+        operation: 'project_archive_download',
+        archiveId: archive.filename,
+        generation: 1,
+        manifestSha256: archive.sha256,
+        expiresAtMs: payload.expiresAtMs,
+        nonce: payload.nonce,
+        authorizationId: payload.authorizationId,
+      };
+      if (payload.operation !== scope.operation ||
+          payload.archiveId !== scope.archiveId ||
+          payload.generation !== scope.generation ||
+          payload.manifestSha256 !== scope.manifestSha256) {
+        pendingProjectArchives.delete(payload.authorizationId);
+        clearOwnerProofCookie(res);
+        res.status(409).json({ error: 'Owner proof scope no longer matches the exact pending archive.' });
+        return;
+      }
+
+      const consumed = await revalidateAndConsumeOwnerProof(
+        capability,
+        context,
+        scope,
+        ownerSessionAdapterDependencies(),
+        ledger,
+      );
+      if (consumed !== 'consumed') {
+        pendingProjectArchives.delete(payload.authorizationId);
+        clearOwnerProofCookie(res);
+        res.status(409).json({
+          error: 'Owner proof has already been consumed. The archive will not be replayed.',
+          authorization_id: payload.authorizationId,
+        });
+        return;
+      }
+      pendingProjectArchives.delete(payload.authorizationId);
+      clearOwnerProofCookie(res);
+
       const audit = store.recordAuditDurably({
         actor_id: resolvedUser.id,
         actor_email: resolvedUser.email,
@@ -2049,19 +2248,59 @@ async function startServer() {
         resource_type: 'project_archive',
         resource_id: archive.filename,
         outcome: 'allowed',
-        details: `Owner generated full project ZIP archive ${archive.filename} (${archive.fileCount} files, ${archive.zipBytes} bytes compressed, sha256:${archive.sha256.slice(0, 12)}). Secrets and live runtime state excluded.`,
+        details: `Owner generated full project ZIP archive ${archive.filename} (${archive.fileCount} files, ${archive.zipBytes} bytes compressed, sha256:${archive.sha256.slice(0, 12)}). Owner proof authorization ${payload.authorizationId}; secrets and live runtime state excluded.`,
       });
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${archive.filename}"`);
       res.setHeader('X-Archive-File-Count', String(archive.fileCount));
       res.setHeader('X-Audit-Persisted', String(audit.persisted));
       res.setHeader('X-Archive-Sha256', archive.sha256);
+      res.setHeader('X-Owner-Proof-Authorization-Id', payload.authorizationId);
       res.setHeader('Content-Length', String(archive.buffer.length));
+      res.once('finish', () => {
+        try {
+          ledger.recordEffectReceipt(payload.authorizationId, {
+            effectId: payload.authorizationId,
+            targetIdentity: `project-archive:${archive.filename}`,
+            resultDigest: archive.sha256,
+            completedAtMs: Date.now(),
+            outcome: 'committed',
+          });
+        } catch (receiptError) {
+          store.recordAuditDurably({
+            actor_id: resolvedUser!.id,
+            actor_email: resolvedUser!.email,
+            event_type: 'OWNER_PROOF_EFFECT_RECEIPT_PERSISTENCE_FAILED',
+            severity: 'critical',
+            resource_type: 'owner_proof',
+            resource_id: payload.authorizationId,
+            outcome: 'recorded',
+            details: `Project archive response finished but durable Owner proof receipt persistence failed: ${getSafeErrorMessage(receiptError)}`,
+          });
+        }
+      });
       res.status(200).send(archive.buffer);
     } catch (err) {
-      res.status(500).json({
-        error: getSafeErrorMessage(err),
-      });
+      clearOwnerProofCookie(res);
+      const message = getSafeErrorMessage(err);
+      const status = message.includes('owner_proof_native_store_capability_unavailable') ||
+        message.includes('owner_proof_signer') ? 503 : message.includes('owner_proof') ? 403 : 500;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.get('/api/owner/project-archive/proof-status/:authorizationId', requireAuth, requireOwner, (req: AuthenticatedRequest, res: Response) => {
+    if (!OWNER_PROOF_SIGNER) {
+      res.status(503).json({ error: 'Owner proof signing is not configured.' });
+      return;
+    }
+    try {
+      const status = store.getNativeOwnerProofLedger(OWNER_PROOF_SIGNER).status(req.params.authorizationId);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ authorization_id: req.params.authorizationId, state: status.state });
+    } catch (err) {
+      const message = getSafeErrorMessage(err);
+      res.status(message.includes('owner_proof_native_store_capability_unavailable') ? 503 : 400).json({ error: message });
     }
   });
 

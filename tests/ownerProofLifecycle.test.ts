@@ -75,7 +75,7 @@ test('Owner proof lifecycle durably reserves nonce, issues, consumes once and re
     );
     await assert.rejects(
       ledgerA.reserveAndIssue(authorization({ authorizationId: 'authz-duplicate-nonce' }), 3),
-      /owner_proof_immutable_record_conflict/,
+      /owner_proof_nonce_reservation_conflict/,
       'the same nonce cannot be reserved for a second authorization ID',
     );
 

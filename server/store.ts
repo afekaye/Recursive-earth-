@@ -95,6 +95,7 @@ import type {
 } from './receiptArchive/nativeCapability.ts';
 import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
 import { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
+import { NativeOwnerProofLedger, type OwnerProofSigner } from './receiptArchive/ownerProofLifecycle.ts';
 import {
   createDefaultAntiRePolicy,
   listProtectedIpSummaries,
@@ -1945,6 +1946,8 @@ export class RecursiveEarthStore {
   /** Retained descriptor root used for all production primary/.last-good commits. */
   private readonly nativeStoreDirectory: NativeReceiptDirectoryCapability | null;
   private readonly nativeStoreTransactions: NativeStoreTransactionCoordinator | null;
+  private nativeOwnerProofLedger: NativeOwnerProofLedger | null = null;
+  private nativeOwnerProofSigner: OwnerProofSigner | null = null;
   private readonly nativeBackupTransactions: NativeStoreTransactionCoordinator | null;
   private readonly nativeAuditTransactions: NativeStoreTransactionCoordinator | null;
   private readonly nativeDisplacedTransactions: NativeStoreTransactionCoordinator | null;
@@ -1978,6 +1981,30 @@ export class RecursiveEarthStore {
       preview: StagedImportPreview;
     }
   >();
+
+  /**
+   * Share the primary store directory lock and v2 journal authority with the
+   * durable Owner proof ledger. There is deliberately no pathname fallback.
+   */
+  getNativeOwnerProofLedger(signer: OwnerProofSigner): NativeOwnerProofLedger {
+    if (this.lifecycleClosed) throw new Error('owner_proof_store_lifecycle_closed');
+    if (!this.nativeStoreDirectory || !this.nativeStoreTransactions) {
+      throw new Error('owner_proof_native_store_capability_unavailable');
+    }
+    if (this.nativeOwnerProofLedger && this.nativeOwnerProofSigner !== signer) {
+      throw new Error('owner_proof_signer_instance_changed');
+    }
+    if (!this.nativeOwnerProofLedger) {
+      this.nativeOwnerProofSigner = signer;
+      this.nativeOwnerProofLedger = new NativeOwnerProofLedger(
+        this.nativeStoreDirectory,
+        signer,
+        Date.now,
+        this.nativeStoreTransactions,
+      );
+    }
+    return this.nativeOwnerProofLedger;
+  }
 
   constructor(options?: { dataFile?: string; backupRoot?: string; nativePersistenceFactory?: NativeStorePersistenceFactory }) {
     this.dataFile = path.resolve(options?.dataFile || DATA_FILE);
