@@ -2289,7 +2289,6 @@ async function startServer() {
       bytes?: unknown;
     } | undefined;
     if (!body || typeof body.authorization_id !== 'string' ||
-        typeof body.archive_id !== 'string' ||
         typeof body.archive_id !== 'string' || body.archive_id.length < 1 || body.archive_id.length > 180 ||
         typeof body.sha256 !== 'string' ||
         !/^[a-f0-9]{64}$/.test(body.sha256) ||
