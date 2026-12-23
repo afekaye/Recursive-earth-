@@ -92,6 +92,7 @@ import type {
   NativeReceiptDirectoryCapability,
   NativeReceiptFileCapability,
 } from './receiptArchive/nativeCapability.ts';
+import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
 import { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
 import {
   createDefaultAntiRePolicy,
@@ -10112,39 +10113,6 @@ export class RecursiveEarthStore {
     return this.nativeImportStagingDirectory;
   }
 
-  /** Remove a staged tree in descriptor-relative post-order; unknown entry types are preserved. */
-  private removeNativeStagedDirectoryContents(directory: NativeReceiptDirectoryCapability): void {
-    directory.assertPrivate();
-    directory.lockExclusive();
-    try {
-      for (const entry of directory.listEntries()) {
-        if (entry.type === 'file') {
-          const pinned = directory.openReadArchive(entry.name, entry);
-          try {
-            const outcome = directory.unlinkPinned(entry.name, pinned);
-            if (outcome !== 'removed' && outcome !== 'absent') throw new Error(`Pinned staged file removal outcome: ${outcome}`);
-          } finally {
-            pinned.close();
-          }
-        } else if (entry.type === 'directory') {
-          const child = directory.openChildArchive(entry.name, entry);
-          try {
-            this.removeNativeStagedDirectoryContents(child);
-            const outcome = directory.rmdirPinned(entry.name, child);
-            if (outcome !== 'removed' && outcome !== 'absent') throw new Error(`Pinned staged directory removal outcome: ${outcome}`);
-          } finally {
-            child.close();
-          }
-        } else {
-          throw new Error(`Refusing staged-import cleanup of unexpected ${entry.type} entry: ${entry.name}`);
-        }
-      }
-      directory.sync();
-    } finally {
-      directory.unlock();
-    }
-  }
-
   private removeStagedImportDirectory(stagedDir: string): void {
     if (!this.nativeStoreDirectory) {
       // Non-native development/test mode only. Production native mode never falls back to recursive pathname deletion.
@@ -10152,31 +10120,7 @@ export class RecursiveEarthStore {
       return;
     }
     const root = this.getNativeImportStagingDirectory();
-    const stageName = path.basename(stagedDir);
-    root.lockExclusive();
-    let stage: NativeReceiptDirectoryCapability | null = null;
-    try {
-      const metadata = root.listEntries().find((entry) => entry.name === stageName);
-      if (!metadata) {
-        root.sync();
-        return;
-      }
-      if (metadata.type !== 'directory') {
-        throw new Error(`Refusing staged-import cleanup: ${stageName} is not a directory.`);
-      }
-      stage = root.openChildArchive(stageName, metadata);
-      this.removeNativeStagedDirectoryContents(stage);
-      const outcome = root.rmdirPinned(stageName, stage);
-      if (outcome !== 'removed' && outcome !== 'absent') throw new Error(`Pinned staged root removal outcome: ${outcome}`);
-      root.sync();
-    } catch (error) {
-      // A post-unlink fsync error is ambiguous. Reconcile by enumeration; never retry a name blindly.
-      const stillPresent = root.listEntries().some((entry) => entry.name === stageName);
-      if (stillPresent) throw error;
-      root.sync();
-    } finally {
-      try { stage?.close(); } finally { root.unlock(); }
-    }
+    removePinnedDirectoryTree(root, path.basename(stagedDir));
   }
 
   private pruneExpiredStagedImports(): void {
