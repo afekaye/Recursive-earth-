@@ -1942,9 +1942,11 @@ interface AuditArchiveChunkPayload {
   entries: AuditLogEntry[];
 }
 
-function readAuditArchiveIndex(indexPath: string): AuditArchiveIndex | null {
-  if (!fs.existsSync(indexPath)) return null;
-  const raw = fs.readFileSync(indexPath, 'utf-8');
+function readAuditArchiveIndex(indexPath: string, nativeDirectory?: NativeReceiptDirectoryCapability): AuditArchiveIndex | null {
+  const raw = nativeDirectory
+    ? (nativeDirectory.list().includes('audit-index.json') ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024).toString('utf-8') : null)
+    : (fs.existsSync(indexPath) ? fs.readFileSync(indexPath, 'utf-8') : null);
+  if (raw === null) return null;
   const parsed = JSON.parse(raw) as Partial<AuditArchiveIndex>;
   if (
     !parsed ||
@@ -1963,7 +1965,9 @@ function readAuditArchiveIndex(indexPath: string): AuditArchiveIndex | null {
 
 export function archiveOverflowAuditEntries(
   auditArchiveDir: string,
-  overflowEntries: AuditLogEntry[]
+  overflowEntries: AuditLogEntry[],
+  nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
 ): {
   ok: boolean;
   newArchivedCount: number;
@@ -1972,7 +1976,7 @@ export function archiveOverflowAuditEntries(
   error?: string;
 } {
   if (!Array.isArray(overflowEntries) || overflowEntries.length === 0) {
-    const summary = readAuditArchiveSummary(auditArchiveDir, 0, null);
+    const summary = readAuditArchiveSummary(auditArchiveDir, 0, null, 500, nativeDirectory);
     return {
       ok: true,
       newArchivedCount: 0,
@@ -1981,9 +1985,12 @@ export function archiveOverflowAuditEntries(
   }
 
   try {
-    fs.mkdirSync(auditArchiveDir, { recursive: true });
+    if (nativeDirectory && !nativeTransactions) {
+      throw new Error('Native audit archive publication requires the shared transaction coordinator.');
+    }
+    if (!nativeDirectory) fs.mkdirSync(auditArchiveDir, { recursive: true });
     const indexPath = path.join(auditArchiveDir, 'audit-index.json');
-    const existingIndex = readAuditArchiveIndex(indexPath);
+    const existingIndex = readAuditArchiveIndex(indexPath, nativeDirectory);
     const chunks = existingIndex ? [...existingIndex.chunks] : [];
 
     // Deduplicate against recent existing chunks and within the overflow batch
@@ -1991,9 +1998,13 @@ export function archiveOverflowAuditEntries(
     for (const meta of chunks.slice(-25)) {
       const safeName = path.basename(meta.filename);
       const chunkPath = path.join(auditArchiveDir, safeName);
-      if (safeName !== meta.filename || !fs.existsSync(chunkPath)) continue;
+      if (safeName !== meta.filename || (!nativeDirectory && !fs.existsSync(chunkPath)) ||
+          (nativeDirectory && !nativeDirectory.list().includes(safeName))) continue;
       try {
-        const parsedChunk = JSON.parse(fs.readFileSync(chunkPath, 'utf-8')) as Partial<AuditArchiveChunkPayload>;
+        const chunkRaw = nativeDirectory
+          ? readNativeBackupFile(nativeDirectory, safeName, MAX_BACKUP_PLAINTEXT_BYTES)
+          : fs.readFileSync(chunkPath);
+        const parsedChunk = JSON.parse(chunkRaw.toString('utf-8')) as Partial<AuditArchiveChunkPayload>;
         if (Array.isArray(parsedChunk.entries)) {
           for (const e of parsedChunk.entries) {
             if (e && typeof e.id === 'string') knownIds.add(e.id);
@@ -2038,14 +2049,43 @@ export function archiveOverflowAuditEntries(
     };
     const chunkJson = JSON.stringify(chunkPayload, null, 2);
     const expectedChunkSha = sha256Hex(chunkJson);
-    atomicWriteFile(chunkPath, chunkJson);
+    const chunkBytes = Buffer.from(chunkJson, 'utf-8');
+    const existingIndexBytes = nativeDirectory && nativeDirectory.list().includes('audit-index.json')
+      ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
+      : null;
+    if (nativeDirectory && nativeTransactions) {
+      // Chunk and index become visible under one durable journal; a restart
+      // either completes the pair or preserves the journal as unresolved.
+      nativeTransactions.commit([
+        { name: filename, bytes: chunkBytes, expectedCurrentSha256: null },
+        { name: 'audit-index.json', bytes: Buffer.from(JSON.stringify({
+          format: AUDIT_ARCHIVE_FORMAT,
+          updated_at: now,
+          total_archived_entries: chunks.reduce((sum, c) => sum + Number(c.entry_count || 0), 0) + dedupedBatch.length,
+          chunks: [...chunks, {
+            chunk_id: chunkId,
+            filename,
+            created_at: now,
+            entry_count: dedupedBatch.length,
+            sha256: expectedChunkSha,
+            oldest_created_at: sortedTimestamps[0] || now,
+            newest_created_at: sortedTimestamps[sortedTimestamps.length - 1] || now,
+          }],
+        }, null, 2)), expectedCurrentSha256: existingIndexBytes ? sha256Hex(existingIndexBytes) : null },
+      ]);
+    } else {
+      atomicWriteFile(chunkPath, chunkJson);
+    }
 
-    // Mandatory read-back verification before truncating active state
-    const diskChunkSha = hashFileSha256Sync(chunkPath);
+    // Mandatory descriptor/path read-back verification before active logs are truncated
+    const diskChunkBytes = nativeDirectory
+      ? readNativeBackupFile(nativeDirectory, filename, MAX_BACKUP_PLAINTEXT_BYTES)
+      : fs.readFileSync(chunkPath);
+    const diskChunkSha = sha256Hex(diskChunkBytes);
     if (diskChunkSha !== expectedChunkSha) {
       throw new Error('Audit archive chunk SHA-256 verification failed after write.');
     }
-    const readBackChunk = JSON.parse(fs.readFileSync(chunkPath, 'utf-8')) as AuditArchiveChunkPayload;
+    const readBackChunk = JSON.parse(diskChunkBytes.toString('utf-8')) as AuditArchiveChunkPayload;
     if (!Array.isArray(readBackChunk.entries) || readBackChunk.entries.length !== dedupedBatch.length) {
       throw new Error('Audit archive chunk read-back entry count mismatch.');
     }
@@ -2069,8 +2109,11 @@ export function archiveOverflowAuditEntries(
     };
     const indexJson = JSON.stringify(nextIndex, null, 2);
     const expectedIndexSha = sha256Hex(indexJson);
-    atomicWriteFile(indexPath, indexJson);
-    if (hashFileSha256Sync(indexPath) !== expectedIndexSha) {
+    if (!nativeDirectory) atomicWriteFile(indexPath, indexJson);
+    const indexReadback = nativeDirectory
+      ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
+      : fs.readFileSync(indexPath);
+    if (sha256Hex(indexReadback) !== expectedIndexSha) {
       throw new Error('Audit archive index SHA-256 verification failed after write.');
     }
 
@@ -2095,11 +2138,12 @@ export function readAuditArchiveSummary(
   auditArchiveDir: string,
   activeLogCount: number,
   lastArchiveError: string | null,
-  retentionCeiling = 500
+  retentionCeiling = 500,
+  nativeDirectory?: NativeReceiptDirectoryCapability,
 ): AuditArchiveStatus {
   const indexPath = path.join(auditArchiveDir, 'audit-index.json');
   try {
-    const idx = readAuditArchiveIndex(indexPath);
+    const idx = readAuditArchiveIndex(indexPath, nativeDirectory);
     if (!idx) {
       return {
         archive_dir: auditArchiveDir,
@@ -2136,14 +2180,15 @@ export function readAuditArchiveSummary(
 
 export function readArchivedAuditEntries(
   auditArchiveDir: string,
-  limit = 200
+  limit = 200,
+  nativeDirectory?: NativeReceiptDirectoryCapability,
 ): { entries: AuditLogEntry[]; errors: string[] } {
   const indexPath = path.join(auditArchiveDir, 'audit-index.json');
   const entries: AuditLogEntry[] = [];
   const errors: string[] = [];
 
   try {
-    const idx = readAuditArchiveIndex(indexPath);
+    const idx = readAuditArchiveIndex(indexPath, nativeDirectory);
     if (!idx) return { entries: [], errors: [] };
 
     const newestFirstChunks = [...idx.chunks].reverse();
@@ -2151,16 +2196,20 @@ export function readArchivedAuditEntries(
       if (entries.length >= limit) break;
       const safeName = path.basename(meta.filename);
       const chunkPath = path.join(auditArchiveDir, safeName);
-      if (safeName !== meta.filename || !fs.existsSync(chunkPath)) {
+      if (safeName !== meta.filename || (!nativeDirectory && !fs.existsSync(chunkPath)) ||
+          (nativeDirectory && !nativeDirectory.list().includes(safeName))) {
         errors.push(`Missing audit archive chunk ${meta.filename}.`);
         continue;
       }
-      const actualSha = hashFileSha256Sync(chunkPath);
+      const chunkBytes = nativeDirectory
+        ? readNativeBackupFile(nativeDirectory, safeName, MAX_BACKUP_PLAINTEXT_BYTES)
+        : fs.readFileSync(chunkPath);
+      const actualSha = sha256Hex(chunkBytes);
       if (actualSha !== meta.sha256) {
         errors.push(`SHA-256 verification failed for audit archive chunk ${meta.filename}.`);
         continue;
       }
-      const payload = JSON.parse(fs.readFileSync(chunkPath, 'utf-8')) as AuditArchiveChunkPayload;
+      const payload = JSON.parse(chunkBytes.toString('utf-8')) as AuditArchiveChunkPayload;
       if (Array.isArray(payload.entries)) {
         for (const item of payload.entries) {
           entries.push(item);
