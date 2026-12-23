@@ -249,7 +249,7 @@ test('fresh-process recovery completes a local protected effect and its receipt 
     const oldBytes = Buffer.from('state-before');
     const nextBytes = Buffer.from('state-after');
     fs.writeFileSync(path.join(root, 'protected-state.json'), oldBytes);
-    const expected = crypto.createHash('sha256').update(oldBytes).digest('hex');
+    const expected = createHash('sha256').update(oldBytes).digest('hex');
     const ledger = new NativeOwnerProofLedger(directory, signer);
     const proof = await ledger.reserveAndIssue(auth, 7);
     assert.equal(await ledger.consume(proof, auth), 'consumed');
