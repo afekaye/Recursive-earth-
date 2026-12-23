@@ -215,3 +215,33 @@ test('coordinator v2 preserves ambiguous directory unlink-before-fsync as uncert
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('coordinator v2 recovers a durable staged deletion receipt after restart', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-transaction-v2-receipt-stage-'));
+  fs.writeFileSync(path.join(root, 'remove-me.json'), 'remove-me');
+  const firstDirectory = addon.openTrusted(root);
+  try {
+    const expected = firstDirectory.listEntries().find(entry => entry.name === 'remove-me.json');
+    assert.ok(expected);
+    const coordinator = new NativeStoreTransactionCoordinator(firstDirectory, phase => {
+      if (phase === 'after_remove_receipt_staged') throw new Error('simulated crash after receipt stage fsync');
+    });
+    assert.throws(() => coordinator.commitWithRemovals([], [{ name: 'remove-me.json', expected }]),
+      /simulated crash after receipt stage fsync/);
+    assert.equal(fs.existsSync(path.join(root, 'remove-me.json')), false);
+    assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-store-v2-stage-') && name.includes('-receipt-')), true);
+  } finally {
+    firstDirectory.close();
+  }
+  const recoveryDirectory = addon.openTrusted(root);
+  try {
+    new NativeStoreTransactionCoordinator(recoveryDirectory).recover();
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction-v2.json')), false);
+    assert.equal(fs.readdirSync(root).filter(name => name.startsWith('.re-store-v2-receipt-')).length, 1);
+    assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-store-v2-stage-')), false);
+  } finally {
+    recoveryDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
