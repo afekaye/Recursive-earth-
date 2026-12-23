@@ -2310,6 +2310,7 @@ async function startServer() {
         context,
         scope,
         ownerSessionAdapterDependencies(),
+        { allowExpiredConsumedAcknowledgement: true },
       );
       if (!authorization.ok) {
         res.status(403).json({ error: `Owner session revalidation failed: ${authorization.reason}` });
