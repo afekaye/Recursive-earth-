@@ -81,3 +81,54 @@ test("native descriptor addon requires both synchronous store and asynchronous a
   }), true);
   assert.equal(isNativeReceiptDescriptorAddon({ openTrustedAsync: async () => directory }), false);
 });
+
+import { removePinnedDirectoryTree } from "../server/receiptArchive/nativeDirectoryCleanup.ts";
+
+test("uncertain root tombstone removal preserves the staged directory for reconciliation", () => {
+  const expected = {
+    identityVersion: 2 as const,
+    name: "stage-root",
+    type: "directory" as const,
+    dev: 1,
+    ino: 2,
+    size: 0,
+    mode: 0o700,
+    mtimeMs: 0,
+    ctimeMs: 0,
+    mtimeSec: 0,
+    mtimeNsec: 0,
+    ctimeSec: 0,
+    ctimeNsec: 0
+  };
+  let parentListCalls = 0;
+  let parentUnlocked = false;
+  let childClosed = false;
+  const child: NativeReceiptDirectoryCapability = {
+    ...directory,
+    listEntries: () => [],
+    close: () => { childClosed = true; }
+  };
+  const parent: NativeReceiptDirectoryCapability = {
+    ...directory,
+    listEntries: () => {
+      parentListCalls += 1;
+      return parentListCalls === 1 ? [expected] : [{
+        ...expected,
+        name: ".re-pin-orphaned-tombstone",
+        type: "directory" as const
+      }];
+    },
+    openChildArchive: (_name, _metadata) => child,
+    rmdirPinned: (_name, _pinnedChild) => "uncertain",
+    unlock: () => { parentUnlocked = true; }
+  };
+
+  assert.throws(
+    () => removePinnedDirectoryTree(parent, "stage-root", expected),
+    /Pinned root directory cleanup uncertain: stage-root/
+  );
+  assert.equal(parentListCalls, 0,
+    "an uncertain native outcome must not be reclassified by checking only the vanished original basename");
+  assert.equal(parentUnlocked, true, "the parent namespace lock must be released");
+  assert.equal(childClosed, true, "the retained child capability must be closed");
+});

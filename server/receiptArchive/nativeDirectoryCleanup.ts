@@ -2,15 +2,6 @@ import type { NativeReceiptDirectoryCapability, NativeReceiptEntryMetadata } fro
 
 export type NativePinnedTreeRemovalOutcome = 'removed' | 'absent';
 
-function reconcileMissingName(
-  parent: NativeReceiptDirectoryCapability,
-  name: string,
-): boolean {
-  if (parent.listEntries().some((entry) => entry.name === name)) return false;
-  parent.sync();
-  return true;
-}
-
 function removeDirectoryContentsPostOrder(directory: NativeReceiptDirectoryCapability): void {
   directory.assertPrivate();
   directory.lockExclusive();
@@ -20,8 +11,7 @@ function removeDirectoryContentsPostOrder(directory: NativeReceiptDirectoryCapab
         const pinned = directory.openReadArchive(entry.name, entry);
         try {
           const outcome = directory.unlinkPinned(entry.name, pinned);
-          if (outcome === 'removed' || outcome === 'absent') continue;
-          if (!reconcileMissingName(directory, entry.name)) {
+          if (outcome !== 'removed' && outcome !== 'absent') {
             throw new Error(`Pinned file cleanup ${outcome}: ${entry.name}`);
           }
         } finally {
@@ -32,8 +22,7 @@ function removeDirectoryContentsPostOrder(directory: NativeReceiptDirectoryCapab
         try {
           removeDirectoryContentsPostOrder(child);
           const outcome = directory.rmdirPinned(entry.name, child);
-          if (outcome === 'removed' || outcome === 'absent') continue;
-          if (!reconcileMissingName(directory, entry.name)) {
+          if (outcome !== 'removed' && outcome !== 'absent') {
             throw new Error(`Pinned directory cleanup ${outcome}: ${entry.name}`);
           }
         } finally {
@@ -55,6 +44,11 @@ function removeDirectoryContentsPostOrder(directory: NativeReceiptDirectoryCapab
  * recursion or symlink following is used. Same-UID hostile namespace mutation
  * remains outside the protection of cooperative flock; the namespace must be
  * service-private and its writers must honor the lock.
+ *
+ * A stale or uncertain native outcome is never converted to success merely
+ * because the original basename is absent: the native tombstone may still
+ * contain the displaced object. Throwing preserves the caller's durable stage
+ * record for later reconciliation.
  */
 export function removePinnedDirectoryTree(
   parent: NativeReceiptDirectoryCapability,
@@ -80,7 +74,7 @@ export function removePinnedDirectoryTree(
       parent.sync();
       return 'removed';
     }
-    if (outcome === 'absent' || reconcileMissingName(parent, name)) return 'absent';
+    if (outcome === 'absent') return 'absent';
     throw new Error(`Pinned root directory cleanup ${outcome}: ${name}`);
   } finally {
     try { child?.close(); } finally { parent.unlock(); }
