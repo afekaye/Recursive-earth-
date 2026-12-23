@@ -2293,10 +2293,15 @@ export function archiveDisplacedCheckpointRecords(
     preservedCreationOverrides: Record<string, unknown>;
     preservedRecoinWallets: RecoinWallet[];
     conflictReport: CheckpointConflictReport;
+    nativeDirectory?: NativeReceiptDirectoryCapability;
+    nativeTransactions?: NativeStoreTransactionCoordinator;
   }
 ): { ok: boolean; meta?: DisplacedCheckpointArchiveMeta; error?: string } {
   try {
-    fs.mkdirSync(displacedDir, { recursive: true });
+    if (params.nativeDirectory && !params.nativeTransactions) {
+      throw new Error('Native displaced-checkpoint publication requires the shared transaction coordinator.');
+    }
+    if (!params.nativeDirectory) fs.mkdirSync(displacedDir, { recursive: true });
     const now = new Date().toISOString();
     const safeTs = now.replace(/[:.]/g, '-');
     const id = `dcp_${safeTs}_${crypto.randomBytes(3).toString('hex')}`;
@@ -2316,26 +2321,17 @@ export function archiveDisplacedCheckpointRecords(
       preserved_recoin_wallets: params.preservedRecoinWallets,
     };
     const rawBuf = Buffer.from(JSON.stringify(payload, null, 2), 'utf-8');
+    if (rawBuf.length > MAX_BACKUP_PLAINTEXT_BYTES) {
+      throw new Error('Displaced checkpoint archive exceeds the configured plaintext size limit.');
+    }
     const gzBuf = zlib.gzipSync(rawBuf, { level: 6 });
+    if (gzBuf.length > MAX_BACKUP_COMPRESSED_BYTES) {
+      throw new Error('Displaced checkpoint archive exceeds the configured compressed size limit.');
+    }
     const archiveSha = sha256Hex(gzBuf);
 
     const archivePath = path.join(displacedDir, archiveFilename);
-    atomicWriteFile(archivePath, gzBuf);
-
-    // Read-back verification before declaring success
-    if (hashFileSha256Sync(archivePath) !== archiveSha) {
-      throw new Error('Displaced checkpoint archive SHA-256 verification failed after write.');
-    }
-    const verifyParsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(archivePath)).toString('utf-8')) as {
-      displaced_descendants?: unknown[];
-    };
-    if (
-      !Array.isArray(verifyParsed.displaced_descendants) ||
-      verifyParsed.displaced_descendants.length !== params.displacedDescendants.length
-    ) {
-      throw new Error('Displaced checkpoint archive verification count mismatch.');
-    }
-
+    const manifestPath = path.join(displacedDir, manifestFilename);
     const meta: DisplacedCheckpointArchiveMeta = {
       id,
       checkpoint_id: params.checkpointId,
@@ -2349,7 +2345,39 @@ export function archiveDisplacedCheckpointRecords(
       preserved_override_count: Object.keys(params.preservedCreationOverrides).length,
       archive_sha256: archiveSha,
     };
-    atomicWriteFile(path.join(displacedDir, manifestFilename), JSON.stringify(meta, null, 2));
+    const manifestBytes = Buffer.from(JSON.stringify(meta, null, 2), 'utf-8');
+    if (params.nativeDirectory && params.nativeTransactions) {
+      params.nativeTransactions.commit([
+        { name: archiveFilename, bytes: gzBuf, expectedCurrentSha256: null },
+        { name: manifestFilename, bytes: manifestBytes, expectedCurrentSha256: null },
+      ]);
+    } else {
+      atomicWriteFile(archivePath, gzBuf);
+      atomicWriteFile(manifestPath, manifestBytes);
+    }
+
+    const archiveReadback = params.nativeDirectory
+      ? readNativeBackupFile(params.nativeDirectory, archiveFilename, MAX_BACKUP_COMPRESSED_BYTES)
+      : readRegularFileNoFollow(archivePath, MAX_BACKUP_COMPRESSED_BYTES);
+    if (sha256Hex(archiveReadback) !== archiveSha) {
+      throw new Error('Displaced checkpoint archive SHA-256 verification failed after write.');
+    }
+    const verifyParsed = JSON.parse(
+      zlib.gunzipSync(archiveReadback, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES }).toString('utf-8')
+    ) as { displaced_descendants?: unknown[] };
+    if (
+      !Array.isArray(verifyParsed.displaced_descendants) ||
+      verifyParsed.displaced_descendants.length !== params.displacedDescendants.length
+    ) {
+      throw new Error('Displaced checkpoint archive verification count mismatch.');
+    }
+
+    const manifestReadback = params.nativeDirectory
+      ? readNativeBackupFile(params.nativeDirectory, manifestFilename, 1024 * 1024)
+      : readRegularFileNoFollow(manifestPath, 1024 * 1024);
+    if (!manifestReadback.equals(manifestBytes)) {
+      throw new Error('Displaced checkpoint manifest read-back differs from the committed metadata.');
+    }
     return { ok: true, meta };
   } catch (err) {
     return {
@@ -2358,4 +2386,3 @@ export function archiveDisplacedCheckpointRecords(
     };
   }
 }
-
