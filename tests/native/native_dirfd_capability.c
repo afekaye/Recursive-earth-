@@ -839,7 +839,10 @@ static int same_inode_type(const struct stat *a, const struct stat *b, int direc
  * the lock and can mutate the private namespace.
  */
 static int pinned_remove(re_dir *parent, const char *name, int directory,
-                         re_file *identity_file, re_dir *identity_directory) {
+                         re_file *identity_file, re_dir *identity_directory,
+                         re_pinned_remove_outcome *outcome) {
+  if (!outcome) return EINVAL;
+  *outcome = RE_PINNED_UNCERTAIN;
   if (!valid_name(name) || !parent || (directory ? !identity_directory : !identity_file)) return EINVAL;
   int rc = re_dir_assert_private(parent);
   if (rc) return rc;
@@ -856,36 +859,46 @@ static int pinned_remove(re_dir *parent, const char *name, int directory,
   struct stat pinned, named;
   if (fstat(identity_fd, &pinned) != 0) rc = errno;
   else if (directory ? !S_ISDIR(pinned.st_mode) : !S_ISREG(pinned.st_mode)) rc = EINVAL;
-  else if (fstatat(parent_fd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) rc = errno;
-  else if (!same_inode_type(&pinned, &named, directory)) rc = ESTALE;
-  else {
+  else if (fstatat(parent_fd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
+    if (errno == ENOENT) { *outcome = RE_PINNED_ABSENT; rc = 0; }
+    else rc = errno;
+  } else if (!same_inode_type(&pinned, &named, directory)) {
+    *outcome = RE_PINNED_STALE;
+    rc = 0;
+  } else {
     char tombstone[48];
     rc = make_private_tombstone(tombstone);
     if (!rc) {
       if (syscall(SYS_renameat2, parent_fd, name, parent_fd, tombstone, RENAME_NOREPLACE) != 0) {
-        rc = errno;
-        if (rc == ENOSYS || rc == EPERM || rc == EINVAL) rc = ENOTSUP;
+        if (errno == ENOENT) { *outcome = RE_PINNED_ABSENT; rc = 0; }
+        else rc = (errno == ENOSYS || errno == EPERM || errno == EINVAL) ? ENOTSUP : errno;
       } else {
         struct stat moved;
         if (fstatat(parent_fd, tombstone, &moved, AT_SYMLINK_NOFOLLOW) != 0) {
-          rc = errno;
+          *outcome = RE_PINNED_UNCERTAIN;
+          rc = 0;
         } else if (!same_inode_type(&pinned, &moved, directory)) {
           /* Never delete a replacement. Restore it only if the original name is still vacant. */
           if (syscall(SYS_renameat2, parent_fd, tombstone, parent_fd, name, RENAME_NOREPLACE) != 0) {
-            rc = EIO; /* Preserve the unexpected occupant under its tombstone for reconciliation. */
-          } else rc = ESTALE;
-        } else {
-          if (unlinkat(parent_fd, tombstone, directory ? AT_REMOVEDIR : 0) != 0) {
-            rc = errno;
-            /* A nonempty directory is safely restored; other ambiguous outcomes retain evidence. */
-            if (directory && rc == ENOTEMPTY) {
-              if (syscall(SYS_renameat2, parent_fd, tombstone, parent_fd, name, RENAME_NOREPLACE) != 0) rc = EIO;
-            }
+            *outcome = RE_PINNED_UNCERTAIN; /* Preserve the unexpected occupant under its tombstone. */
           } else {
-            int sync_rc;
-            do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
-            if (sync_rc != 0) rc = errno; /* Removal happened; durability is uncertain. */
+            *outcome = RE_PINNED_STALE;
           }
+          rc = 0;
+        } else if (unlinkat(parent_fd, tombstone, directory ? AT_REMOVEDIR : 0) != 0) {
+          /* A nonempty directory is safely restored; other ambiguous outcomes retain evidence. */
+          if (directory && errno == ENOTEMPTY &&
+              syscall(SYS_renameat2, parent_fd, tombstone, parent_fd, name, RENAME_NOREPLACE) == 0) {
+            *outcome = RE_PINNED_STALE;
+          } else {
+            *outcome = RE_PINNED_UNCERTAIN;
+          }
+          rc = 0;
+        } else {
+          int sync_rc;
+          do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
+          *outcome = sync_rc == 0 ? RE_PINNED_REMOVED : RE_PINNED_UNCERTAIN;
+          rc = 0; /* An fsync error is a typed uncertain outcome, not a blind retry signal. */
         }
       }
     }
@@ -897,14 +910,15 @@ static int pinned_remove(re_dir *parent, const char *name, int directory,
   return rc;
 }
 
-int re_dir_unlink_pinned(re_dir *dir, const char *name, re_file *identity_file) {
-  return pinned_remove(dir, name, 0, identity_file, NULL);
+int re_dir_unlink_pinned(re_dir *dir, const char *name, re_file *identity_file,
+                         re_pinned_remove_outcome *outcome) {
+  return pinned_remove(dir, name, 0, identity_file, NULL, outcome);
 }
 
-int re_dir_rmdir_pinned(re_dir *dir, const char *name, re_dir *identity_directory) {
-  return pinned_remove(dir, name, 1, NULL, identity_directory);
+int re_dir_rmdir_pinned(re_dir *dir, const char *name, re_dir *identity_directory,
+                        re_pinned_remove_outcome *outcome) {
+  return pinned_remove(dir, name, 1, NULL, identity_directory, outcome);
 }
-
 int re_dir_sync(re_dir *dir) {
   int fd, rc = dir_acquire(dir, &fd);
   if (rc) return rc;
