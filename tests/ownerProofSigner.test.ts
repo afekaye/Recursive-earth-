@@ -15,7 +15,7 @@ function envFor(
   };
 }
 
-test('production Owner proof signer uses Ed25519 and verifies its current key', () => {
+test('production Owner proof signer uses Ed25519 and verifies its current key', async () => {
   const pair = generateKeyPairSync('ed25519');
   const privatePem = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   const publicPem = pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
@@ -24,7 +24,7 @@ test('production Owner proof signer uses Ed25519 and verifies its current key', 
   }));
   assert.ok(signer);
   const payload = Buffer.from('recursive-earth-owner-proof-v1');
-  const signature = signer.sign(payload);
+  const signature = await signer.sign(payload);
   assert.equal(signer.verify(payload, signature, 'owner-key-v1'), true);
   assert.equal(signer.verify(Buffer.from('different'), signature, 'owner-key-v1'), false);
   assert.equal(signer.verify(payload, signature, 'unknown-key'), false);
@@ -37,14 +37,14 @@ test('production Owner proof signer retains historical public keys across rotati
   const oldPublic = oldPair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
   const nextPrivate = nextPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   const oldPayload = Buffer.from('issued-under-old-key');
-  const oldSignature = loadOwnerProofSignerFromEnvironment(envFor('owner-key-v1', oldPrivate))!.sign(oldPayload);
+  const oldSignature = await loadOwnerProofSignerFromEnvironment(envFor('owner-key-v1', oldPrivate))!.sign(oldPayload);
 
   const rotated = loadOwnerProofSignerFromEnvironment(envFor('owner-key-v2', nextPrivate, {
     'owner-key-v1': oldPublic,
   }));
   assert.ok(rotated);
   assert.equal(rotated.verify(oldPayload, oldSignature, 'owner-key-v1'), true);
-  const newSignature = rotated.sign(Buffer.from('issued-under-new-key'));
+  const newSignature = await rotated.sign(Buffer.from('issued-under-new-key'));
   assert.equal(rotated.verify(Buffer.from('issued-under-new-key'), newSignature, 'owner-key-v2'), true);
 });
 
