@@ -844,6 +844,16 @@ static int same_inode_type(const struct stat *a, const struct stat *b, int direc
                : (S_ISREG(a->st_mode) && S_ISREG(b->st_mode)));
 }
 
+static int same_file_snapshot(const struct stat *a, const struct stat *b) {
+  return S_ISREG(a->st_mode) && S_ISREG(b->st_mode) &&
+    a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
+    a->st_size == b->st_size && a->st_mode == b->st_mode &&
+    a->st_mtim.tv_sec == b->st_mtim.tv_sec &&
+    a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
+    a->st_ctim.tv_sec == b->st_ctim.tv_sec &&
+    a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+}
+
 /*
  * Linux has no compare-and-unlink syscall. This protocol moves the current
  * basename to an unguessable same-directory tombstone, verifies the moved
@@ -969,6 +979,121 @@ int re_dir_unlink_pinned(re_dir *dir, const char *name, re_file *identity_file,
 int re_dir_rmdir_pinned(re_dir *dir, const char *name, re_dir *identity_directory,
                         re_pinned_remove_outcome *outcome) {
   return pinned_remove(dir, name, 1, NULL, identity_directory, outcome);
+}
+
+static int tombstone_component_valid(const char *name) {
+  return valid_name(name) && strncmp(name, ".re-tombstone-", 14) == 0;
+}
+
+static int pinned_move_to_named_tombstone(re_dir *parent, const char *name,
+    const char *tombstone_name, int directory, re_file *identity_file,
+    re_dir *identity_directory, re_pinned_move_outcome *outcome) {
+  if (!outcome) return EINVAL;
+  *outcome = RE_PINNED_MOVE_UNCERTAIN;
+  if (!valid_name(name) || !tombstone_component_valid(tombstone_name) ||
+      !parent || (directory ? !identity_directory : !identity_file) ||
+      strcmp(name, tombstone_name) == 0) return EINVAL;
+  int rc = re_dir_assert_private(parent);
+  if (rc) return rc;
+  rc = re_dir_assert_locked(parent);
+  if (rc) return rc;
+  int parent_fd = -1, identity_fd = -1;
+  rc = dir_acquire(parent, &parent_fd);
+  if (rc) return rc;
+  if (directory) rc = dir_acquire(identity_directory, &identity_fd);
+  else rc = file_acquire(identity_file, &identity_fd);
+  if (rc) { dir_release(parent); return rc; }
+  struct stat pinned, named;
+  if (fstat(identity_fd, &pinned) != 0) rc = errno;
+  else if (directory ? !S_ISDIR(pinned.st_mode) : !S_ISREG(pinned.st_mode)) rc = EINVAL;
+  else if (!directory && (!identity_file->has_opened_stat ||
+      !same_file_snapshot(&identity_file->opened_stat, &pinned))) rc = ESTALE;
+  else if (fstatat(parent_fd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
+    if (errno == ENOENT) { *outcome = RE_PINNED_MOVE_ABSENT; rc = 0; }
+    else rc = errno;
+  } else if (!same_inode_type(&pinned, &named, directory)) {
+    *outcome = RE_PINNED_MOVE_STALE;
+    rc = 0;
+  } else if (syscall(SYS_renameat2, parent_fd, name, parent_fd,
+                     tombstone_name, RENAME_NOREPLACE) != 0) {
+    rc = (errno == ENOSYS || errno == EPERM || errno == EINVAL) ? ENOTSUP : errno;
+  } else {
+    int sync_rc;
+    do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
+    struct stat moved;
+    if (fstatat(parent_fd, tombstone_name, &moved, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !same_inode_type(&pinned, &moved, directory)) {
+      *outcome = RE_PINNED_MOVE_UNCERTAIN;
+    } else {
+      *outcome = sync_rc == 0 ? RE_PINNED_MOVE_MOVED : RE_PINNED_MOVE_UNCERTAIN;
+    }
+    rc = 0; /* A moved-but-unsynced tombstone is retained for recovery. */
+  }
+  if (directory) dir_release(identity_directory); else file_release(identity_file);
+  dir_release(parent);
+  return rc;
+}
+
+static int pinned_unlink_named_tombstone(re_dir *parent, const char *tombstone_name,
+    int directory, re_file *identity_file, re_dir *identity_directory,
+    re_pinned_remove_outcome *outcome) {
+  if (!outcome) return EINVAL;
+  *outcome = RE_PINNED_UNCERTAIN;
+  if (!tombstone_component_valid(tombstone_name) || !parent ||
+      (directory ? !identity_directory : !identity_file)) return EINVAL;
+  int rc = re_dir_assert_private(parent);
+  if (rc) return rc;
+  rc = re_dir_assert_locked(parent);
+  if (rc) return rc;
+  int parent_fd = -1, identity_fd = -1;
+  rc = dir_acquire(parent, &parent_fd);
+  if (rc) return rc;
+  if (directory) rc = dir_acquire(identity_directory, &identity_fd);
+  else rc = file_acquire(identity_file, &identity_fd);
+  if (rc) { dir_release(parent); return rc; }
+  struct stat pinned, named;
+  if (fstat(identity_fd, &pinned) != 0) rc = errno;
+  else if (directory ? !S_ISDIR(pinned.st_mode) : !S_ISREG(pinned.st_mode)) rc = EINVAL;
+  else if (!directory && (!identity_file->has_opened_stat ||
+      !same_file_snapshot(&identity_file->opened_stat, &pinned))) rc = ESTALE;
+  else if (!directory && (!identity_file->has_opened_stat ||
+      !same_file_snapshot(&identity_file->opened_stat, &pinned))) rc = ESTALE;
+  else if (fstatat(parent_fd, tombstone_name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
+    if (errno == ENOENT) { *outcome = RE_PINNED_ABSENT; rc = 0; }
+    else rc = errno;
+  } else if (!same_inode_type(&pinned, &named, directory)) {
+    *outcome = RE_PINNED_STALE;
+    rc = 0;
+  } else if (unlinkat(parent_fd, tombstone_name, directory ? AT_REMOVEDIR : 0) != 0) {
+    if (directory && errno == ENOTEMPTY) *outcome = RE_PINNED_STALE;
+    else *outcome = RE_PINNED_UNCERTAIN;
+    rc = 0;
+  } else {
+    int sync_rc;
+    do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
+    *outcome = sync_rc == 0 ? RE_PINNED_REMOVED : RE_PINNED_UNCERTAIN;
+    rc = 0;
+  }
+  if (directory) dir_release(identity_directory); else file_release(identity_file);
+  dir_release(parent);
+  return rc;
+}
+
+int re_dir_move_pinned_to_tombstone(re_dir *dir, const char *name,
+    const char *tombstone_name, re_file *identity_file, re_pinned_move_outcome *outcome) {
+  return pinned_move_to_named_tombstone(dir, name, tombstone_name, 0, identity_file, NULL, outcome);
+}
+int re_dir_move_directory_to_tombstone(re_dir *dir, const char *name,
+    const char *tombstone_name, re_dir *identity_directory, re_pinned_move_outcome *outcome) {
+  return pinned_move_to_named_tombstone(dir, name, tombstone_name, 1, NULL, identity_directory, outcome);
+}
+int re_dir_unlink_pinned_tombstone(re_dir *dir, const char *tombstone_name,
+    re_file *identity_file, re_pinned_remove_outcome *outcome) {
+  return pinned_unlink_named_tombstone(dir, tombstone_name, 0, identity_file, NULL, outcome);
+}
+int re_dir_rmdir_pinned_tombstone(re_dir *dir, const char *tombstone_name,
+    re_dir *identity_directory, re_pinned_remove_outcome *outcome) {
+  return pinned_unlink_named_tombstone(dir, tombstone_name, 1, NULL, identity_directory, outcome);
 }
 int re_dir_sync(re_dir *dir) {
   int fd, rc = dir_acquire(dir, &fd);

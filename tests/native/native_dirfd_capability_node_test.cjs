@@ -76,6 +76,26 @@ try {
     pinnedDeleteRead.close();
     assert.equal(fs.existsSync(pinnedDeletePath), false, 'pinned unlink removes the exact opened inode');
 
+    // Caller-named tombstones survive the move operation and can be reconciled
+    // in a later process; the native primitive never auto-unlinks them.
+    const journaledSource = dir.createExclusive('journaled-delete.txt');
+    journaledSource.write(Buffer.from('durable tombstone payload'));
+    journaledSource.sync();
+    journaledSource.close();
+    const journaledPinned = dir.openRead('journaled-delete.txt');
+    const journaledTombstone = '.re-tombstone-test-' + require('node:crypto').randomUUID();
+    assert.equal(
+      dir.movePinnedToTombstone('journaled-delete.txt', journaledTombstone, journaledPinned),
+      'moved'
+    );
+    journaledPinned.close();
+    assert.equal(fs.existsSync(path.join(archive, 'journaled-delete.txt')), false);
+    assert.equal(fs.readFileSync(path.join(archive, journaledTombstone), 'utf8'), 'durable tombstone payload');
+    const tombstonePinned = dir.openRead(journaledTombstone);
+    assert.equal(dir.unlinkPinnedTombstone(journaledTombstone, tombstonePinned), 'removed');
+    tombstonePinned.close();
+    assert.equal(fs.existsSync(path.join(archive, journaledTombstone)), false);
+
     const replacedPath = path.join(archive, 'pinned-replaced.txt');
     const savedOriginalPath = path.join(archive, 'pinned-replaced-original.txt');
     const original = dir.createExclusive('pinned-replaced.txt');
@@ -115,6 +135,13 @@ try {
 
   const initialEntries = dir.listEntries();
   const nestedMetadata = initialEntries.find(entry => entry.name === 'nested');
+  assert.equal(nestedMetadata.identityVersion, 3, 'native identity ABI v3 is emitted');
+  for (const key of ['dev64', 'ino64', 'size64', 'mtimeSec64', 'ctimeSec64']) {
+    assert.equal(typeof nestedMetadata[key], 'bigint', key + ' must cross Node-API as BigInt');
+  }
+  assert.equal(nestedMetadata.dev64, BigInt(nestedMetadata.dev));
+  assert.equal(nestedMetadata.ino64, BigInt(nestedMetadata.ino));
+  assert.equal(nestedMetadata.size64, BigInt(nestedMetadata.size));
   assert.equal(nestedMetadata.type, 'directory');
 
   // Archive-only component API accepts valid Unicode while the original receipt
@@ -158,6 +185,14 @@ try {
   assert.equal(staleDirectoryTimestamp.ctimeMs, directorySnapshot.ctimeMs,
     'nanosecond collision fixture must preserve the legacy millisecond projection');
   const exactDirectory = dir.openChild('enumeration-race');
+  assert.throws(() => exactDirectory.assertIdentity({
+    ...directorySnapshot,
+    ino64: directorySnapshot.ino64 + (1n << 53n)
+  }), { code: 'ESTALE' }, 'BigInt identity comparisons must preserve values above Number.MAX_SAFE_INTEGER');
+  const missingExactIdentity = { ...directorySnapshot };
+  delete missingExactIdentity.ino64;
+  assert.throws(() => exactDirectory.assertIdentity(missingExactIdentity), { code: 'EINVAL' },
+    'destructive identity assertion must reject metadata without exact BigInt identity');
   assert.throws(() => exactDirectory.assertIdentity(staleDirectoryTimestamp), { code: 'ESTALE' },
     'generic directory identity must reject distinct nanoseconds hidden by the same millisecond projection');
   const legacyDirectoryIdentity = { ...directorySnapshot };

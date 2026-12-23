@@ -1,10 +1,13 @@
 export interface NativeReceiptEntryMetadata {
-  identityVersion: 2;
+  identityVersion: 3;
   name: string;
   type: "file" | "directory" | "symlink" | "other";
   dev: number;
   ino: number;
   size: number;
+  dev64: bigint;
+  ino64: bigint;
+  size64: bigint;
   mode: number;
   mtimeMs: number;
   ctimeMs: number;
@@ -12,6 +15,8 @@ export interface NativeReceiptEntryMetadata {
   mtimeNsec: number;
   ctimeSec: number;
   ctimeNsec: number;
+  mtimeSec64: bigint;
+  ctimeSec64: bigint;
 }
 
 export interface NativeReceiptFileCapability {
@@ -28,6 +33,7 @@ export interface NativeReceiptFileCapability {
 }
 
 export type NativePinnedRemovalOutcome = 'removed' | 'stale' | 'absent' | 'uncertain';
+export type NativePinnedMoveOutcome = 'moved' | 'stale' | 'absent' | 'uncertain';
 
 export interface NativeReceiptDirectoryCapability {
   assertPrivate(): void;
@@ -53,6 +59,10 @@ export interface NativeReceiptDirectoryCapability {
   rmdir(name: string): void;
   unlinkPinned(name: string, pinnedFile: NativeReceiptFileCapability): NativePinnedRemovalOutcome;
   rmdirPinned(name: string, pinnedDirectory: NativeReceiptDirectoryCapability): NativePinnedRemovalOutcome;
+  movePinnedToTombstone(name: string, tombstoneName: string, pinnedFile: NativeReceiptFileCapability): NativePinnedMoveOutcome;
+  moveDirectoryToTombstone(name: string, tombstoneName: string, pinnedDirectory: NativeReceiptDirectoryCapability): NativePinnedMoveOutcome;
+  unlinkPinnedTombstone(tombstoneName: string, pinnedFile: NativeReceiptFileCapability): NativePinnedRemovalOutcome;
+  rmdirPinnedTombstone(tombstoneName: string, pinnedDirectory: NativeReceiptDirectoryCapability): NativePinnedRemovalOutcome;
   list(): string[];
   sync(): void;
   close(): void;
@@ -75,7 +85,7 @@ export interface NativeReceiptDescriptorAddon {
 
 const DIRECTORY_METHODS = [
   "assertPrivate", "lockExclusive", "assertLocked", "unlock", "assertIdentity", "assertChildIdentity", "assertChildArchiveIdentity", "assertArchiveEntryIdentity", "listEntries", "openChild", "openChildArchive", "openReadArchive", "mkdir", "openRead", "openLock", "assertEntryIdentity", "createExclusive",
-  "publish", "publishFileBetween", "unlink", "rmdir", "unlinkPinned", "rmdirPinned", "list", "sync", "close",
+  "publish", "publishFileBetween", "unlink", "rmdir", "unlinkPinned", "rmdirPinned", "movePinnedToTombstone", "moveDirectoryToTombstone", "unlinkPinnedTombstone", "rmdirPinnedTombstone", "list", "sync", "close",
   "openChildAsync", "mkdirAsync", "openReadAsync", "createExclusiveAsync",
   "publishAsync", "unlinkAsync", "rmdirAsync", "listAsync", "syncAsync", "closeAsync"
 ] as const;
