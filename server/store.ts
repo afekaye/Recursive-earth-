@@ -123,7 +123,6 @@ import {
   archiveOverflowAuditEntries,
   atomicWriteFile,
   buildBackupImportDiff,
-  cleanupAbandonedStagingDirs,
   createBackupBundle,
   createEncryptedBackupBundle,
   decryptAndVerifyEncryptedBackupInIsolation,
@@ -2006,10 +2005,6 @@ export class RecursiveEarthStore {
     for (const d of this.state.descendants) {
       this.descendantSeals.set(d.id, signDescendantManifest(d));
     }
-    cleanupAbandonedStagingDirs({
-      stagingRootDir: this.importStagingDir,
-      maxAgeMs: 0,
-    });
   }
 
   /**
@@ -10105,14 +10100,6 @@ export class RecursiveEarthStore {
       }
       this.stagedEncryptedImports.delete(oldestKey);
     }
-    const activeStageDirs = new Set(
-      Array.from(this.stagedEncryptedImports.values()).map((entry) => path.resolve(entry.stagedDir))
-    );
-    cleanupAbandonedStagingDirs({
-      stagingRootDir: this.importStagingDir,
-      activeStageDirs,
-      maxAgeMs: 15 * 60 * 1000,
-    });
   }
 
   public exportEncryptedBackup(
