@@ -77,7 +77,8 @@ const SAFE_ID = /^[A-Za-z0-9._:-]{1,160}$/;
 export async function authorizeOwnerArchiveSession(
   context: TrustedOwnerSessionContext,
   scope: OwnerArchiveScope,
-  dependencies: OwnerSessionAdapterDependencies
+  dependencies: OwnerSessionAdapterDependencies,
+  options: { allowExpiredConsumedAcknowledgement?: boolean } = {},
 ): Promise<OwnerSessionAuthorizationResult> {
   if (
     !context ||
@@ -101,7 +102,8 @@ export async function authorizeOwnerArchiveSession(
   ) return { ok: false, reason: 'invalid_scope' };
 
   const now = (dependencies.now || Date.now)();
-  if (scope.expiresAtMs <= now || scope.expiresAtMs > now + MAX_AUTHORIZATION_TTL_MS) {
+  if ((!options.allowExpiredConsumedAcknowledgement && scope.expiresAtMs <= now) ||
+      scope.expiresAtMs > now + MAX_AUTHORIZATION_TTL_MS) {
     return { ok: false, reason: 'expired_or_excessive_scope' };
   }
 
