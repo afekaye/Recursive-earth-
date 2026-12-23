@@ -10379,10 +10379,24 @@ export class RecursiveEarthStore {
     const previousBlockedFlag = this.persistenceBlockedOnCorruption;
     const previousPersistError = this.lastPersistError;
     const previousPersistAt = this.lastPersistAt;
-    const previousPrimaryExists = fs.existsSync(this.dataFile);
-    const previousPrimaryRaw = previousPrimaryExists ? fs.readFileSync(this.dataFile, 'utf-8') : null;
-    const previousLastGoodExists = fs.existsSync(this.lastGoodFile);
-    const previousLastGoodRaw = previousLastGoodExists ? fs.readFileSync(this.lastGoodFile, 'utf-8') : null;
+    const previousPrimaryNative = this.nativeStoreDirectory
+      ? this.readNativeStoreFile(path.basename(this.dataFile))
+      : null;
+    const previousLastGoodNative = this.nativeStoreDirectory
+      ? this.readNativeStoreFile(path.basename(this.lastGoodFile))
+      : null;
+    const previousPrimaryExists = previousPrimaryNative
+      ? previousPrimaryNative.existed
+      : fs.existsSync(this.dataFile);
+    const previousPrimaryRaw = previousPrimaryNative
+      ? previousPrimaryNative.bytes?.toString('utf-8') ?? null
+      : previousPrimaryExists ? fs.readFileSync(this.dataFile, 'utf-8') : null;
+    const previousLastGoodExists = previousLastGoodNative
+      ? previousLastGoodNative.existed
+      : fs.existsSync(this.lastGoodFile);
+    const previousLastGoodRaw = previousLastGoodNative
+      ? previousLastGoodNative.bytes?.toString('utf-8') ?? null
+      : previousLastGoodExists ? fs.readFileSync(this.lastGoodFile, 'utf-8') : null;
     const previousPrimarySha256 = previousPrimaryRaw === null ? null : sha256Hex(previousPrimaryRaw);
     const previousLastGoodSha256 = previousLastGoodRaw === null ? null : sha256Hex(previousLastGoodRaw);
     let persistenceFailure = false;
@@ -10478,18 +10492,26 @@ export class RecursiveEarthStore {
       const candidateExpectedCounts = hasValidBackupStructure(restoredCandidate).counts!;
       const expectedDiskSha256 = sha256Hex(JSON.stringify(restoredCandidate, null, 2));
 
-      // Phase 1: Write primary state file ONLY; leave .last-good and this.state untouched until verified
+      // Phase 1: Native mode publishes primary + .last-good in one shared journal.
+      // Legacy non-native mode retains its historical two-phase write sequence.
       persistenceFailure = true;
-      const primaryCommitted = this.persistToDisk(restoredCandidate, {
-        skipLastGood: true,
-        allowRestoreCommit: true,
-      });
-      if (!primaryCommitted || !fs.existsSync(this.dataFile)) {
+      const primaryCommitted = this.persistToDisk(
+        restoredCandidate,
+        this.nativeStoreDirectory
+          ? { allowRestoreCommit: true }
+          : { skipLastGood: true, allowRestoreCommit: true },
+      );
+      const primaryReadback = this.nativeStoreDirectory
+        ? this.readNativeStoreFile(path.basename(this.dataFile))
+        : null;
+      if (!primaryCommitted || (primaryReadback ? !primaryReadback.existed : !fs.existsSync(this.dataFile))) {
         throw new Error(this.lastPersistError || 'Primary state file missing after restoration persist.');
       }
 
-      // Phase 2: Independent post-restore disk verification from primary state file BEFORE updating .last-good
-      const diskRaw = fs.readFileSync(this.dataFile, 'utf-8');
+      // Phase 2: Independently read back the primary from the retained descriptor.
+      const diskRaw = primaryReadback
+        ? primaryReadback.bytes!.toString('utf-8')
+        : fs.readFileSync(this.dataFile, 'utf-8');
       const actualDiskSha256 = sha256Hex(diskRaw);
       if (actualDiskSha256 !== expectedDiskSha256) {
         throw new Error('Post-restore disk SHA-256 verification failed.');
@@ -10513,17 +10535,15 @@ export class RecursiveEarthStore {
         throw new Error('Post-restore disk verification count mismatch.');
       }
 
-      // Phase 3: Promote verified state to .last-good through the same
-      // native store journal. The primary write in phase 1 was already journaled;
-      // this second generation publication must not bypass the shared authority.
+      // Phase 3: Native mode already published the verified primary and shadow
+      // as one transaction. Confirm the shadow from its retained descriptor.
+      // Non-native mode preserves the legacy post-verification promotion.
       if (this.nativeStoreDirectory) {
-        if (!this.nativeStoreTransactions) {
-          throw new Error('Native store transaction coordinator is unavailable for restore shadow promotion.');
+        const lastGoodReadback = this.readNativeStoreFile(path.basename(this.lastGoodFile));
+        if (!lastGoodReadback.existed || !lastGoodReadback.bytes ||
+            sha256Hex(lastGoodReadback.bytes) !== expectedDiskSha256) {
+          throw new Error('Post-restore .last-good descriptor verification failed.');
         }
-        this.nativeStoreTransactions.commit([{
-          name: path.basename(this.lastGoodFile),
-          bytes: Buffer.from(diskRaw, 'utf8'),
-        }]);
       } else {
         atomicWriteFile(this.lastGoodFile, diskRaw);
       }
@@ -10560,39 +10580,60 @@ export class RecursiveEarthStore {
         this.descendantSeals.set(d.id, signDescendantManifest(d));
       }
       const msg = err instanceof Error ? err.message : 'Encrypted backup restoration failed.';
-      // Restore each original file independently and verify its exact SHA-256.
-      // Never call persistToDisk here: it may be blocked by corruption protection,
-      // serializes mutable state, and must not promote a failed candidate to .last-good.
+      // Native rollback restores both exact original generations in one shared
+      // journal. No pathname write/removal fallback is permitted in native mode.
       let rollbackVerified = true;
-      try {
-        if (previousPrimaryExists && previousPrimaryRaw !== null) {
-          atomicWriteFile(this.dataFile, previousPrimaryRaw);
-          const restoredPrimary = fs.readFileSync(this.dataFile, 'utf-8');
-          if (sha256Hex(restoredPrimary) !== previousPrimarySha256) {
-            throw new Error('Primary state rollback SHA-256 mismatch.');
+      if (this.nativeStoreDirectory) {
+        try {
+          if (!this.nativeStoreTransactions) throw new Error('Native store transaction coordinator is unavailable for restore rollback.');
+          if (!previousPrimaryExists || previousPrimaryRaw === null ||
+              !previousLastGoodExists || previousLastGoodRaw === null) {
+            throw new Error('Exact native restore rollback requires both original files; deletion-capable coordinator support is required to restore an originally absent target.');
           }
-        } else {
-          fs.rmSync(this.dataFile, { force: true });
-          if (fs.existsSync(this.dataFile)) throw new Error('Primary state rollback could not restore original absence.');
-        }
-      } catch (rollbackError) {
-        rollbackVerified = false;
-        this.lastPersistError = `Primary state rollback failed: ${rollbackError instanceof Error ? rollbackError.message : 'unknown error'}`;
-      }
-      try {
-        if (previousLastGoodExists && previousLastGoodRaw !== null) {
-          atomicWriteFile(this.lastGoodFile, previousLastGoodRaw);
-          const restoredLastGood = fs.readFileSync(this.lastGoodFile, 'utf-8');
-          if (sha256Hex(restoredLastGood) !== previousLastGoodSha256) {
-            throw new Error('.last-good rollback SHA-256 mismatch.');
+          this.nativeStoreTransactions.commit([
+            { name: path.basename(this.dataFile), bytes: Buffer.from(previousPrimaryRaw, 'utf-8') },
+            { name: path.basename(this.lastGoodFile), bytes: Buffer.from(previousLastGoodRaw, 'utf-8') },
+          ]);
+          const restoredPrimary = this.readNativeStoreFile(path.basename(this.dataFile));
+          const restoredLastGood = this.readNativeStoreFile(path.basename(this.lastGoodFile));
+          if (!restoredPrimary.existed || !restoredPrimary.bytes ||
+              sha256Hex(restoredPrimary.bytes) !== previousPrimarySha256 ||
+              !restoredLastGood.existed || !restoredLastGood.bytes ||
+              sha256Hex(restoredLastGood.bytes) !== previousLastGoodSha256) {
+            throw new Error('Native paired restore rollback SHA-256 verification failed.');
           }
-        } else {
-          fs.rmSync(this.lastGoodFile, { force: true });
-          if (fs.existsSync(this.lastGoodFile)) throw new Error('.last-good rollback could not restore original absence.');
+        } catch (rollbackError) {
+          rollbackVerified = false;
+          this.lastPersistError = `Native paired restore rollback failed: ${rollbackError instanceof Error ? rollbackError.message : 'unknown error'}`;
         }
-      } catch (rollbackError) {
-        rollbackVerified = false;
-        this.lastPersistError = `.last-good rollback failed: ${rollbackError instanceof Error ? rollbackError.message : 'unknown error'}`;
+      } else {
+        // Legacy non-native development mode retains exact pathname rollback.
+        try {
+          if (previousPrimaryExists && previousPrimaryRaw !== null) {
+            atomicWriteFile(this.dataFile, previousPrimaryRaw);
+            const restoredPrimary = fs.readFileSync(this.dataFile, 'utf-8');
+            if (sha256Hex(restoredPrimary) !== previousPrimarySha256) throw new Error('Primary state rollback SHA-256 mismatch.');
+          } else {
+            fs.rmSync(this.dataFile, { force: true });
+            if (fs.existsSync(this.dataFile)) throw new Error('Primary state rollback could not restore original absence.');
+          }
+        } catch (rollbackError) {
+          rollbackVerified = false;
+          this.lastPersistError = `Primary state rollback failed: ${rollbackError instanceof Error ? rollbackError.message : 'unknown error'}`;
+        }
+        try {
+          if (previousLastGoodExists && previousLastGoodRaw !== null) {
+            atomicWriteFile(this.lastGoodFile, previousLastGoodRaw);
+            const restoredLastGood = fs.readFileSync(this.lastGoodFile, 'utf-8');
+            if (sha256Hex(restoredLastGood) !== previousLastGoodSha256) throw new Error('.last-good rollback SHA-256 mismatch.');
+          } else {
+            fs.rmSync(this.lastGoodFile, { force: true });
+            if (fs.existsSync(this.lastGoodFile)) throw new Error('.last-good rollback could not restore original absence.');
+          }
+        } catch (rollbackError) {
+          rollbackVerified = false;
+          this.lastPersistError = `.last-good rollback failed: ${rollbackError instanceof Error ? rollbackError.message : 'unknown error'}`;
+        }
       }
       if (rollbackVerified) {
         this.persistenceBlockedOnCorruption = previousBlockedFlag;
