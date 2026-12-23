@@ -52,6 +52,9 @@ int re_dir_publish_between(re_dir *source, const char *staged, re_dir *target_di
 int re_dir_publish_file_between(re_dir *source, const char *source_name, re_file *identity_file, re_dir *target_dir, const char *target_name, int no_replace);
 int re_dir_unlink(re_dir *dir, const char *name);
 int re_dir_rmdir(re_dir *dir, const char *name);
+/* Requires a private, exclusively locked parent. The exact opened inode is moved to a random tombstone, verified, then removed. */
+int re_dir_unlink_pinned(re_dir *dir, const char *name, re_file *identity_file);
+int re_dir_rmdir_pinned(re_dir *dir, const char *name, re_dir *identity_directory);
 int re_dir_list(re_dir *dir, char ***names, size_t *count);
 void re_dir_list_free(char **names, size_t count);
 int re_dir_sync(re_dir *dir);
