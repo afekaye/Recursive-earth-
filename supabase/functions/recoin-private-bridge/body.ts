@@ -1,11 +1,12 @@
 export const MAX_REQUEST_BODY_BYTES = 10_000_000;
+export const MAX_REQUEST_BODY_READ_DURATION_MS = 30_000;
 
 export type BoundedJsonObjectResult =
   | { ok: true; value: Record<string, unknown> }
   | {
       ok: false;
-      status: 400 | 413;
-      error: "invalid_json" | "invalid_request" | "request_too_large" | "request_body_read_failed";
+      status: 400 | 408 | 413;
+      error: "invalid_json" | "invalid_request" | "request_too_large" | "request_body_read_failed" | "request_body_timeout";
     };
 
 /**
@@ -18,9 +19,13 @@ export type BoundedJsonObjectResult =
 export async function readBoundedJsonObject(
   request: Request,
   maxBytes = MAX_REQUEST_BODY_BYTES,
+  maxReadDurationMs = MAX_REQUEST_BODY_READ_DURATION_MS,
 ): Promise<BoundedJsonObjectResult> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) {
     throw new RangeError("maxBytes must be a non-negative safe integer");
+  }
+  if (!Number.isSafeInteger(maxReadDurationMs) || maxReadDurationMs < 1 || maxReadDurationMs > 120_000) {
+    throw new RangeError("maxReadDurationMs must be a safe integer between 1 and 120000");
   }
 
   const stream = request.body;
@@ -29,38 +34,43 @@ export async function readBoundedJsonObject(
   const reader = stream.getReader();
   let buffer = new Uint8Array(Math.min(maxBytes, 64 * 1024));
   let size = 0;
+  let deadlineExpired = false;
+  let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    deadlineTimer = setTimeout(() => {
+      deadlineExpired = true;
+      reject(new Error("request body read deadline exceeded"));
+    }, maxReadDurationMs);
+  });
 
   try {
     while (true) {
       let part: ReadableStreamReadResult<Uint8Array>;
       try {
-        part = await reader.read();
+        part = await Promise.race([reader.read(), deadline]);
       } catch {
-        try {
-          await reader.cancel();
-        } catch {
-          // The original read failure is the useful outcome.
+        if (deadlineExpired) {
+          // Do not wait indefinitely for an untrusted producer's cancellation
+          // callback. The deadline is terminal; release is skipped while the
+          // cancelled read may still be settling.
+          void reader.cancel("request body read deadline exceeded").catch(() => undefined);
+          return { ok: false, status: 408, error: "request_body_timeout" };
         }
+        void reader.cancel().catch(() => undefined);
         return { ok: false, status: 400, error: "request_body_read_failed" };
       }
 
       if (part.done) break;
       const chunk = part.value;
       if (!(chunk instanceof Uint8Array)) {
-        try {
-          await reader.cancel();
-        } catch {
-          // Ignore cancellation errors while rejecting an invalid stream.
-        }
+        void reader.cancel().catch(() => undefined);
         return { ok: false, status: 400, error: "request_body_read_failed" };
       }
 
       if (chunk.byteLength > maxBytes - size) {
-        try {
-          await reader.cancel("request body too large");
-        } catch {
-          // Overflow remains a 413 even if the producer rejects cancellation.
-        }
+        // Do not let an untrusted producer's cancellation callback extend the
+        // response beyond the byte-limit decision.
+        void reader.cancel("request body too large").catch(() => undefined);
         return { ok: false, status: 413, error: "request_too_large" };
       }
 
@@ -78,7 +88,8 @@ export async function readBoundedJsonObject(
       size = required;
     }
   } finally {
-    reader.releaseLock();
+    if (deadlineTimer !== undefined) clearTimeout(deadlineTimer);
+    if (!deadlineExpired) reader.releaseLock();
   }
 
   let decoded: string;

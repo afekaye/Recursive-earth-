@@ -120,3 +120,35 @@ Deno.test("reports a request stream read failure without parsing partial data", 
     "expected a controlled stream read failure",
   );
 });
+
+Deno.test("enforces a total body-read deadline against a slow trickle below the byte cap", async () => {
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(new Uint8Array([0x20]));
+      return new Promise<void>(resolve => setTimeout(resolve, 8));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const request = new Request("https://example.test/bridge", { method: "POST", body });
+  const result = await readBoundedJsonObject(request, 1024, 20);
+  assert(
+    !result.ok && result.status === 408 && result.error === "request_body_timeout",
+    "expected a controlled total-read deadline response",
+  );
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert(cancelled, "expected the timed-out request stream to be cancelled");
+});
+
+Deno.test("rejects invalid body-read deadline configuration", async () => {
+  const request = new Request("https://example.test/bridge", { method: "POST", body: "{}" });
+  let rejected = false;
+  try {
+    await readBoundedJsonObject(request, 32, 0);
+  } catch (error) {
+    rejected = error instanceof RangeError;
+  }
+  assert(rejected, "expected a positive bounded read deadline");
+});
