@@ -69,3 +69,97 @@ for (const crashPhase of [
     }
   });
 }
+
+
+test('coordinator v2 publishes and removes pinned files and empty directories in one journal', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-transaction-v2-'));
+  fs.writeFileSync(path.join(root, 'old-file.json'), 'old-file');
+  fs.mkdirSync(path.join(root, 'old-empty-directory'), { mode: 0o700 });
+  fs.writeFileSync(path.join(root, 'state.json'), 'old-state');
+  const directory = addon.openTrusted(root);
+  try {
+    const entries = directory.listEntries();
+    const oldFile = entries.find(entry => entry.name === 'old-file.json');
+    const oldDirectory = entries.find(entry => entry.name === 'old-empty-directory');
+    assert.ok(oldFile && oldDirectory);
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    coordinator.commitWithRemovals(
+      [{ name: 'state.json', bytes: Buffer.from('new-state') }],
+      [
+        { name: 'old-file.json', expected: oldFile },
+        { name: 'old-empty-directory', expected: oldDirectory },
+      ],
+    );
+    assert.equal(fs.readFileSync(path.join(root, 'state.json'), 'utf8'), 'new-state');
+    assert.equal(fs.existsSync(path.join(root, 'old-file.json')), false);
+    assert.equal(fs.existsSync(path.join(root, 'old-empty-directory')), false);
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction-v2.json')), false);
+    assert.equal(fs.readdirSync(root).filter(name => name.startsWith('.re-store-v2-receipt-')).length, 2);
+  } finally {
+    directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('coordinator v2 fresh recovery completes a pinned removal after tombstone rename', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-transaction-v2-crash-'));
+  fs.writeFileSync(path.join(root, 'remove-me.json'), 'remove-me');
+  const firstDirectory = addon.openTrusted(root);
+  try {
+    const expected = firstDirectory.listEntries().find(entry => entry.name === 'remove-me.json');
+    assert.ok(expected);
+    const coordinator = new NativeStoreTransactionCoordinator(firstDirectory, phase => {
+      if (phase === 'after_remove_tombstone_moved') throw new Error('simulated process termination after pinned rename');
+    });
+    assert.throws(() => coordinator.commitWithRemovals([], [{ name: 'remove-me.json', expected }]),
+      /simulated process termination/);
+  } finally {
+    firstDirectory.close();
+  }
+  const recoveryDirectory = addon.openTrusted(root);
+  try {
+    new NativeStoreTransactionCoordinator(recoveryDirectory).recover();
+    assert.equal(fs.existsSync(path.join(root, 'remove-me.json')), false);
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction-v2.json')), false);
+    assert.equal(fs.readdirSync(root).filter(name => name.startsWith('.re-store-v2-receipt-')).length, 1);
+  } finally {
+    recoveryDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('coordinator v2 preserves non-empty directory tombstones and retries only after contents are independently removed', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-transaction-v2-nonempty-'));
+  fs.mkdirSync(path.join(root, 'non-empty'), { mode: 0o700 });
+  fs.writeFileSync(path.join(root, 'non-empty', 'preserve.txt'), 'do-not-delete');
+  const firstDirectory = addon.openTrusted(root);
+  let tombstone = '';
+  try {
+    const expected = firstDirectory.listEntries().find(entry => entry.name === 'non-empty');
+    assert.ok(expected);
+    const coordinator = new NativeStoreTransactionCoordinator(firstDirectory);
+    assert.throws(() => coordinator.commitWithRemovals([], [{ name: 'non-empty', expected }]), /non-empty directories are preserved/);
+    tombstone = fs.readdirSync(root).find(name => name.startsWith('.re-store-v2-tombstone-')) ?? '';
+    assert.ok(tombstone);
+    assert.equal(fs.readFileSync(path.join(root, tombstone, 'preserve.txt'), 'utf8'), 'do-not-delete');
+  } finally {
+    firstDirectory.close();
+  }
+  const retryDirectory = addon.openTrusted(root);
+  try {
+    assert.throws(() => new NativeStoreTransactionCoordinator(retryDirectory).recover(), /non-empty directories are preserved/);
+    assert.equal(fs.readFileSync(path.join(root, tombstone, 'preserve.txt'), 'utf8'), 'do-not-delete');
+  } finally {
+    retryDirectory.close();
+  }
+  fs.unlinkSync(path.join(root, tombstone, 'preserve.txt'));
+  const finalDirectory = addon.openTrusted(root);
+  try {
+    new NativeStoreTransactionCoordinator(finalDirectory).recover();
+    assert.equal(fs.existsSync(path.join(root, tombstone)), false);
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction-v2.json')), false);
+  } finally {
+    finalDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
