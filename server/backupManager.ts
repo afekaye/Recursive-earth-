@@ -569,13 +569,44 @@ export function listQuarantinedFiles(quarantineDir: string, nativeDirectory?: Na
   return results.sort((a, b) => (a.quarantined_at < b.quarantined_at ? 1 : -1));
 }
 
-function pruneBackups(backupDir: string, nativeDirectory?: NativeReceiptDirectoryCapability): void {
-  // Native unlink is name-based, not inode-pinned. Preserve every recovery point
-  // until a pinned-unlink primitive is available; never risk deleting a swapped entry.
-  if (nativeDirectory) return;
-  const manifests = listBackupManifests(backupDir);
+function pruneBackups(
+  backupDir: string,
+  nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
+): void {
+  const manifests = listBackupManifests(backupDir, nativeDirectory);
   const manuals = manifests.filter((m) => m.trigger === 'manual_owner');
   const preOps = manifests.filter((m) => m.trigger !== 'manual_owner');
+  const staleManifests = [
+    ...(manuals.length > MAX_MANUAL_BACKUPS ? manuals.slice(MAX_MANUAL_BACKUPS) : []),
+    ...(preOps.length > MAX_PREOP_BACKUPS ? preOps.slice(MAX_PREOP_BACKUPS) : []),
+  ];
+
+  if (nativeDirectory) {
+    // Keep archive + manifest paired under one pinned v2 transaction. If either
+    // sidecar is missing or identity changes, retain the recovery point and fail closed.
+    if (!nativeTransactions) return;
+    for (const stale of staleManifests) {
+      if (!SAFE_BACKUP_ID_REGEX.test(stale.id) ||
+          typeof stale.archive_filename !== 'string' ||
+          path.basename(stale.archive_filename) !== stale.archive_filename ||
+          !/^[A-Za-z0-9._-]{1,180}\\.json\\.gz$/.test(stale.archive_filename)) {
+        throw new Error('Native backup retention encountered an unsafe manifest identity.');
+      }
+      const entries = nativeDirectory.listEntries();
+      const archive = entries.find(entry => entry.name === stale.archive_filename);
+      const manifestName = `${stale.id}.manifest.json`;
+      const manifest = entries.find(entry => entry.name === manifestName);
+      if (!archive || archive.type !== 'file' || !manifest || manifest.type !== 'file') {
+        throw new Error(`Native backup retention refuses to delete incomplete recovery pair ${stale.id}.`);
+      }
+      nativeTransactions.commitWithRemovals([], [
+        { name: archive.name, expected: archive },
+        { name: manifest.name, expected: manifest },
+      ]);
+    }
+    return;
+  }
 
   const removeManifest = (m: BackupManifest) => {
     try {
@@ -584,16 +615,10 @@ function pruneBackups(backupDir: string, nativeDirectory?: NativeReceiptDirector
       if (fs.existsSync(archivePath)) fs.unlinkSync(archivePath);
       if (fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
     } catch {
-      // Retention cleanup is best-effort
+      // Legacy non-native retention cleanup is best-effort.
     }
   };
-
-  if (manuals.length > MAX_MANUAL_BACKUPS) {
-    for (const stale of manuals.slice(MAX_MANUAL_BACKUPS)) removeManifest(stale);
-  }
-  if (preOps.length > MAX_PREOP_BACKUPS) {
-    for (const stale of preOps.slice(MAX_PREOP_BACKUPS)) removeManifest(stale);
-  }
+  for (const stale of staleManifests) removeManifest(stale);
 }
 
 export function createBackupBundle(params: {
@@ -687,7 +712,7 @@ export function createBackupBundle(params: {
   }
 
   // Retention is deliberately last: a failed publication cannot prune recovery points.
-  pruneBackups(backupDir, nativeDirectory);
+  pruneBackups(backupDir, nativeDirectory, nativeTransactions);
   return manifest;
 }
 
