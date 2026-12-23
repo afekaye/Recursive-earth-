@@ -2031,6 +2031,7 @@ export function archiveOverflowAuditEntries(
   overflowEntries: AuditLogEntry[],
   nativeDirectory?: NativeReceiptDirectoryCapability,
   nativeTransactions?: NativeStoreTransactionCoordinator,
+  onPhase?: (phase: 'after_chunk_published_before_index') => void,
 ): {
   ok: boolean;
   newArchivedCount: number;
@@ -2134,6 +2135,7 @@ export function archiveOverflowAuditEntries(
       ]);
     } else {
       atomicWriteFile(chunkPath, chunkJson);
+      onPhase?.('after_chunk_published_before_index');
     }
 
     // Mandatory descriptor/path read-back verification before active logs are truncated
