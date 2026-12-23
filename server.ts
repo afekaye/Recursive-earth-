@@ -2290,9 +2290,11 @@ async function startServer() {
     } | undefined;
     if (!body || typeof body.authorization_id !== 'string' ||
         typeof body.archive_id !== 'string' ||
+        typeof body.archive_id !== 'string' || body.archive_id.length < 1 || body.archive_id.length > 180 ||
         typeof body.sha256 !== 'string' ||
         !/^[a-f0-9]{64}$/.test(body.sha256) ||
-        !Number.isSafeInteger(body.bytes) || (body.bytes as number) < 1) {
+        typeof body.bytes !== 'number' || !Number.isSafeInteger(body.bytes) ||
+        body.bytes < 1 || body.bytes > MAX_PENDING_PROJECT_ARCHIVE_BYTES) {
       res.status(400).json({ error: 'Invalid archive delivery acknowledgement.' });
       return;
     }
