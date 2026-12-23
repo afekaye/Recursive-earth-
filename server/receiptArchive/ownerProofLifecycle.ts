@@ -319,7 +319,7 @@ export class NativeOwnerProofLedger {
     if (!consumedBytes) throw new Error('owner_proof_not_consumed');
     const consumed = JSON.parse(consumedBytes.toString('utf8')) as { payloadSha256?: string; consumedAtMs?: number };
     if (!SAFE_SHA256.test(consumed.payloadSha256 || '') ||
-        !Number.isSafeInteger(consumed.consumedAtMs) || receipt.completedAtMs < consumed.consumedAtMs) {
+        typeof consumed.consumedAtMs !== 'number' || !Number.isSafeInteger(consumed.consumedAtMs) || receipt.completedAtMs < consumed.consumedAtMs) {
       throw new Error('owner_proof_consumption_corrupt');
     }
     const record = encode({ authorizationId, payloadSha256: consumed.payloadSha256, receipt });
