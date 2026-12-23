@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { NativeReceiptDirectoryCapability, NativeReceiptFileCapability } from './nativeCapability.ts';
-import type { OwnerSessionAuthorization } from './ownerSessionAdapter.ts';
+import { authorizeOwnerArchiveSession, type OwnerArchiveScope, type OwnerSessionAdapterDependencies, type OwnerSessionAuthorization, type TrustedOwnerSessionContext } from './ownerSessionAdapter.ts';
 
 export interface OwnerProofSigner {
   /** Key material is supplied by a secret-backed provider and is never serialized. */
@@ -307,4 +307,30 @@ export class NativeOwnerProofLedger {
       return { state: 'corrupt' };
     }
   }
+}
+
+/** Revalidate the trusted session before reserving and issuing a durable proof. */
+export async function authorizeAndIssueOwnerProof(
+  context: TrustedOwnerSessionContext,
+  scope: OwnerArchiveScope,
+  sessionDependencies: OwnerSessionAdapterDependencies,
+  ledger: NativeOwnerProofLedger,
+  policyVersion: number,
+): Promise<OwnerProofCapability> {
+  const authorization = await authorizeOwnerArchiveSession(context, scope, sessionDependencies);
+  if (!authorization.ok) throw new Error(`owner_proof_authorization_denied:${authorization.reason}`);
+  return ledger.reserveAndIssue(authorization, policyVersion);
+}
+
+/** Revalidate current role, provider identity, revocation and scope before one-time consume. */
+export async function revalidateAndConsumeOwnerProof(
+  capability: OwnerProofCapability,
+  context: TrustedOwnerSessionContext,
+  scope: OwnerArchiveScope,
+  sessionDependencies: OwnerSessionAdapterDependencies,
+  ledger: NativeOwnerProofLedger,
+): Promise<'consumed' | 'already_consumed'> {
+  const authorization = await authorizeOwnerArchiveSession(context, scope, sessionDependencies);
+  if (!authorization.ok) throw new Error(`owner_proof_revalidation_denied:${authorization.reason}`);
+  return ledger.consume(capability, authorization);
 }
