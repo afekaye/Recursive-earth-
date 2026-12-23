@@ -175,7 +175,10 @@ export class NativeOwnerProofLedger {
           const metadata = this.directory.listEntries().find((entry) => entry.name === stagedName);
           if (metadata?.type === 'file') {
             const pinned = this.directory.openReadArchive(stagedName, metadata);
-            try { this.directory.unlinkPinned(stagedName, pinned); } finally { pinned.close(); }
+            try {
+              const outcome = this.directory.unlinkPinned(stagedName, pinned);
+              if (outcome !== 'removed' && outcome !== 'absent') throw new Error(`Owner proof stage cleanup outcome: ${outcome}`);
+            } finally { pinned.close(); }
             this.directory.sync();
           }
         } catch { /* retain ambiguous stage evidence for explicit reconciliation */ }
@@ -194,7 +197,10 @@ export class NativeOwnerProofLedger {
         if (!entry.name.startsWith('.owner-proof-stage-')) continue;
         if (entry.type !== 'file') throw new Error('owner_proof_stage_artifact_type_conflict');
         const pinned = this.directory.openReadArchive(entry.name, entry);
-        try { this.directory.unlinkPinned(entry.name, pinned); } finally { pinned.close(); }
+        try {
+          const outcome = this.directory.unlinkPinned(entry.name, pinned);
+          if (outcome !== 'removed' && outcome !== 'absent') throw new Error(`Owner proof recovery cleanup outcome: ${outcome}`);
+        } finally { pinned.close(); }
       }
       this.directory.sync();
     } finally {
