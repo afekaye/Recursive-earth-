@@ -1,4 +1,5 @@
 export interface NativeReceiptEntryMetadata {
+  identityVersion: 2;
   name: string;
   type: "file" | "directory" | "symlink" | "other";
   dev: number;
