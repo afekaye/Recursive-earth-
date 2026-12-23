@@ -1884,7 +1884,7 @@ export interface NativeStorePersistenceDependencies {
   quarantineDirectory: NativeReceiptDirectoryCapability;
   auditArchiveDirectory?: NativeReceiptDirectoryCapability;
   onTransactionPhase?: (phase: import('./nativeStoreTransactionCoordinator.ts').NativeStoreTransactionPhase, index?: number) => void;
-  beforeCapabilityClose?: (name: 'quarantine' | 'backup' | 'audit' | 'staging' | 'store') => void;
+  beforeCapabilityClose?: (name: 'quarantine' | 'backup' | 'staging' | 'store') => void;
 }
 
 export interface NativeStorePersistencePaths {
@@ -2054,7 +2054,7 @@ export class RecursiveEarthStore {
     for (const [name, directory] of capabilities) {
       if (!directory || this.closedNativeCapabilities.has(directory)) continue;
       try {
-        this.beforeNativeCapabilityClose?.(name);
+        if (name !== 'audit') this.beforeNativeCapabilityClose?.(name);
         directory.close();
         this.closedNativeCapabilities.add(directory);
       } catch (error) {
