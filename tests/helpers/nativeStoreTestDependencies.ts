@@ -11,7 +11,9 @@ export function createNativeStoreTestDependencies(
   onTransactionPhase?: NativeStorePersistenceDependencies['onTransactionPhase'],
 ): NativeStorePersistenceDependencies {
   if (path.dirname(paths.backupDirectoryPath) !== paths.storeDirectoryPath ||
-      path.dirname(paths.quarantineDirectoryPath) !== paths.storeDirectoryPath) {
+      path.dirname(paths.quarantineDirectoryPath) !== paths.storeDirectoryPath ||
+      (paths.auditArchiveDirectoryPath && path.dirname(paths.auditArchiveDirectoryPath) !== paths.storeDirectoryPath) ||
+      (paths.displacedCheckpointDirectoryPath && path.dirname(paths.displacedCheckpointDirectoryPath) !== paths.storeDirectoryPath)) {
     throw new Error('Native store test directories must be direct children of the retained store root.');
   }
   const root = openNativeReceiptStoreDirectory(loadNativeReceiptDescriptorAddon(), paths.storeDirectoryPath);
