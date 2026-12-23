@@ -57,6 +57,12 @@ function canonicalPayload(
 ): OwnerProofPayload {
   if (
     authorization.ok !== true ||
+    typeof authorization.authorizationId !== 'string' || !authorization.authorizationId.trim() ||
+    typeof authorization.nonce !== 'string' || !authorization.nonce.trim() ||
+    typeof authorization.principalId !== 'string' || !authorization.principalId.trim() ||
+    (authorization.provider !== 'local_hmac_session' && authorization.provider !== 'supabase_verified_session') ||
+    typeof authorization.operation !== 'string' || !authorization.operation.trim() ||
+    typeof authorization.archiveId !== 'string' || !authorization.archiveId.trim() ||
     !Number.isSafeInteger(policyVersion) || policyVersion < 1 ||
     !Number.isSafeInteger(authorization.generation) || authorization.generation < 0 ||
     !Number.isSafeInteger(authorization.expiresAtMs) ||
@@ -255,13 +261,32 @@ export class NativeOwnerProofLedger {
       throw new Error('owner_proof_scope_or_expiry_mismatch');
     }
     const prefix = this.artifactPrefix(payload.authorizationId);
+    const reservedBytes = this.readRecord(`${prefix}.reserved`);
+    if (!reservedBytes) throw new Error('owner_proof_not_reserved');
+    const reserved = JSON.parse(reservedBytes.toString('utf8')) as {
+      payload?: OwnerProofPayload; payloadSha256?: string;
+    };
+    if (reserved.payloadSha256 !== payloadSha256 ||
+        !reserved.payload || !encode(reserved.payload).equals(payloadBytes)) {
+      throw new Error('owner_proof_reservation_mismatch');
+    }
+    const nonceBytes = this.readRecord(`.owner-proof-nonce-${sha256(payload.nonce)}.reserved`);
+    if (!nonceBytes) throw new Error('owner_proof_nonce_reservation_missing');
+    const nonceReservation = JSON.parse(nonceBytes.toString('utf8')) as {
+      authorizationId?: string; payloadSha256?: string;
+    };
+    if (nonceReservation.authorizationId !== payload.authorizationId ||
+        nonceReservation.payloadSha256 !== payloadSha256) {
+      throw new Error('owner_proof_nonce_reservation_conflict');
+    }
     const issuedBytes = this.readRecord(`${prefix}.issued`);
     if (!issuedBytes) throw new Error('owner_proof_not_issued');
     const issued = JSON.parse(issuedBytes.toString('utf8')) as {
-      payloadSha256?: string; keyId?: string; signatureBase64?: string;
+      payload?: OwnerProofPayload; payloadSha256?: string; keyId?: string; signatureBase64?: string;
     };
     if (issued.payloadSha256 !== payloadSha256 || issued.keyId !== capability.keyId ||
-        issued.signatureBase64 !== capability.signatureBase64) {
+        issued.signatureBase64 !== capability.signatureBase64 || !issued.payload ||
+        !encode(issued.payload).equals(payloadBytes)) {
       throw new Error('owner_proof_issue_record_mismatch');
     }
     const signature = Buffer.from(capability.signatureBase64, 'base64');
@@ -286,8 +311,11 @@ export class NativeOwnerProofLedger {
     const prefix = this.artifactPrefix(authorizationId);
     const consumedBytes = this.readRecord(`${prefix}.consumed`);
     if (!consumedBytes) throw new Error('owner_proof_not_consumed');
-    const consumed = JSON.parse(consumedBytes.toString('utf8')) as { payloadSha256?: string };
-    if (!SAFE_SHA256.test(consumed.payloadSha256 || '')) throw new Error('owner_proof_consumption_corrupt');
+    const consumed = JSON.parse(consumedBytes.toString('utf8')) as { payloadSha256?: string; consumedAtMs?: number };
+    if (!SAFE_SHA256.test(consumed.payloadSha256 || '') ||
+        !Number.isSafeInteger(consumed.consumedAtMs) || receipt.completedAtMs < consumed.consumedAtMs) {
+      throw new Error('owner_proof_consumption_corrupt');
+    }
     const record = encode({ authorizationId, payloadSha256: consumed.payloadSha256, receipt });
     return this.writeImmutable(`${prefix}.receipt`, record) ? 'recorded' : 'already_recorded';
   }
@@ -295,14 +323,46 @@ export class NativeOwnerProofLedger {
   status(authorizationId: string): OwnerProofStatus {
     const prefix = this.artifactPrefix(authorizationId);
     try {
-      const reserved = this.readRecord(`${prefix}.reserved`);
-      if (!reserved) return { state: 'absent' };
-      const issued = this.readRecord(`${prefix}.issued`);
-      if (!issued) return { state: 'reserved' };
-      const consumed = this.readRecord(`${prefix}.consumed`);
-      if (!consumed) return { state: 'issued' };
-      const receipt = this.readRecord(`${prefix}.receipt`);
-      return receipt ? { state: 'completed' } : { state: 'pending_unknown' };
+      const reservedBytes = this.readRecord(`${prefix}.reserved`);
+      if (!reservedBytes) return { state: 'absent' };
+      const reserved = JSON.parse(reservedBytes.toString('utf8')) as {
+        payload?: OwnerProofPayload; payloadSha256?: string;
+      };
+      if (!reserved.payload || !SAFE_SHA256.test(reserved.payloadSha256 || '') ||
+          sha256(encode(reserved.payload)) !== reserved.payloadSha256 ||
+          reserved.payload.authorizationId !== authorizationId) return { state: 'corrupt' };
+      const nonceBytes = this.readRecord(`.owner-proof-nonce-${sha256(reserved.payload.nonce)}.reserved`);
+      if (!nonceBytes) return { state: 'corrupt' };
+      const nonce = JSON.parse(nonceBytes.toString('utf8')) as {
+        authorizationId?: string; payloadSha256?: string;
+      };
+      if (nonce.authorizationId !== authorizationId || nonce.payloadSha256 !== reserved.payloadSha256) {
+        return { state: 'corrupt' };
+      }
+      const issuedBytes = this.readRecord(`${prefix}.issued`);
+      if (!issuedBytes) return { state: 'reserved' };
+      const issued = JSON.parse(issuedBytes.toString('utf8')) as {
+        payload?: OwnerProofPayload; payloadSha256?: string; keyId?: string; signatureBase64?: string;
+      };
+      if (!issued.payload || issued.payloadSha256 !== reserved.payloadSha256 ||
+          !SAFE_KEY_ID.test(issued.keyId || '') || typeof issued.signatureBase64 !== 'string' ||
+          !encode(issued.payload).equals(encode(reserved.payload))) return { state: 'corrupt' };
+      const consumedBytes = this.readRecord(`${prefix}.consumed`);
+      if (!consumedBytes) return { state: 'issued' };
+      const consumed = JSON.parse(consumedBytes.toString('utf8')) as {
+        payloadSha256?: string; consumedAtMs?: number;
+      };
+      if (consumed.payloadSha256 !== reserved.payloadSha256 || !Number.isSafeInteger(consumed.consumedAtMs)) {
+        return { state: 'corrupt' };
+      }
+      const receiptBytes = this.readRecord(`${prefix}.receipt`);
+      if (!receiptBytes) return { state: 'pending_unknown' };
+      const receipt = JSON.parse(receiptBytes.toString('utf8')) as {
+        authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt;
+      };
+      if (receipt.authorizationId !== authorizationId || receipt.payloadSha256 !== reserved.payloadSha256 ||
+          !receipt.receipt || !SAFE_SHA256.test(receipt.receipt.resultDigest)) return { state: 'corrupt' };
+      return { state: 'completed' };
     } catch {
       return { state: 'corrupt' };
     }
