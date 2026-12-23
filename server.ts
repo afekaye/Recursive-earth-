@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { store } from './server/store.ts';
+import { registerGracefulShutdown } from './server/gracefulShutdown.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
@@ -3314,31 +3315,7 @@ async function startServer() {
     console.log(`Recursive Earth server listening on http://0.0.0.0:${PORT}`);
   });
 
-  let shutdownStarted = false;
-  const shutdown = (signal: NodeJS.Signals): void => {
-    if (shutdownStarted) return;
-    shutdownStarted = true;
-    console.log(`[Recursive Earth] ${signal} received; draining HTTP requests before closing persistence.`);
-    httpServer.close((serverError?: Error) => {
-      let closeError: unknown = serverError;
-      try {
-        store.close();
-      } catch (error) {
-        closeError = closeError
-          ? new AggregateError([closeError, error], 'HTTP drain and store close both failed.')
-          : error;
-      }
-      if (closeError) {
-        console.error('[Recursive Earth] Graceful shutdown failed:', closeError);
-        process.exitCode = 1;
-      } else {
-        console.log('[Recursive Earth] HTTP requests drained and native persistence capabilities closed.');
-      }
-    });
-  };
-
-  process.once('SIGTERM', () => shutdown('SIGTERM'));
-  process.once('SIGINT', () => shutdown('SIGINT'));
+  registerGracefulShutdown(httpServer, store);
 }
 
 startServer().catch((error) => {
