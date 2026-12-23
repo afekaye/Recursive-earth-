@@ -296,3 +296,37 @@ test('store close retries only native capabilities whose close previously failed
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('native startup promotion of a missing .last-good generation uses the shared store transaction journal', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-startup-last-good-journal-'));
+  const dataFile = path.join(root, 'recursive-earth-state.json');
+  const lastGoodFile = `${dataFile}.last-good`;
+  const options = {
+    dataFile,
+    backupRoot: root,
+    nativePersistenceFactory: (paths: Parameters<typeof createNativeStoreTestDependencies>[0]) =>
+      createNativeStoreTestDependencies(paths),
+  };
+  const first = new RecursiveEarthStore(options);
+  let second: RecursiveEarthStore | null = null;
+  try {
+    first.close();
+    assert.equal(fs.existsSync(lastGoodFile), true);
+    fs.unlinkSync(lastGoodFile);
+
+    second = new RecursiveEarthStore(options);
+    const primaryAfterRestart = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+    const lastGoodAfterRestart = JSON.parse(fs.readFileSync(lastGoodFile, 'utf8'));
+    assert.deepEqual(lastGoodAfterRestart, primaryAfterRestart,
+      'startup must restore the missing shadow from the validated, migration-normalized primary generation');
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false,
+      'the coordinator journal must be durably removed after startup promotion');
+    assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-store-stage-')), false,
+      'successful startup promotion must not leave transaction stages behind');
+  } finally {
+    second?.close();
+    first.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
