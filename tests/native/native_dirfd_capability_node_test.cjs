@@ -53,10 +53,12 @@ try {
   assert.equal(fs.statSync(lockPath).isFile(), true, 'lock inode remains present after release');
 
   // Pinned deletion must fail closed when the parent namespace lock is absent.
-  const unlockedPinned = dir.openRead('state.dat');
-  assert.throws(() => dir.unlinkPinned('state.dat', unlockedPinned), { code: 'ENOLCK' },
+  const unlockedParent = native.openTrusted(archive);
+  const unlockedPinned = unlockedParent.openRead('state.dat');
+  assert.throws(() => unlockedParent.unlinkPinned('state.dat', unlockedPinned), { code: 'ENOLCK' },
     'pinned deletion must refuse to run without the namespace flock');
   unlockedPinned.close();
+  unlockedParent.close();
 
   // Pinned deletion is available only under the private directory's cross-process lock.
   dir.lockExclusive();
