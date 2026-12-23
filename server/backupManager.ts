@@ -2020,10 +2020,10 @@ function parseAuditArchiveChunkBytes(raw: Buffer, meta: AuditArchiveChunkMeta): 
 
 function readAuditArchiveIndex(indexPath: string, nativeDirectory?: NativeReceiptDirectoryCapability): AuditArchiveIndex | null {
   const raw = nativeDirectory
-    ? (nativeDirectory.list().includes('audit-index.json') ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024).toString('utf-8') : null)
-    : (fs.existsSync(indexPath) ? fs.readFileSync(indexPath, 'utf-8') : null);
+    ? (nativeDirectory.list().includes('audit-index.json') ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024) : null)
+    : (fs.existsSync(indexPath) ? readRegularFileNoFollow(indexPath, 4 * 1024 * 1024) : null);
   if (raw === null) return null;
-  return parseAuditArchiveIndexValue(JSON.parse(raw) as unknown);
+  return parseAuditArchiveIndexValue(JSON.parse(raw.toString('utf-8')) as unknown);
 }
 
 export function archiveOverflowAuditEntries(
@@ -2066,7 +2066,7 @@ export function archiveOverflowAuditEntries(
       try {
         const chunkRaw = nativeDirectory
           ? readNativeBackupFile(nativeDirectory, safeName, MAX_BACKUP_PLAINTEXT_BYTES)
-          : fs.readFileSync(chunkPath);
+          : readRegularFileNoFollow(chunkPath, MAX_BACKUP_PLAINTEXT_BYTES);
         const validatedEntries = parseAuditArchiveChunkBytes(chunkRaw, meta);
         for (const entry of validatedEntries) knownIds.add(entry.id);
       } catch {
@@ -2139,7 +2139,7 @@ export function archiveOverflowAuditEntries(
     // Mandatory descriptor/path read-back verification before active logs are truncated
     const diskChunkBytes = nativeDirectory
       ? readNativeBackupFile(nativeDirectory, filename, MAX_BACKUP_PLAINTEXT_BYTES)
-      : fs.readFileSync(chunkPath);
+      : readRegularFileNoFollow(chunkPath, MAX_BACKUP_PLAINTEXT_BYTES);
     const diskChunkSha = sha256Hex(diskChunkBytes);
     if (diskChunkSha !== expectedChunkSha) {
       throw new Error('Audit archive chunk SHA-256 verification failed after write.');
