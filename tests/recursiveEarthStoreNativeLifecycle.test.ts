@@ -86,6 +86,35 @@ test('fresh RecursiveEarthStore process replays a transaction interrupted after 
 });
 
 
+
+test('fresh RecursiveEarthStore process recovers after journal unlink before directory sync', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-journal-unlink-'));
+  const fixture = path.join(process.cwd(), 'tests/fixtures/recursiveEarthStoreRecoveryChild.ts');
+  const run = (mode: 'crash-unlink' | 'recover') => spawnSync(
+    'bun',
+    ['run', fixture],
+    { encoding: 'utf8', timeout: 10_000, env: { ...process.env, RE_STORE_RECOVERY_ROOT: root, RE_STORE_RECOVERY_MODE: mode } },
+  );
+  try {
+    const interrupted = run('crash-unlink');
+    assert.equal(interrupted.status, 87,
+      `child must stop after journal unlink and before parent-directory sync: ${interrupted.stderr}`);
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false,
+      'the journal unlink must be visible before the injected process exit');
+    const recovered = run('recover');
+    assert.equal(recovered.status, 0,
+      `fresh store startup must reconcile the post-unlink state: ${recovered.stderr}`);
+    assert.match(recovered.stdout, /fresh-store-recovery-ok/);
+    const primary = fs.readFileSync(path.join(root, 'recursive-earth-state.json'));
+    const lastGood = fs.readFileSync(path.join(root, 'recursive-earth-state.json.last-good'));
+    assert.deepEqual(lastGood, primary,
+      'fresh-process recovery must leave primary and .last-good at the same committed generation');
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('store startup and process-local expiry pruning preserve staging directories not owned by this process', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-startup-stage-preservation-'));
   const backupRoot = path.join(root, 'backups');
