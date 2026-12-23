@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { generateKeyPairSync, sign, verify } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
 import test from 'node:test';
 import { loadNativeReceiptDescriptorAddon, openNativeReceiptStoreDirectory } from '../server/receiptArchive/nativeAddonLoader.ts';
 import { NativeOwnerProofLedger, type OwnerProofSigner } from '../server/receiptArchive/ownerProofLifecycle.ts';
@@ -208,7 +208,7 @@ test('local protected effect and Owner receipt commit under one journal with com
     const oldBytes = Buffer.from('generation-1');
     const nextBytes = Buffer.from('generation-2-protected');
     fs.writeFileSync(path.join(root, 'protected-state.json'), oldBytes);
-    const expected = crypto.createHash('sha256').update(oldBytes).digest('hex');
+    const expected = createHash('sha256').update(oldBytes).digest('hex');
     assert.equal(ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
       effectId: 'effect-local-1',
       targetName: 'protected-state.json',
@@ -250,7 +250,6 @@ test('fresh-process recovery completes a local protected effect and its receipt 
     const nextBytes = Buffer.from('state-after');
     fs.writeFileSync(path.join(root, 'protected-state.json'), oldBytes);
     const expected = crypto.createHash('sha256').update(oldBytes).digest('hex');
-    const proofCoordinator = new NativeStoreTransactionCoordinator(directory);
     const ledger = new NativeOwnerProofLedger(directory, signer);
     const proof = await ledger.reserveAndIssue(auth, 7);
     assert.equal(await ledger.consume(proof, auth), 'consumed');
