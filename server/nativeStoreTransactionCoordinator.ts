@@ -8,7 +8,7 @@ import type {
 const JOURNAL_NAME = 're-store-transaction.json';
 const JOURNAL_V2_NAME = 're-store-transaction-v2.json';
 const V2_STAGE_PREFIX = '.re-store-v2-stage-';
-const V2_TOMBSTONE_PREFIX = '.re-store-v2-tombstone-';
+const V2_TOMBSTONE_PREFIX = '.re-tombstone-v2-';
 const V2_RECEIPT_PREFIX = '.re-store-v2-receipt-';
 const FORMAT_VERSION = 1;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
