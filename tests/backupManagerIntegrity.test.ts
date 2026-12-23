@@ -4331,8 +4331,8 @@ test('native displaced checkpoint archive and exact manifest recover with bounde
     });
     assert.equal(first.ok, false);
     assert.ok(first.error?.includes('simulated displaced archive pair interruption'));
-    assert.equal(firstDirectory.list().filter(name => /^dcp_.*\\.json\\.gz$/.test(name)).length, 1);
-    assert.equal(firstDirectory.list().filter(name => /^dcp_.*\\.manifest\\.json$/.test(name)).length, 0);
+    assert.equal(firstDirectory.list().filter(name => /^dcp_.*\.json\.gz$/.test(name)).length, 1);
+    assert.equal(firstDirectory.list().filter(name => /^dcp_.*\.manifest\.json$/.test(name)).length, 0);
   } finally {
     firstDirectory.close();
   }
@@ -4342,8 +4342,8 @@ test('native displaced checkpoint archive and exact manifest recover with bounde
     const recoveryCoordinator = new NativeStoreTransactionCoordinator(recoveryDirectory);
     recoveryCoordinator.recover();
     const names = recoveryDirectory.list();
-    const archiveName = names.find(name => /^dcp_.*\\.json\\.gz$/.test(name));
-    const manifestName = names.find(name => /^dcp_.*\\.manifest\\.json$/.test(name));
+    const archiveName = names.find(name => /^dcp_.*\.json\.gz$/.test(name));
+    const manifestName = names.find(name => /^dcp_.*\.manifest\.json$/.test(name));
     assert.ok(archiveName);
     assert.ok(manifestName);
     const archiveBytes = readNativeBackupFile(recoveryDirectory, archiveName!, MAX_BACKUP_COMPRESSED_BYTES);
