@@ -268,6 +268,7 @@ export class NativeJournaledDeletion {
     this.acquire();
     let intentDurable = false;
     const operationId = crypto.randomUUID();
+    let intent: DeleteIntent | null = null;
     const tombstoneName = `.re-tombstone-${operationId}`;
     const intentName = `${INTENT_PREFIX}${operationId}.json`;
     const receiptName = `${RECEIPT_PREFIX}${operationId}.json`;
@@ -289,7 +290,7 @@ export class NativeJournaledDeletion {
           tombstone_name: tombstoneName,
           expected,
         };
-        const intent: DeleteIntent = {
+        intent = {
           ...body,
           intent_sha256: sha256(encodeCanonical(body)),
         };
@@ -304,6 +305,7 @@ export class NativeJournaledDeletion {
         }
       } finally { pinned.close(); }
       this.onPhase?.('after_tombstone_moved', operationId);
+      if (!intent) throw new NativeJournaledDeletionError('Deletion intent was not constructed', 'CORRUPT');
       this.finishTombstone(intent);
       this.onPhase?.('after_tombstone_unlinked', operationId);
       this.publishReceipt(intent, receiptName);
