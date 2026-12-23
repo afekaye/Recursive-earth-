@@ -17,7 +17,6 @@ import {
 import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supabaseSync.ts';
 import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
 import {
-  authorizeOwnerArchiveSession,
   type OwnerArchiveScope,
   type OwnerSessionAdapterDependencies,
   type TrustedOwnerSessionContext,
@@ -26,6 +25,7 @@ import {
   authorizeAndIssueOwnerProof,
   revalidateAndConsumeOwnerProof,
   type OwnerProofCapability,
+  type OwnerProofSigner,
 } from './server/receiptArchive/ownerProofLifecycle.ts';
 import { loadOwnerProofSignerFromEnvironment } from './server/receiptArchive/ownerProofSigner.ts';
 import {
@@ -75,10 +75,17 @@ import type {
 } from './src/types/recursiveEarth.ts';
 
 const OWNER_SESSION_CONTEXT = Symbol('recursive-earth:trusted-owner-session-context');
-const OWNER_PROOF_SIGNER = loadOwnerProofSignerFromEnvironment();
+let OWNER_PROOF_SIGNER: OwnerProofSigner | null = null;
+let OWNER_PROOF_SIGNER_CONFIG_ERROR: string | null = null;
+try {
+  OWNER_PROOF_SIGNER = loadOwnerProofSignerFromEnvironment();
+} catch (error) {
+  OWNER_PROOF_SIGNER_CONFIG_ERROR = getSafeErrorMessage(error);
+  console.error('Owner proof signer unavailable; privileged project archive downloads remain disabled.', OWNER_PROOF_SIGNER_CONFIG_ERROR);
+}
 const OWNER_PROOF_COOKIE_NAME = 're_owner_project_archive_proof';
 const OWNER_PROOF_TTL_MS = 60_000;
-const MAX_PENDING_PROJECT_ARCHIVE_BYTES = 256 * 1024 * 1024;
+const MAX_PENDING_PROJECT_ARCHIVE_BYTES = 128 * 1024 * 1024;
 const pendingProjectArchives = new Map<string, {
   archive: ReturnType<typeof buildRecursiveEarthProjectZip>;
   expiresAtMs: number;
@@ -125,14 +132,6 @@ function ownerSessionAdapterDependencies(): OwnerSessionAdapterDependencies {
   };
 }
 
-async function authorizeOwnerArchiveRequest(
-  req: AuthenticatedRequest,
-  scope: OwnerArchiveScope
-) {
-  const context = req[OWNER_SESSION_CONTEXT];
-  if (!context) return { ok: false as const, reason: 'invalid_context' as const };
-  return authorizeOwnerArchiveSession(context, scope, ownerSessionAdapterDependencies());
-}
 
 function getClientIp(req: Request): string {
   // Express resolves req.ip using only the explicitly trusted proxy chain.
@@ -202,7 +201,7 @@ function extractOwnerProofCookie(req: Request): OwnerProofCapability | null {
     try {
       const json = Buffer.from(decodeURIComponent(encoded), 'base64url').toString('utf8');
       const value = JSON.parse(json) as Partial<OwnerProofCapability>;
-      if (!value || typeof value !== 'object' || !value.payload ||
+      if (!value || typeof value !== 'object' || !value.payload || typeof value.payload !== 'object' || Array.isArray(value.payload) ||
           typeof value.payloadSha256 !== 'string' || typeof value.keyId !== 'string' ||
           typeof value.signatureBase64 !== 'string') return null;
       return value as OwnerProofCapability;
@@ -237,7 +236,7 @@ function prunePendingProjectArchives(now = Date.now()): void {
   for (const [id, item] of pendingProjectArchives) {
     if (item.expiresAtMs <= now) pendingProjectArchives.delete(id);
   }
-  while (pendingProjectArchives.size > 2) {
+  while (pendingProjectArchives.size > 1) {
     const oldest = pendingProjectArchives.keys().next().value as string | undefined;
     if (!oldest) break;
     pendingProjectArchives.delete(oldest);
@@ -443,7 +442,7 @@ async function startServer() {
     const isAllowedOwnerProjectArchiveRoute =
       !hasPathTraversal && (
         normalizedPath === '/api/owner/project-archive' ||
-        /^\\/api\\/owner\\/project-archive\\/proof-status\\/[a-z0-9_-]+$/.test(normalizedPath)
+        /^\/api\/owner\/project-archive\/proof-status\/[a-z0-9_-]+$/.test(normalizedPath)
       );
 
     const hasSensitiveKeyExtension = (p: string) =>
@@ -533,6 +532,7 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
+      ownerProofSignerConfigured: Boolean(OWNER_PROOF_SIGNER),
       supabaseConfigured: isSupabaseConfigured(),
       geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
       env: {
@@ -2275,6 +2275,7 @@ async function startServer() {
       });
       res.status(200).send(archive.buffer);
     } catch (err) {
+      clearOwnerProofCookie(res);
       const message = getSafeErrorMessage(err);
       res.status(message.includes('owner_proof_native_store_capability_unavailable') ||
         message.includes('owner_proof_signer') ? 503 : 403).json({ error: message });
