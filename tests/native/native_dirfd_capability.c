@@ -844,6 +844,16 @@ static int same_inode_type(const struct stat *a, const struct stat *b, int direc
                : (S_ISREG(a->st_mode) && S_ISREG(b->st_mode)));
 }
 
+static int same_file_snapshot(const struct stat *a, const struct stat *b) {
+  return S_ISREG(a->st_mode) && S_ISREG(b->st_mode) &&
+    a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
+    a->st_size == b->st_size && a->st_mode == b->st_mode &&
+    a->st_mtim.tv_sec == b->st_mtim.tv_sec &&
+    a->st_mtim.tv_nsec == b->st_mtim.tv_nsec &&
+    a->st_ctim.tv_sec == b->st_ctim.tv_sec &&
+    a->st_ctim.tv_nsec == b->st_ctim.tv_nsec;
+}
+
 /*
  * Linux has no compare-and-unlink syscall. This protocol moves the current
  * basename to an unguessable same-directory tombstone, verifies the moved
@@ -873,6 +883,8 @@ static int pinned_remove(re_dir *parent, const char *name, int directory,
   struct stat pinned, named;
   if (fstat(identity_fd, &pinned) != 0) rc = errno;
   else if (directory ? !S_ISDIR(pinned.st_mode) : !S_ISREG(pinned.st_mode)) rc = EINVAL;
+  else if (!directory && (!identity_file->has_opened_stat ||
+      !same_file_snapshot(&identity_file->opened_stat, &pinned))) rc = ESTALE;
   else if (fstatat(parent_fd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
     if (errno == ENOENT) { *outcome = RE_PINNED_ABSENT; rc = 0; }
     else rc = errno;
@@ -1042,6 +1054,8 @@ static int pinned_unlink_named_tombstone(re_dir *parent, const char *tombstone_n
   struct stat pinned, named;
   if (fstat(identity_fd, &pinned) != 0) rc = errno;
   else if (directory ? !S_ISDIR(pinned.st_mode) : !S_ISREG(pinned.st_mode)) rc = EINVAL;
+  else if (!directory && (!identity_file->has_opened_stat ||
+      !same_file_snapshot(&identity_file->opened_stat, &pinned))) rc = ESTALE;
   else if (fstatat(parent_fd, tombstone_name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
     if (errno == ENOENT) { *outcome = RE_PINNED_ABSENT; rc = 0; }
     else rc = errno;
