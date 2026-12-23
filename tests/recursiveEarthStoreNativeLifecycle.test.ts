@@ -269,7 +269,7 @@ test('HTTP drain callback error does not close persistence beneath uncertain in-
 test('store close retries only native capabilities whose close previously failed', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-close-retry-'));
   let failBackupClose = true;
-  const closeAttempts = { quarantine: 0, backup: 0, staging: 0, store: 0 };
+  const closeAttempts = { quarantine: 0, backup: 0, displaced: 0, staging: 0, store: 0 };
   const store = new RecursiveEarthStore({
     dataFile: path.join(root, 'recursive-earth-state.json'),
     backupRoot: root,
@@ -287,9 +287,9 @@ test('store close retries only native capabilities whose close previously failed
   try {
     assert.throws(() => store.close(), /close is incomplete/);
     assert.equal(store.isClosed(), true, 'store rejects new work after the first close attempt');
-    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 1, staging: 0, store: 1 });
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 1, displaced: 1, staging: 0, store: 1 });
     store.close();
-    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 2, staging: 0, store: 1 },
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 2, displaced: 1, staging: 0, store: 1 },
       'only the capability whose close failed is retried');
   } finally {
     store.close();
