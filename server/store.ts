@@ -10220,10 +10220,16 @@ export class RecursiveEarthStore {
     try {
       this.pruneExpiredStagedImports();
 
+      let stagingDirectoryCapability: NativeReceiptDirectoryCapability | undefined;
+      if (this.nativeStoreDirectory) {
+        fs.mkdirSync(this.importStagingDir, { recursive: true, mode: 0o700 });
+        stagingDirectoryCapability = this.getNativeImportStagingDirectory();
+      }
       const isolated = decryptAndVerifyEncryptedBackupInIsolation<RecursiveEarthState>({
         bundleInput,
         passphrase,
         stagingRootDir: this.importStagingDir,
+        stagingDirectoryCapability,
         validateState: isValidLoadedState,
       });
 
