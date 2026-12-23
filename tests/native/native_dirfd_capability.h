@@ -53,9 +53,17 @@ int re_dir_publish_file_between(re_dir *source, const char *source_name, re_file
 int re_dir_unlink(re_dir *dir, const char *name);
 int re_dir_rmdir(re_dir *dir, const char *name);
 typedef enum { RE_PINNED_REMOVED = 0, RE_PINNED_STALE = 1, RE_PINNED_ABSENT = 2, RE_PINNED_UNCERTAIN = 3 } re_pinned_remove_outcome;
+typedef enum { RE_PINNED_MOVE_MOVED = 0, RE_PINNED_MOVE_STALE = 1, RE_PINNED_MOVE_ABSENT = 2, RE_PINNED_MOVE_UNCERTAIN = 3 } re_pinned_move_outcome;
+
 /* Requires a private, exclusively locked parent. The exact opened inode is moved to a random tombstone, verified, then removed. */
 int re_dir_unlink_pinned(re_dir *dir, const char *name, re_file *identity_file, re_pinned_remove_outcome *outcome);
 int re_dir_rmdir_pinned(re_dir *dir, const char *name, re_dir *identity_directory, re_pinned_remove_outcome *outcome);
+/* Durable two-step deletion: move the pinned entry to a caller-named tombstone,
+ * fsync and verify it; later unlink only that tombstone while still pinned. */
+int re_dir_move_pinned_to_tombstone(re_dir *dir, const char *name, const char *tombstone_name, re_file *identity_file, re_pinned_move_outcome *outcome);
+int re_dir_move_directory_to_tombstone(re_dir *dir, const char *name, const char *tombstone_name, re_dir *identity_directory, re_pinned_move_outcome *outcome);
+int re_dir_unlink_pinned_tombstone(re_dir *dir, const char *tombstone_name, re_file *identity_file, re_pinned_remove_outcome *outcome);
+int re_dir_rmdir_pinned_tombstone(re_dir *dir, const char *tombstone_name, re_dir *identity_directory, re_pinned_remove_outcome *outcome);
 int re_dir_list(re_dir *dir, char ***names, size_t *count);
 void re_dir_list_free(char **names, size_t count);
 int re_dir_sync(re_dir *dir);
