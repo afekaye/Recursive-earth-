@@ -3791,10 +3791,15 @@ test('AT-133: audit chunk published before index failure is not reconciled by th
   const originalRename = fs.renameSync;
   const entries = [{
     id: 'audit-entry-132',
-    created_at: '2026-12-17T00:00:00.000Z',
-    event_type: 'TEST_ARCHIVE_BOUNDARY',
+    actor_id: 'owner-1',
     actor_email: 'owner@test.invalid',
+    event_type: 'TEST_ARCHIVE_BOUNDARY',
+    severity: 'info',
+    resource_type: 'test',
+    resource_id: null,
+    outcome: 'recorded',
     details: 'isolated archive publication boundary test',
+    created_at: '2026-12-17T00:00:00.000Z',
   }] as never;
   try {
     let injected = false;
