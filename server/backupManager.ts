@@ -2291,10 +2291,15 @@ export function archiveDisplacedCheckpointRecords(
     preservedCreationOverrides: Record<string, unknown>;
     preservedRecoinWallets: RecoinWallet[];
     conflictReport: CheckpointConflictReport;
-  }
+  },
+  nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
 ): { ok: boolean; meta?: DisplacedCheckpointArchiveMeta; error?: string } {
   try {
-    fs.mkdirSync(displacedDir, { recursive: true });
+    if (nativeDirectory && !nativeTransactions) {
+      throw new Error('Native displaced-checkpoint archival requires the shared transaction coordinator.');
+    }
+    if (!nativeDirectory) fs.mkdirSync(displacedDir, { recursive: true });
     const now = new Date().toISOString();
     const safeTs = now.replace(/[:.]/g, '-');
     const id = `dcp_${safeTs}_${crypto.randomBytes(3).toString('hex')}`;
@@ -2318,22 +2323,7 @@ export function archiveDisplacedCheckpointRecords(
     const archiveSha = sha256Hex(gzBuf);
 
     const archivePath = path.join(displacedDir, archiveFilename);
-    atomicWriteFile(archivePath, gzBuf);
-
-    // Read-back verification before declaring success
-    if (hashFileSha256Sync(archivePath) !== archiveSha) {
-      throw new Error('Displaced checkpoint archive SHA-256 verification failed after write.');
-    }
-    const verifyParsed = JSON.parse(zlib.gunzipSync(fs.readFileSync(archivePath)).toString('utf-8')) as {
-      displaced_descendants?: unknown[];
-    };
-    if (
-      !Array.isArray(verifyParsed.displaced_descendants) ||
-      verifyParsed.displaced_descendants.length !== params.displacedDescendants.length
-    ) {
-      throw new Error('Displaced checkpoint archive verification count mismatch.');
-    }
-
+    const manifestPath = path.join(displacedDir, manifestFilename);
     const meta: DisplacedCheckpointArchiveMeta = {
       id,
       checkpoint_id: params.checkpointId,
@@ -2347,7 +2337,44 @@ export function archiveDisplacedCheckpointRecords(
       preserved_override_count: Object.keys(params.preservedCreationOverrides).length,
       archive_sha256: archiveSha,
     };
-    atomicWriteFile(path.join(displacedDir, manifestFilename), JSON.stringify(meta, null, 2));
+    const archiveBytes = gzBuf;
+    const manifestBytes = Buffer.from(JSON.stringify(meta, null, 2), 'utf-8');
+    if (nativeDirectory && nativeTransactions) {
+      nativeTransactions.commit([
+        { name: archiveFilename, bytes: archiveBytes, expectedCurrentSha256: null },
+        { name: manifestFilename, bytes: manifestBytes, expectedCurrentSha256: null },
+      ]);
+    } else {
+      atomicWriteFile(archivePath, archiveBytes);
+      atomicWriteFile(manifestPath, manifestBytes);
+    }
+
+    // Descriptor/path read-back verification before declaring success.
+    const archiveReadback = nativeDirectory
+      ? readNativeBackupFile(nativeDirectory, archiveFilename, MAX_BACKUP_COMPRESSED_BYTES)
+      : readRegularFileNoFollow(archivePath, MAX_BACKUP_COMPRESSED_BYTES);
+    if (sha256Hex(archiveReadback) !== archiveSha) {
+      throw new Error('Displaced checkpoint archive SHA-256 verification failed after write.');
+    }
+    const verifyParsed = JSON.parse(zlib.gunzipSync(archiveReadback).toString('utf-8')) as {
+      displaced_descendants?: unknown[];
+    };
+    if (
+      !Array.isArray(verifyParsed.displaced_descendants) ||
+      verifyParsed.displaced_descendants.length !== params.displacedDescendants.length
+    ) {
+      throw new Error('Displaced checkpoint archive verification count mismatch.');
+    }
+
+    const manifestReadback = nativeDirectory
+      ? readNativeBackupFile(nativeDirectory, manifestFilename, 1024 * 1024)
+      : readRegularFileNoFollow(manifestPath, 1024 * 1024);
+    const parsedManifest = JSON.parse(manifestReadback.toString('utf-8')) as DisplacedCheckpointArchiveMeta;
+    if (parsedManifest.id !== meta.id || parsedManifest.archive_filename !== meta.archive_filename ||
+        parsedManifest.archive_sha256 !== meta.archive_sha256 ||
+        parsedManifest.checkpoint_id !== meta.checkpoint_id) {
+      throw new Error('Displaced checkpoint manifest read-back verification failed.');
+    }
     return { ok: true, meta };
   } catch (err) {
     return {
