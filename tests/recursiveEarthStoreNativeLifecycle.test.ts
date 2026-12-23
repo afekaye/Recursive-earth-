@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { registerGracefulShutdown } from '../server/gracefulShutdown.ts';
 import { RecursiveEarthStore } from '../server/store.ts';
 import { createNativeStoreTestDependencies } from './helpers/nativeStoreTestDependencies.ts';
 
@@ -166,4 +167,37 @@ test('store close retries only native capabilities whose close previously failed
     store.close();
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+
+test('SIGTERM and SIGINT drain HTTP before closing persistence exactly once', () => {
+  const events: string[] = [];
+  const listeners: Partial<Record<'SIGTERM' | 'SIGINT', () => void>> = {};
+  let closeCallback: ((error?: Error) => void) | undefined;
+  let exitCode: number | undefined;
+  const signals = {
+    once(signal: 'SIGTERM' | 'SIGINT', listener: () => void) {
+      listeners[signal] = listener;
+    },
+  };
+  const server = {
+    close(callback: (error?: Error) => void) {
+      events.push('http-drain-start');
+      closeCallback = callback;
+    },
+  };
+  const persistence = {
+    close() { events.push('store-close'); },
+  };
+  const logger = {
+    log(message: string) { events.push(message.includes('drained') ? 'shutdown-complete' : 'shutdown-start'); },
+    error() { events.push('shutdown-error'); },
+  };
+  registerGracefulShutdown(server, persistence, signals, logger, (code) => { exitCode = code; });
+  listeners.SIGTERM?.();
+  listeners.SIGINT?.();
+  assert.deepEqual(events, ['shutdown-start', 'http-drain-start'], 'store remains open while HTTP requests drain');
+  closeCallback?.();
+  assert.deepEqual(events, ['shutdown-start', 'http-drain-start', 'store-close', 'shutdown-complete']);
+  assert.equal(exitCode, undefined);
 });
