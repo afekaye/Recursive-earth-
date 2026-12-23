@@ -1881,6 +1881,7 @@ export interface NativeStorePersistenceDependencies {
   backupDirectory: NativeReceiptDirectoryCapability;
   quarantineDirectory: NativeReceiptDirectoryCapability;
   onTransactionPhase?: (phase: import('./nativeStoreTransactionCoordinator.ts').NativeStoreTransactionPhase, index?: number) => void;
+  beforeCapabilityClose?: (name: 'quarantine' | 'backup' | 'store') => void;
 }
 
 export interface NativeStorePersistencePaths {
@@ -1940,6 +1941,7 @@ export class RecursiveEarthStore {
   private persistenceBlockedOnCorruption = false;
   private lifecycleClosed = false;
   private readonly closedNativeCapabilities = new Set<NativeReceiptDirectoryCapability>();
+  private readonly beforeNativeCapabilityClose?: NativeStorePersistenceDependencies['beforeCapabilityClose'];
   private lastRecoveryEvent: BackupSystemStatus['last_recovery_event'] = null;
   private lastEncryptedExportAt: string | null = null;
   private lastEncryptedRestoreAt: string | null = null;
@@ -1982,6 +1984,7 @@ export class RecursiveEarthStore {
     this.nativeStoreDirectory = nativeDependencies?.storeDirectory ?? null;
     this.nativeBackupDirectory = nativeDependencies?.backupDirectory ?? null;
     this.nativeQuarantineDirectory = nativeDependencies?.quarantineDirectory ?? null;
+    this.beforeNativeCapabilityClose = nativeDependencies?.beforeCapabilityClose;
     this.nativeStoreTransactions = this.nativeStoreDirectory
       ? new NativeStoreTransactionCoordinator(this.nativeStoreDirectory, nativeDependencies?.onTransactionPhase)
       : null;
@@ -2019,9 +2022,15 @@ export class RecursiveEarthStore {
     // that were already released successfully.
     this.lifecycleClosed = true;
     const errors: unknown[] = [];
-    for (const directory of [this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
+    const capabilities = [
+      ['quarantine', this.nativeQuarantineDirectory],
+      ['backup', this.nativeBackupDirectory],
+      ['store', this.nativeStoreDirectory],
+    ] as const;
+    for (const [name, directory] of capabilities) {
       if (!directory || this.closedNativeCapabilities.has(directory)) continue;
       try {
+        this.beforeNativeCapabilityClose?.(name);
         directory.close();
         this.closedNativeCapabilities.add(directory);
       } catch (error) {
