@@ -25,7 +25,9 @@ export function createNativeStoreTestDependencies(
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
     }
     backupDirectory = root.openChild(backupName);
+    backupDirectory.assertPrivate();
     quarantineDirectory = root.openChild(quarantineName);
+    quarantineDirectory.assertPrivate();
     return { storeDirectory: root, backupDirectory, quarantineDirectory, onTransactionPhase };
   } catch (error) {
     for (const directory of [quarantineDirectory, backupDirectory, root]) {
