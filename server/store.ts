@@ -1933,6 +1933,7 @@ export class RecursiveEarthStore {
   private readonly nativeStoreTransactions: NativeStoreTransactionCoordinator | null;
   private nativeBackupDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null = null;
+  private nativeImportStagingDirectory: NativeReceiptDirectoryCapability | null = null;
   private lastPersistAt: string | null = null;
   private lastPersistError: string | null = null;
   private lastRecordAuditPersisted = true;
@@ -2025,6 +2026,7 @@ export class RecursiveEarthStore {
     const capabilities = [
       ['quarantine', this.nativeQuarantineDirectory],
       ['backup', this.nativeBackupDirectory],
+      ['staging', this.nativeImportStagingDirectory],
       ['store', this.nativeStoreDirectory],
     ] as const;
     for (const [name, directory] of capabilities) {
@@ -10092,30 +10094,111 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   // Stage 1A-2: Encrypted Off-Host Backup Export & Safe Staged Import/Restore
   // ---------------------------------------------------------------------------
+  private getNativeImportStagingDirectory(): NativeReceiptDirectoryCapability {
+    if (!this.nativeStoreDirectory) {
+      throw new Error('Native staged-import cleanup is unavailable outside native persistence mode.');
+    }
+    if (!this.nativeImportStagingDirectory) {
+      const addon = loadNativeReceiptDescriptorAddon();
+      const directory = addon.openTrusted(path.resolve(this.importStagingDir));
+      try {
+        directory.assertPrivate();
+        this.nativeImportStagingDirectory = directory;
+      } catch (error) {
+        try { directory.close(); } catch { /* preserve validation error */ }
+        throw error;
+      }
+    }
+    return this.nativeImportStagingDirectory;
+  }
+
+  /** Remove a staged tree in descriptor-relative post-order; unknown entry types are preserved. */
+  private removeNativeStagedDirectoryContents(directory: NativeReceiptDirectoryCapability): void {
+    directory.assertPrivate();
+    directory.lockExclusive();
+    try {
+      for (const entry of directory.listEntries()) {
+        if (entry.type === 'file') {
+          const pinned = directory.openReadArchive(entry.name, entry);
+          try {
+            directory.unlinkPinned(entry.name, pinned);
+          } finally {
+            pinned.close();
+          }
+        } else if (entry.type === 'directory') {
+          const child = directory.openChildArchive(entry.name, entry);
+          try {
+            this.removeNativeStagedDirectoryContents(child);
+            directory.rmdirPinned(entry.name, child);
+          } finally {
+            child.close();
+          }
+        } else {
+          throw new Error(`Refusing staged-import cleanup of unexpected ${entry.type} entry: ${entry.name}`);
+        }
+      }
+      directory.sync();
+    } finally {
+      directory.unlock();
+    }
+  }
+
+  private removeStagedImportDirectory(stagedDir: string): void {
+    if (!this.nativeStoreDirectory) {
+      // Non-native development/test mode only. Production native mode never falls back to recursive pathname deletion.
+      fs.rmSync(stagedDir, { recursive: true, force: true });
+      return;
+    }
+    const root = this.getNativeImportStagingDirectory();
+    const stageName = path.basename(stagedDir);
+    root.lockExclusive();
+    let stage: NativeReceiptDirectoryCapability | null = null;
+    try {
+      const metadata = root.listEntries().find((entry) => entry.name === stageName);
+      if (!metadata) {
+        root.sync();
+        return;
+      }
+      if (metadata.type !== 'directory') {
+        throw new Error(`Refusing staged-import cleanup: ${stageName} is not a directory.`);
+      }
+      stage = root.openChildArchive(stageName, metadata);
+      this.removeNativeStagedDirectoryContents(stage);
+      root.rmdirPinned(stageName, stage);
+      root.sync();
+    } catch (error) {
+      // A post-unlink fsync error is ambiguous. Reconcile by enumeration; never retry a name blindly.
+      const stillPresent = root.listEntries().some((entry) => entry.name === stageName);
+      if (stillPresent) throw error;
+      root.sync();
+    } finally {
+      try { stage?.close(); } finally { root.unlock(); }
+    }
+  }
+
   private pruneExpiredStagedImports(): void {
     const now = Date.now();
     for (const [stageId, entry] of this.stagedEncryptedImports.entries()) {
       if (entry.expiresAtMs <= now) {
         try {
-          fs.rmSync(entry.stagedDir, { recursive: true, force: true });
+          this.removeStagedImportDirectory(entry.stagedDir);
+          this.stagedEncryptedImports.delete(stageId);
         } catch {
-          // Ignore temp dir cleanup error
+          // Keep the entry and its path so a later reconciliation can retry by re-enumerating descriptors.
         }
-        this.stagedEncryptedImports.delete(stageId);
       }
     }
     while (this.stagedEncryptedImports.size > 5) {
       const oldestKey = this.stagedEncryptedImports.keys().next().value;
       if (!oldestKey) break;
       const oldest = this.stagedEncryptedImports.get(oldestKey);
-      if (oldest) {
-        try {
-          fs.rmSync(oldest.stagedDir, { recursive: true, force: true });
-        } catch {
-          // Ignore temp dir cleanup error
-        }
+      if (!oldest) { this.stagedEncryptedImports.delete(oldestKey); continue; }
+      try {
+        this.removeStagedImportDirectory(oldest.stagedDir);
+        this.stagedEncryptedImports.delete(oldestKey);
+      } catch {
+        break;
       }
-      this.stagedEncryptedImports.delete(oldestKey);
     }
   }
 
@@ -10270,12 +10353,13 @@ export class RecursiveEarthStore {
     const entry = this.stagedEncryptedImports.get(stageId);
     if (!entry) return false;
     try {
-      fs.rmSync(entry.stagedDir, { recursive: true, force: true });
+      this.removeStagedImportDirectory(entry.stagedDir);
+      this.stagedEncryptedImports.delete(stageId);
+      return true;
     } catch {
-      // Ignore temp dir cleanup error
+      // Preserve the staged-import record when cleanup is uncertain.
+      return false;
     }
-    this.stagedEncryptedImports.delete(stageId);
-    return true;
   }
 
   public confirmEncryptedBackupRestore(params: {
@@ -10553,11 +10637,12 @@ export class RecursiveEarthStore {
       return { ok: false, persistenceFailed: persistenceFailure, error: msg };
     } finally {
       try {
-        fs.rmSync(staged.stagedDir, { recursive: true, force: true });
-      } catch {
-        // Ignore temp dir cleanup error
+        this.removeStagedImportDirectory(staged.stagedDir);
+        this.stagedEncryptedImports.delete(stageId);
+      } catch (cleanupError) {
+        // Keep the record for a later descriptor-based reconciliation; do not mask the restore result.
+        this.lastPersistError = `Staged import cleanup is uncertain: ${cleanupError instanceof Error ? cleanupError.message : 'unknown error'}`;
       }
-      this.stagedEncryptedImports.delete(stageId);
     }
   }
 }
