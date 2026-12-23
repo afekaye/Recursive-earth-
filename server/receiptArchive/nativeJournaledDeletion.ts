@@ -31,7 +31,7 @@ export class NativeJournaledDeletionError extends Error {
 
 interface ExactIdentity {
   identity_version: 3;
-  type: 'file';
+  type: 'file' | 'directory';
   dev64: string;
   ino64: string;
   size64: string;
@@ -78,7 +78,7 @@ function assertComponent(name: string): void {
 }
 
 function identityOf(entry: NativeReceiptEntryMetadata): ExactIdentity {
-  if (entry.identityVersion !== 3 || entry.type !== 'file' ||
+  if (entry.identityVersion !== 3 || (entry.type !== 'file' && entry.type !== 'directory') ||
       typeof entry.dev64 !== 'bigint' || typeof entry.ino64 !== 'bigint' ||
       typeof entry.size64 !== 'bigint' || typeof entry.mtimeSec64 !== 'bigint' ||
       typeof entry.ctimeSec64 !== 'bigint' ||
@@ -89,7 +89,7 @@ function identityOf(entry: NativeReceiptEntryMetadata): ExactIdentity {
   }
   return {
     identity_version: 3,
-    type: 'file',
+    type: entry.type,
     dev64: entry.dev64.toString(),
     ino64: entry.ino64.toString(),
     size64: entry.size64.toString(),
@@ -116,7 +116,7 @@ function validateIdentity(value: unknown): ExactIdentity {
     throw new NativeJournaledDeletionError('Deletion identity is malformed', 'CORRUPT');
   }
   const item = value as Partial<ExactIdentity>;
-  if (item.identity_version !== 3 || item.type !== 'file' ||
+  if (item.identity_version !== 3 || (item.type !== 'file' && item.type !== 'directory') ||
       parseUnsigned(item.dev64) === null || parseUnsigned(item.ino64) === null ||
       parseUnsigned(item.size64) === null || parseSigned(item.mtime_sec64) === null ||
       parseSigned(item.ctime_sec64) === null || !Number.isInteger(item.mode) ||
@@ -141,11 +141,11 @@ function assertSameStableIdentity(
   expected: ExactIdentity,
   allowRenameCtime: boolean,
 ): void {
-  if (actual.identityVersion !== 3 || actual.type !== 'file' ||
+  if (actual.identityVersion !== 3 || actual.type !== expected.type ||
       actual.dev64 !== BigInt(expected.dev64) || actual.ino64 !== BigInt(expected.ino64) ||
-      actual.size64 !== BigInt(expected.size64) || actual.mode !== expected.mode ||
-      actual.mtimeSec64 !== BigInt(expected.mtime_sec64) ||
-      actual.mtimeNsec !== expected.mtime_nsec ||
+      actual.mode !== expected.mode ||
+      (expected.type === 'file' && (actual.size64 !== BigInt(expected.size64) ||
+        actual.mtimeSec64 !== BigInt(expected.mtime_sec64) || actual.mtimeNsec !== expected.mtime_nsec)) ||
       (allowRenameCtime ? !ctimeAtLeast(actual, expected) :
         actual.ctimeSec64 !== BigInt(expected.ctime_sec64) || actual.ctimeNsec !== expected.ctime_nsec)) {
     throw new NativeJournaledDeletionError('Pinned entry identity no longer matches the durable intent', 'UNCERTAIN');
@@ -323,6 +323,65 @@ export class NativeJournaledDeletion {
     }
   }
 
+  removeDirectory(name: string): string {
+    assertComponent(name);
+    this.acquire();
+    let intentDurable = false;
+    const operationId = crypto.randomUUID();
+    let intent: DeleteIntent | null = null;
+    const tombstoneName = `.re-tombstone-${operationId}`;
+    const intentName = `${INTENT_PREFIX}${operationId}.json`;
+    const receiptName = `${RECEIPT_PREFIX}${operationId}.json`;
+    const stageName = `${STAGE_PREFIX}${operationId}`;
+    try {
+      this.recoverLocked();
+      const entry = this.directory.listEntries().find(item => item.name === name);
+      if (!entry || entry.type !== 'directory') {
+        throw new NativeJournaledDeletionError('Directory deletion target is absent or not a directory', 'UNCERTAIN');
+      }
+      const expected = identityOf(entry);
+      const pinned = this.directory.openChild(name);
+      try {
+        this.directory.assertChildIdentity(name, pinned);
+        pinned.assertIdentity(entry);
+        assertSameStableIdentity(entry, expected, false);
+        const body: DeleteIntentBody = {
+          format_version: FORMAT_VERSION,
+          operation_id: operationId,
+          original_name: name,
+          tombstone_name: tombstoneName,
+          expected,
+        };
+        intent = { ...body, intent_sha256: sha256(encodeCanonical(body)) };
+        writeExclusive(this.directory, stageName, encodeCanonical(intent));
+        this.directory.publish(stageName, intentName, true);
+        this.directory.sync();
+        intentDurable = true;
+        this.onPhase?.('after_intent_durable', operationId);
+        const moved = this.directory.moveDirectoryToTombstone(name, tombstoneName, pinned);
+        if (moved !== 'moved') {
+          throw new NativeJournaledDeletionError(`Pinned directory move did not complete: ${moved}`, 'UNCERTAIN');
+        }
+      } finally { pinned.close(); }
+      this.onPhase?.('after_tombstone_moved', operationId);
+      if (!intent) throw new NativeJournaledDeletionError('Directory deletion intent was not constructed', 'CORRUPT');
+      this.finishDirectoryTombstone(intent);
+      this.onPhase?.('after_tombstone_unlinked', operationId);
+      this.publishReceipt(intent, receiptName);
+      this.onPhase?.('after_receipt_durable', operationId);
+      this.removeIntent(intentName);
+      this.onPhase?.('after_intent_unlinked_before_sync', operationId);
+      this.directory.sync();
+      this.release();
+      return operationId;
+    } catch (error) {
+      if (!intentDurable && this.lockHeld) {
+        try { this.release(); } catch { /* retain original failure */ }
+      }
+      throw error;
+    }
+  }
+
   recover(): void {
     this.acquire();
     try {
@@ -379,6 +438,10 @@ export class NativeJournaledDeletion {
   }
 
   private reconcileIntent(intent: DeleteIntent): void {
+    if (intent.expected.type === 'directory') {
+      this.reconcileDirectoryIntent(intent);
+      return;
+    }
     const tombstone = this.findEntry(intent.tombstone_name);
     if (tombstone) {
       const pinned = this.directory.openRead(intent.tombstone_name);
@@ -418,6 +481,70 @@ export class NativeJournaledDeletion {
         throw new NativeJournaledDeletionError(`Recovered tombstone unlink did not complete: ${outcome}`, 'UNCERTAIN');
       }
     } finally { tombstonePinned.close(); }
+  }
+
+  private reconcileDirectoryIntent(intent: DeleteIntent): void {
+    const tombstone = this.findEntry(intent.tombstone_name);
+    if (tombstone) {
+      if (tombstone.type !== 'directory') {
+        throw new NativeJournaledDeletionError('Directory tombstone was replaced by a non-directory', 'UNCERTAIN');
+      }
+      const pinned = this.directory.openChild(intent.tombstone_name);
+      try {
+        this.directory.assertChildIdentity(intent.tombstone_name, pinned);
+        assertSameStableIdentity(tombstone, intent.expected, true);
+        const outcome = this.directory.rmdirPinnedTombstone(intent.tombstone_name, pinned);
+        if (outcome !== 'removed') {
+          throw new NativeJournaledDeletionError(`Directory tombstone removal did not complete: ${outcome}`, 'UNCERTAIN');
+        }
+      } finally { pinned.close(); }
+      return;
+    }
+
+    const original = this.findEntry(intent.original_name);
+    if (!original || original.type !== 'directory') {
+      throw new NativeJournaledDeletionError('Directory original and tombstone are absent or replaced without a receipt', 'UNCERTAIN');
+    }
+    const pinned = this.directory.openChild(intent.original_name);
+    try {
+      this.directory.assertChildIdentity(intent.original_name, pinned);
+      pinned.assertIdentity(original);
+      assertSameStableIdentity(original, intent.expected, false);
+      const moved = this.directory.moveDirectoryToTombstone(intent.original_name, intent.tombstone_name, pinned);
+      if (moved !== 'moved') {
+        throw new NativeJournaledDeletionError(`Directory recovery move did not complete: ${moved}`, 'UNCERTAIN');
+      }
+    } finally { pinned.close(); }
+
+    const movedEntry = this.findEntry(intent.tombstone_name);
+    if (!movedEntry || movedEntry.type !== 'directory') {
+      throw new NativeJournaledDeletionError('Moved directory tombstone is not visible after native rename', 'UNCERTAIN');
+    }
+    const tombstonePinned = this.directory.openChild(intent.tombstone_name);
+    try {
+      this.directory.assertChildIdentity(intent.tombstone_name, tombstonePinned);
+      assertSameStableIdentity(movedEntry, intent.expected, true);
+      const outcome = this.directory.rmdirPinnedTombstone(intent.tombstone_name, tombstonePinned);
+      if (outcome !== 'removed') {
+        throw new NativeJournaledDeletionError(`Recovered directory tombstone removal did not complete: ${outcome}`, 'UNCERTAIN');
+      }
+    } finally { tombstonePinned.close(); }
+  }
+
+  private finishDirectoryTombstone(intent: DeleteIntent): void {
+    const tombstone = this.findEntry(intent.tombstone_name);
+    if (!tombstone || tombstone.type !== 'directory') {
+      throw new NativeJournaledDeletionError('Durable directory tombstone is missing after move', 'UNCERTAIN');
+    }
+    const pinned = this.directory.openChild(intent.tombstone_name);
+    try {
+      this.directory.assertChildIdentity(intent.tombstone_name, pinned);
+      assertSameStableIdentity(tombstone, intent.expected, true);
+      const outcome = this.directory.rmdirPinnedTombstone(intent.tombstone_name, pinned);
+      if (outcome !== 'removed') {
+        throw new NativeJournaledDeletionError(`Directory tombstone removal did not complete: ${outcome}; non-empty directories are preserved`, 'UNCERTAIN');
+      }
+    } finally { pinned.close(); }
   }
 
   private finishTombstone(intent: DeleteIntent): void {
