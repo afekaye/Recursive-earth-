@@ -246,3 +246,32 @@ test('coordinator v2 recovers a durable staged deletion receipt after restart', 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('coordinators reserve native deletion intent, receipt, stage and tombstone namespaces', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-reserved-native-names-'));
+  fs.writeFileSync(path.join(root, '.re-tombstone-user-owned'), 'preserve');
+  fs.writeFileSync(path.join(root, '.re-delete-intent-user-owned'), 'preserve-intent');
+  const directory = addon.openTrusted(root);
+  try {
+    const entries = directory.listEntries();
+    const tombstone = entries.find(entry => entry.name === '.re-tombstone-user-owned');
+    assert.ok(tombstone);
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    assert.throws(
+      () => coordinator.commitWithRemovals([], [{ name: '.re-tombstone-user-owned', expected: tombstone }]),
+      /removal entry is invalid/,
+    );
+    assert.throws(
+      () => coordinator.commit([{ name: '.re-delete-intent-user-owned', bytes: Buffer.from('replace') }]),
+      /transaction entry is invalid/,
+    );
+    assert.equal(fs.readFileSync(path.join(root, '.re-tombstone-user-owned'), 'utf8'), 'preserve');
+    assert.equal(fs.readFileSync(path.join(root, '.re-delete-intent-user-owned'), 'utf8'), 'preserve-intent');
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false);
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction-v2.json')), false);
+  } finally {
+    directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
