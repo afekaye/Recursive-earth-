@@ -449,6 +449,10 @@ export class NativeOwnerProofLedger {
         !Buffer.isBuffer(effect.bytes) || effect.bytes.length > 128 * 1024 * 1024) {
       throw new Error('owner_proof_local_effect_invalid');
     }
+    const coordinator = this.transactionCoordinator ?? new NativeStoreTransactionCoordinator(this.directory);
+    // Reconcile any earlier effect/receipt journal before deciding whether this
+    // authorization is a new effect or an already-committed retry.
+    coordinator.recover();
     const prefix = this.artifactPrefix(authorizationId);
     const consumedBytes = this.readRecord(`${prefix}.consumed`);
     if (!consumedBytes) throw new Error('owner_proof_not_consumed');
@@ -489,20 +493,38 @@ export class NativeOwnerProofLedger {
       return 'already_recorded';
     }
 
-    const coordinator = this.transactionCoordinator ?? new NativeStoreTransactionCoordinator(this.directory);
-    coordinator.commit([
-      {
-        name: effect.targetName,
-        bytes: effect.bytes,
-        expectedCurrentSha256: effect.expectedCurrentSha256,
-      },
-      {
-        name: receiptName,
-        bytes: receiptBytes,
-        expectedCurrentSha256: null,
-      },
-    ]);
-    return 'recorded';
+    try {
+      coordinator.commit([
+        {
+          name: effect.targetName,
+          bytes: effect.bytes,
+          expectedCurrentSha256: effect.expectedCurrentSha256,
+        },
+        {
+          name: receiptName,
+          bytes: receiptBytes,
+          expectedCurrentSha256: null,
+        },
+      ]);
+      return 'recorded';
+    } catch (error) {
+      const winner = this.readRecord(receiptName);
+      if (winner) {
+        let existing: { authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt };
+        try { existing = JSON.parse(winner.toString('utf8')) as typeof existing; }
+        catch { throw error; }
+        const prior = existing.receipt;
+        if (existing.authorizationId === authorizationId &&
+            existing.payloadSha256 === consumed.payloadSha256 &&
+            prior?.effectId === effect.effectId &&
+            prior.targetIdentity === targetIdentity &&
+            prior.resultDigest === resultDigest &&
+            prior.outcome === 'committed' &&
+            Number.isSafeInteger(prior.completedAtMs) &&
+            prior.completedAtMs >= consumed.consumedAtMs!) return 'already_recorded';
+      }
+      throw error;
+    }
   }
 
   status(authorizationId: string): OwnerProofStatus {
