@@ -364,7 +364,7 @@ test('fresh OS process recovers an empty directory tombstone without deleting no
     assert.equal(retry.status, 74, 'recovery must continue to preserve a non-empty tombstone');
     assert.equal(
       fs.readFileSync(path.join(root, tombstone, 'keep.txt'), 'utf8'),
-      'must survive non-empty directory recovery',
+      'must survive non-empty directory removal',
     );
     fs.unlinkSync(path.join(root, tombstone, 'keep.txt'));
     const completed = run('recover');
