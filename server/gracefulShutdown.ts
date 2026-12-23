@@ -28,20 +28,21 @@ export function registerGracefulShutdown(
     shutdownStarted = true;
     logger.log(`[Recursive Earth] ${signal} received; draining HTTP requests before closing persistence.`);
     server.close((serverError?: Error) => {
-      let closeError: unknown = serverError;
+      if (serverError) {
+        // A failed drain is not proof that no handler can still use persistence.
+        // Keep the store open and fail the process rather than closing beneath live work.
+        logger.error('[Recursive Earth] HTTP drain failed; persistence remains open:', serverError);
+        setExitCode(1);
+        return;
+      }
       try {
         store.close();
       } catch (error) {
-        closeError = closeError
-          ? new AggregateError([closeError, error], 'HTTP drain and store close both failed.')
-          : error;
-      }
-      if (closeError) {
-        logger.error('[Recursive Earth] Graceful shutdown failed:', closeError);
+        logger.error('[Recursive Earth] Native persistence close failed:', error);
         setExitCode(1);
-      } else {
-        logger.log('[Recursive Earth] HTTP requests drained and native persistence capabilities closed.');
+        return;
       }
+      logger.log('[Recursive Earth] HTTP requests drained and native persistence capabilities closed.');
     });
   };
   signals.once('SIGTERM', () => shutdown('SIGTERM'));
