@@ -1886,25 +1886,125 @@ interface AuditArchiveChunkPayload {
   entries: AuditLogEntry[];
 }
 
-function readAuditArchiveIndex(indexPath: string): AuditArchiveIndex | null {
-  if (!fs.existsSync(indexPath)) return null;
-  const raw = fs.readFileSync(indexPath, 'utf-8');
-  const parsed = JSON.parse(raw) as Partial<AuditArchiveIndex>;
-  if (
-    !parsed ||
-    parsed.format !== AUDIT_ARCHIVE_FORMAT ||
-    !Array.isArray(parsed.chunks)
-  ) {
+function isArchiveRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isArchiveTimestamp(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 64 &&
+    Number.isFinite(Date.parse(value));
+}
+
+function validateAuditArchiveEntry(value: unknown, index: number): AuditLogEntry {
+  if (!isArchiveRecord(value) ||
+      typeof value.id !== 'string' || value.id.length === 0 || value.id.length > 256 ||
+      !(value.actor_id === null || typeof value.actor_id === 'string') ||
+      typeof value.actor_email !== 'string' ||
+      typeof value.event_type !== 'string' ||
+      !(['info', 'warning', 'critical'] as unknown[]).includes(value.severity) ||
+      typeof value.resource_type !== 'string' ||
+      !(value.resource_id === null || typeof value.resource_id === 'string') ||
+      !(['allowed', 'denied', 'recorded'] as unknown[]).includes(value.outcome) ||
+      typeof value.details !== 'string' ||
+      !isArchiveTimestamp(value.created_at)) {
+    throw new Error(\`Audit archive entry \${index} failed structural validation.\`);
+  }
+  return value as unknown as AuditLogEntry;
+}
+
+function validateAuditArchiveEntries(value: unknown): AuditLogEntry[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > 100000) {
+    throw new Error('Audit archive entries array has an invalid bounded length.');
+  }
+  return value.map((entry, index) => validateAuditArchiveEntry(entry, index));
+}
+
+function parseAuditArchiveIndexValue(value: unknown): AuditArchiveIndex {
+  if (!isArchiveRecord(value) ||
+      value.format !== AUDIT_ARCHIVE_FORMAT ||
+      !isArchiveTimestamp(value.updated_at) ||
+      !Number.isSafeInteger(value.total_archived_entries) ||
+      (value.total_archived_entries as number) < 0 ||
+      !Array.isArray(value.chunks) ||
+      value.chunks.length > 10000) {
     throw new Error('Audit archive index failed structural validation.');
+  }
+
+  const ids = new Set<string>();
+  const filenames = new Set<string>();
+  let total = 0;
+  const chunks: AuditArchiveChunkMeta[] = [];
+  for (const [index, candidate] of value.chunks.entries()) {
+    if (!isArchiveRecord(candidate)) {
+      throw new Error(\`Audit archive chunk metadata \${index} is not an object.\`);
+    }
+    const meta = candidate;
+    if (typeof meta.chunk_id !== 'string' ||
+        !/^audit_chunk_[A-Za-z0-9_-]{1,112}$/.test(meta.chunk_id) ||
+        typeof meta.filename !== 'string' ||
+        meta.filename !== \`\${meta.chunk_id}.json\` ||
+        path.basename(meta.filename) !== meta.filename ||
+        !isArchiveTimestamp(meta.created_at) ||
+        !Number.isSafeInteger(meta.entry_count) ||
+        (meta.entry_count as number) <= 0 ||
+        (meta.entry_count as number) > 100000 ||
+        typeof meta.sha256 !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(meta.sha256) ||
+        !isArchiveTimestamp(meta.oldest_created_at) ||
+        !isArchiveTimestamp(meta.newest_created_at) ||
+        Date.parse(meta.oldest_created_at) > Date.parse(meta.newest_created_at)) {
+      throw new Error(\`Audit archive chunk metadata \${index} failed structural validation.\`);
+    }
+    if (ids.has(meta.chunk_id) || filenames.has(meta.filename)) {
+      throw new Error('Audit archive index contains duplicate chunk identifiers or filenames.');
+    }
+    ids.add(meta.chunk_id);
+    filenames.add(meta.filename);
+    total += meta.entry_count as number;
+    if (!Number.isSafeInteger(total)) {
+      throw new Error('Audit archive aggregate entry count exceeds the safe integer range.');
+    }
+    chunks.push(meta as unknown as AuditArchiveChunkMeta);
+  }
+
+  if (total !== value.total_archived_entries) {
+    throw new Error('Audit archive aggregate entry count does not match its chunk metadata.');
   }
   return {
     format: AUDIT_ARCHIVE_FORMAT,
-    updated_at: String(parsed.updated_at || new Date().toISOString()),
-    total_archived_entries: Number(parsed.total_archived_entries || 0),
-    chunks: parsed.chunks,
+    updated_at: value.updated_at,
+    total_archived_entries: value.total_archived_entries as number,
+    chunks,
   };
 }
 
+function parseAuditArchiveChunkBytes(raw: Buffer, meta: AuditArchiveChunkMeta): AuditLogEntry[] {
+  const value = JSON.parse(raw.toString('utf8')) as unknown;
+  if (!isArchiveRecord(value) ||
+      value.chunk_id !== meta.chunk_id ||
+      value.created_at !== meta.created_at ||
+      !Number.isSafeInteger(value.entry_count) ||
+      value.entry_count !== meta.entry_count) {
+    throw new Error(\`Audit archive chunk \${meta.filename} metadata does not match its index entry.\`);
+  }
+  const entries = validateAuditArchiveEntries(value.entries);
+  if (entries.length !== meta.entry_count) {
+    throw new Error(\`Audit archive chunk \${meta.filename} entry count does not match its payload.\`);
+  }
+  const timestamps = entries.map(entry => Date.parse(entry.created_at));
+  const oldest = Math.min(...timestamps);
+  const newest = Math.max(...timestamps);
+  if (oldest !== Date.parse(meta.oldest_created_at) ||
+      newest !== Date.parse(meta.newest_created_at)) {
+    throw new Error(\`Audit archive chunk \${meta.filename} timestamp bounds do not match its entries.\`);
+  }
+  return entries;
+}
+
+function readAuditArchiveIndex(indexPath: string): AuditArchiveIndex | null {
+  if (!fs.existsSync(indexPath)) return null;
+  return parseAuditArchiveIndexBytes(fs.readFileSync(indexPath));
+}
 function readNativeAuditFile(
   directory: NativeReceiptDirectoryCapability,
   name: string,
@@ -1937,16 +2037,7 @@ function readNativeAuditFile(
 }
 
 function parseAuditArchiveIndexBytes(raw: Buffer): AuditArchiveIndex {
-  const parsed = JSON.parse(raw.toString('utf8')) as Partial<AuditArchiveIndex>;
-  if (!parsed || parsed.format !== AUDIT_ARCHIVE_FORMAT || !Array.isArray(parsed.chunks)) {
-    throw new Error('Audit archive index failed structural validation.');
-  }
-  return {
-    format: AUDIT_ARCHIVE_FORMAT,
-    updated_at: String(parsed.updated_at || new Date().toISOString()),
-    total_archived_entries: Number(parsed.total_archived_entries || 0),
-    chunks: parsed.chunks,
-  };
+  return parseAuditArchiveIndexValue(JSON.parse(raw.toString('utf8')) as unknown);
 }
 
 function prepareNativeAuditOverflowArtifacts(
@@ -1988,14 +2079,14 @@ function prepareNativeAuditOverflowArtifacts(
       if (!raw) throw new Error(`Unindexed audit chunk ${entry.name} disappeared during reconciliation.`);
       const payload = JSON.parse(raw.toString('utf8')) as Partial<AuditArchiveChunkPayload>;
       const chunkId = entry.name.slice(0, -'.json'.length);
-      if (payload.chunk_id !== chunkId || !Array.isArray(payload.entries) ||
-          payload.entry_count !== payload.entries.length || typeof payload.created_at !== 'string') {
+      if (payload.chunk_id !== chunkId || !isArchiveTimestamp(payload.created_at)) {
         throw new Error(`Unindexed audit chunk ${entry.name} failed payload validation.`);
       }
-      const timestamps = payload.entries
-        .map(item => item?.created_at)
-        .filter((value): value is string => typeof value === 'string' && value.length > 0)
-        .sort();
+      const validatedEntries = validateAuditArchiveEntries(payload.entries);
+      if (payload.entry_count !== validatedEntries.length) {
+        throw new Error(`Unindexed audit chunk ${entry.name} entry count mismatch.`);
+      }
+      const timestamps = validatedEntries.map(item => item.created_at).sort();
       chunks.push({
         chunk_id: chunkId,
         filename: entry.name,
@@ -2019,13 +2110,8 @@ function prepareNativeAuditOverflowArtifacts(
       if (!raw || sha256Hex(raw) !== meta.sha256) {
         throw new Error(`Indexed audit chunk ${meta.filename} is missing or failed digest verification.`);
       }
-      const parsed = JSON.parse(raw.toString('utf8')) as Partial<AuditArchiveChunkPayload>;
-      if (!Array.isArray(parsed.entries)) {
-        throw new Error(`Indexed audit chunk ${meta.filename} has no valid entries array.`);
-      }
-      for (const item of parsed.entries) {
-        if (item && typeof item.id === 'string') knownIds.add(item.id);
-      }
+      const validatedEntries = parseAuditArchiveChunkBytes(raw, meta);
+      for (const item of validatedEntries) knownIds.add(item.id);
     }
 
     const dedupedBatch: AuditLogEntry[] = [];
@@ -2332,12 +2418,8 @@ export function readArchivedAuditEntries(
           errors.push(`SHA-256 verification failed for audit archive chunk ${safeName}.`);
           continue;
         }
-        const payload = JSON.parse(chunkBytes.toString('utf8')) as AuditArchiveChunkPayload;
-        if (!Array.isArray(payload.entries)) {
-          errors.push(`Audit archive chunk ${safeName} has no entries array.`);
-          continue;
-        }
-        for (const item of payload.entries) {
+        const validatedEntries = parseAuditArchiveChunkBytes(chunkBytes, meta);
+        for (const item of validatedEntries) {
           entries.push(item);
           if (entries.length >= limit) break;
         }
@@ -2349,17 +2431,15 @@ export function readArchivedAuditEntries(
         errors.push(`Missing audit archive chunk ${safeName}.`);
         continue;
       }
-      const actualSha = hashFileSha256Sync(chunkPath);
-      if (actualSha !== meta.sha256) {
+      const chunkBytes = fs.readFileSync(chunkPath);
+      if (sha256Hex(chunkBytes) !== meta.sha256) {
         errors.push(`SHA-256 verification failed for audit archive chunk ${safeName}.`);
         continue;
       }
-      const payload = JSON.parse(fs.readFileSync(chunkPath, 'utf-8')) as AuditArchiveChunkPayload;
-      if (Array.isArray(payload.entries)) {
-        for (const item of payload.entries) {
-          entries.push(item);
-          if (entries.length >= limit) break;
-        }
+      const validatedEntries = parseAuditArchiveChunkBytes(chunkBytes, meta);
+      for (const item of validatedEntries) {
+        entries.push(item);
+        if (entries.length >= limit) break;
       }
     }
   } catch (err) {
