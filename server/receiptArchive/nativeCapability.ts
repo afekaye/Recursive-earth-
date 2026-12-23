@@ -27,6 +27,8 @@ export interface NativeReceiptFileCapability {
   closeAsync(): Promise<void>;
 }
 
+export type NativePinnedRemovalOutcome = 'removed' | 'stale' | 'absent' | 'uncertain';
+
 export interface NativeReceiptDirectoryCapability {
   assertPrivate(): void;
   lockExclusive(): void;
@@ -49,8 +51,8 @@ export interface NativeReceiptDirectoryCapability {
   publishFileBetween(sourceName: string, pinnedFile: NativeReceiptFileCapability, targetDirectory: NativeReceiptDirectoryCapability, targetName: string, noReplace?: boolean): void;
   unlink(name: string): void;
   rmdir(name: string): void;
-  unlinkPinned(name: string, pinnedFile: NativeReceiptFileCapability): void;
-  rmdirPinned(name: string, pinnedDirectory: NativeReceiptDirectoryCapability): void;
+  unlinkPinned(name: string, pinnedFile: NativeReceiptFileCapability): NativePinnedRemovalOutcome;
+  rmdirPinned(name: string, pinnedDirectory: NativeReceiptDirectoryCapability): NativePinnedRemovalOutcome;
   list(): string[];
   sync(): void;
   close(): void;
