@@ -1095,8 +1095,6 @@ static int pinned_unlink_named_tombstone(re_dir *parent, const char *tombstone_n
   return rc;
 }
 
-/* replaced pinned tombstone body */
-
 int re_dir_move_pinned_to_tombstone(re_dir *dir, const char *name,
     const char *tombstone_name, re_file *identity_file, re_pinned_move_outcome *outcome) {
   return pinned_move_to_named_tombstone(dir, name, tombstone_name, 0, identity_file, NULL, outcome);
