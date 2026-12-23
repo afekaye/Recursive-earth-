@@ -13,9 +13,13 @@ permissions:
 jobs:
   postgres-migration:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres-version: [16, 17]
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres-version }}
         env:
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: recursive_earth_test
@@ -34,6 +38,8 @@ jobs:
       PGDATABASE: recursive_earth_test
     steps:
       - uses: actions/checkout@v4
+      - name: Report PostgreSQL qualification version
+        run: psql --version
       - name: Install PostgreSQL client
         run: |
           sudo apt-get update
