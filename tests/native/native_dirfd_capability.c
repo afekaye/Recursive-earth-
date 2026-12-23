@@ -907,11 +907,11 @@ static int pinned_remove(re_dir *parent, const char *name, int directory,
             } else {
               const char replacement[] = "replacement-after-rename";
               ssize_t count = write(replacement_fd, replacement, sizeof(replacement) - 1);
+              *outcome = RE_PINNED_REMOVED; /* Sentinel: continue into moved-inode verification. */
               if (count != (ssize_t)(sizeof(replacement) - 1) || fsync(replacement_fd) != 0) {
                 *outcome = RE_PINNED_UNCERTAIN;
               }
               if (close(replacement_fd) != 0) *outcome = RE_PINNED_UNCERTAIN;
-              if (*outcome != RE_PINNED_UNCERTAIN) *outcome = RE_PINNED_REMOVED; /* Continue into moved-inode verification. */
             }
           }
         }
