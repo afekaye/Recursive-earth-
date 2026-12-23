@@ -7,6 +7,7 @@ import {
   archiveOverflowAuditEntries,
   readArchivedAuditEntries,
   sha256Hex,
+  MAX_BACKUP_PLAINTEXT_BYTES,
 } from '../server/backupManager.ts';
 import type { AuditLogEntry } from '../src/types/recursiveEarth.ts';
 
@@ -171,6 +172,36 @@ test('audit archive chunk rejects duplicate entry identifiers even when its dige
     const result = readArchivedAuditEntries(fixture.root);
     assert.deepEqual(result.entries, []);
     assert.ok(result.errors.some(error => error.includes('duplicate entry identifiers')));
+    assert.equal(snapshotDirectory(fixture.root), before);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('pathname compatibility reader rejects symlinked archive chunks', () => {
+  const fixture = createArchive();
+  try {
+    const realPath = fixture.chunkPath + '.real';
+    fs.renameSync(fixture.chunkPath, realPath);
+    fs.symlinkSync(realPath, fixture.chunkPath);
+    const before = snapshotDirectory(fixture.root);
+    const result = readArchivedAuditEntries(fixture.root);
+    assert.deepEqual(result.entries, []);
+    assert.ok(result.errors.length > 0);
+    assert.equal(snapshotDirectory(fixture.root), before);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('pathname compatibility reader rejects oversized archive chunks before reading bytes', () => {
+  const fixture = createArchive();
+  try {
+    fs.truncateSync(fixture.chunkPath, MAX_BACKUP_PLAINTEXT_BYTES + 1);
+    const before = snapshotDirectory(fixture.root);
+    const result = readArchivedAuditEntries(fixture.root);
+    assert.deepEqual(result.entries, []);
+    assert.ok(result.errors.some(error => error.includes('bounded read limit')));
     assert.equal(snapshotDirectory(fixture.root), before);
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
