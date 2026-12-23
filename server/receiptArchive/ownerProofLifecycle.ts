@@ -394,7 +394,34 @@ export class NativeOwnerProofLedger {
       throw new Error('owner_proof_consumption_corrupt');
     }
     const record = encode({ authorizationId, payloadSha256: consumed.payloadSha256, receipt });
-    return this.writeImmutable(`${prefix}.receipt`, record) ? 'recorded' : 'already_recorded';
+    const created = this.writeImmutable(`${prefix}.receipt`, record, (existingBytes) => {
+      let existing: {
+        authorizationId?: string;
+        payloadSha256?: string;
+        receipt?: OwnerProofEffectReceipt;
+      };
+      try {
+        existing = JSON.parse(existingBytes.toString('utf8')) as typeof existing;
+      } catch {
+        throw new Error('owner_proof_effect_receipt_corrupt');
+      }
+      const prior = existing.receipt;
+      if (existing.authorizationId !== authorizationId ||
+          existing.payloadSha256 !== consumed.payloadSha256 ||
+          !prior ||
+          prior.effectId !== receipt.effectId ||
+          prior.targetIdentity !== receipt.targetIdentity ||
+          prior.resultDigest !== receipt.resultDigest ||
+          prior.outcome !== receipt.outcome ||
+          !Number.isSafeInteger(prior.completedAtMs) ||
+          prior.completedAtMs < consumed.consumedAtMs!) {
+        throw new Error('owner_proof_effect_receipt_conflict');
+      }
+      // Preserve the first durable completion timestamp. A retry may observe
+      // the same committed effect later; it must not rewrite its receipt.
+      return true;
+    });
+    return created ? 'recorded' : 'already_recorded';
   }
 
   status(authorizationId: string): OwnerProofStatus {
