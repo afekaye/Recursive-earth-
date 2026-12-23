@@ -111,3 +111,51 @@ test('Owner proof expiry is checked again at consume time', async () => {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('Owner proof issue retry survives clock changes and signing-key rotation; consume retry is idempotent', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-rotation-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  let now = 1_900_000_000_000;
+  try {
+    const oldLedger = new NativeOwnerProofLedger(directory, signer, () => now);
+    const auth = authorization({
+      authorizationId: 'authz-key-rotation',
+      nonce: 'nonce-key-rotation',
+      expiresAtMs: now + 30_000,
+    });
+    const original = await oldLedger.reserveAndIssue(auth, 4);
+
+    const nextKeyPair = generateKeyPairSync('ed25519');
+    const rotatingSigner: OwnerProofSigner = {
+      keyId: 'owner-test-key-v2',
+      sign: (payload) => sign(null, payload, nextKeyPair.privateKey),
+      verify: (payload, signature, keyId) => {
+        if (keyId === 'owner-test-key-v1') {
+          return verify(null, payload, keyPair.publicKey, signature);
+        }
+        if (keyId === 'owner-test-key-v2') {
+          return verify(null, payload, nextKeyPair.publicKey, signature);
+        }
+        return false;
+      },
+    };
+
+    now += 10;
+    const rotatedLedger = new NativeOwnerProofLedger(directory, rotatingSigner, () => now);
+    const retried = await rotatedLedger.reserveAndIssue(auth, 4);
+    assert.equal(retried.keyId, 'owner-test-key-v1',
+      'an immutable proof issued under the prior key must remain retrievable while its key is retained for verification');
+    assert.equal(retried.signatureBase64, original.signatureBase64);
+
+    assert.equal(await rotatedLedger.consume(retried, auth), 'consumed');
+    now += 25;
+    assert.equal(await rotatedLedger.consume(retried, auth), 'already_consumed',
+      'a later retry must recognize the existing consume marker even when consumedAtMs differs');
+    assert.equal(rotatedLedger.status(auth.authorizationId).state, 'pending_unknown');
+  } finally {
+    try { directory.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
