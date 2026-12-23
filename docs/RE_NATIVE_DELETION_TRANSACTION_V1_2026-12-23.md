@@ -149,3 +149,17 @@ This is a deployment blocker for any bridge source that calls the missing identi
 - No RE-AUTH-003 atomic effect/receipt integration is implemented here.
 - No Supabase deployment or migration has occurred.
 - No existing PR head or history has been changed.
+
+
+### Supabase source-to-live reconciliation (read-only verification)
+
+The exact PR #295 source head `c927561f55610f3c4a0e34af9fcc8667be1d7e34` contains `supabase/migrations/20261213020000_resolve_recursive_earth_sync_identity.sql`. That migration:
+- preflights `public.identities(id uuid NOT NULL, external_auth_id uuid, status text NOT NULL)`;
+- requires a valid, non-partial, single-column unique index on `identities.external_auth_id`;
+- creates `public.resolve_recursive_earth_sync_identity(uuid) RETURNS uuid` as `STABLE SECURITY DEFINER` with an empty search_path;
+- returns the internal `identities.id` only for an active row;
+- revokes execution from PUBLIC, anon and authenticated and grants it only to service_role.
+
+The live migration inventory has seven entries through `20261206131355`; it does not contain `20261213020000`. A catalog search across schemas returned no function named `resolve_recursive_earth_sync_identity`. Live `public.identities` has the expected id/external_auth_id/status columns, but the exact unique-index predicate/validity and migration preflight still need separate verification before any migration is authorized. The live RPC grants for owner check, snapshot read and snapshot commit were inspected; the owner check is SECURITY DEFINER and authenticated-only, while snapshot read/commit are SECURITY INVOKER and service_role-only. No resolver deployment or SQL change was performed.
+
+**Deployment gate:** PR #295's code expects the resolver RPC, but the deployed v2 Edge Function does not call it. A deployment of the PR #295 bridge code before applying the separately reviewed resolver migration will fail closed with HTTP 503 for commits. Applying that migration is a separate production schema change and is not authorized by this task.
