@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   atomicWriteFile,
   archiveOverflowAuditEntries,
+  archiveDisplacedCheckpointRecords,
   createBackupBundle,
   MAX_BACKUP_PLAINTEXT_BYTES,
   readVerifiedBackupState,
@@ -4296,6 +4297,53 @@ test('native audit archive chunk and index recover as one coordinator transactio
     const summary = readAuditArchiveSummary(root, 0, null, 500, recoveryDirectory);
     assert.equal(summary.archived_entries_total, 1);
     assert.equal(recoveryDirectory.list().includes('re-store-transaction.json'), false);
+  } finally {
+    recoveryDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('native displaced-checkpoint archive and manifest recover as one coordinator transaction', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-displaced-pair-'));
+  fs.chmodSync(root, 0o700);
+  const addon = loadNativeReceiptDescriptorAddon();
+  const firstDirectory = addon.openTrusted(root);
+  const params = {
+    checkpointId: 'checkpoint-native-1',
+    ecosystemFace: 'positive' as const,
+    actorEmail: 'owner@test.invalid',
+    displacedDescendants: [],
+    preservedUcreRecords: [],
+    preservedCreationOverrides: {},
+    preservedRecoinWallets: [],
+    conflictReport: {} as never,
+  };
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(firstDirectory, phase => {
+      if (phase === 'after_target_published') throw new Error('simulated displaced archive pair crash');
+    });
+    const first = archiveDisplacedCheckpointRecords(root, params, firstDirectory, coordinator);
+    assert.equal(first.ok, false);
+    assert.ok(first.error?.includes('simulated displaced archive pair crash'));
+    assert.equal(firstDirectory.list().filter(name => /^dcp_.*\.json\.gz$/.test(name)).length, 1);
+    assert.equal(firstDirectory.list().some(name => name.endsWith('.manifest.json')), false);
+  } finally {
+    firstDirectory.close();
+  }
+
+  const recoveryDirectory = addon.openTrusted(root);
+  try {
+    new NativeStoreTransactionCoordinator(recoveryDirectory).recover();
+    const names = recoveryDirectory.list();
+    const archives = names.filter(name => /^dcp_.*\.json\.gz$/.test(name));
+    const manifests = names.filter(name => name.endsWith('.manifest.json'));
+    assert.equal(archives.length, 1);
+    assert.equal(manifests.length, 1);
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, manifests[0]), 'utf8'));
+    assert.equal(manifest.archive_filename, archives[0]);
+    assert.equal(sha256Hex(fs.readFileSync(path.join(root, archives[0]))), manifest.archive_sha256);
+    assert.equal(names.includes('re-store-transaction.json'), false);
   } finally {
     recoveryDirectory.close();
     fs.rmSync(root, { recursive: true, force: true });
