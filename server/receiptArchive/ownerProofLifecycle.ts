@@ -423,6 +423,7 @@ export class NativeOwnerProofLedger {
     acknowledgedBytes: number,
   ): 'recorded' | 'already_recorded' {
     if (!Number.isSafeInteger(acknowledgedBytes) || acknowledgedBytes < 1 ||
+        acknowledgedBytes > 128 * 1024 * 1024 ||
         authorization.authorizationId !== authorizationId) {
       throw new Error('owner_proof_delivery_acknowledgement_invalid');
     }
@@ -451,14 +452,37 @@ export class NativeOwnerProofLedger {
         !Number.isSafeInteger(consumed.consumedAtMs)) {
       throw new Error('owner_proof_consumption_corrupt');
     }
-    return this.recordEffectReceipt(authorizationId, {
-      effectId: authorizationId,
-      targetIdentity: `project-archive:${payload.archiveId}`,
+    const acknowledgement = encode({
+      authorizationId,
+      payloadSha256: reserved.payloadSha256,
+      archiveId: payload.archiveId,
       resultDigest: payload.manifestSha256,
-      completedAtMs: Math.max(this.now(), consumed.consumedAtMs as number),
       acknowledgedBytes,
-      outcome: 'committed',
+      acknowledgedAtMs: Math.max(this.now(), consumed.consumedAtMs as number),
     });
+    const created = this.writeImmutable(`${prefix}.client-ack`, acknowledgement, (existingBytes) => {
+      let existing: {
+        authorizationId?: string;
+        payloadSha256?: string;
+        archiveId?: string;
+        resultDigest?: string;
+        acknowledgedBytes?: number;
+        acknowledgedAtMs?: number;
+      };
+      try { existing = JSON.parse(existingBytes.toString('utf8')) as typeof existing; }
+      catch { throw new Error('owner_proof_delivery_acknowledgement_corrupt'); }
+      if (existing.authorizationId !== authorizationId ||
+          existing.payloadSha256 !== reserved.payloadSha256 ||
+          existing.archiveId !== payload.archiveId ||
+          existing.resultDigest !== payload.manifestSha256 ||
+          existing.acknowledgedBytes !== acknowledgedBytes ||
+          !Number.isSafeInteger(existing.acknowledgedAtMs) ||
+          (existing.acknowledgedAtMs as number) < (consumed.consumedAtMs as number)) {
+        throw new Error('owner_proof_delivery_acknowledgement_conflict');
+      }
+      return true;
+    });
+    return created ? 'recorded' : 'already_recorded';
   }
 
   recordEffectReceipt(
@@ -649,6 +673,31 @@ export class NativeOwnerProofLedger {
       };
       if (consumed.payloadSha256 !== reserved.payloadSha256 || !Number.isSafeInteger(consumed.consumedAtMs)) {
         return { state: 'corrupt' };
+      }
+      if (reserved.payload.operation === 'project_archive_download') {
+        // A legacy response-finish receipt is not a client acknowledgement.
+        // Only the separate digest-bound client-ack record can complete this
+        // operation, so pre-upgrade finish receipts remain pending_unknown.
+        const acknowledgementBytes = this.readRecord(`${prefix}.client-ack`);
+        if (!acknowledgementBytes) return { state: 'pending_unknown' };
+        const acknowledgement = JSON.parse(acknowledgementBytes.toString('utf8')) as {
+          authorizationId?: string;
+          payloadSha256?: string;
+          archiveId?: string;
+          resultDigest?: string;
+          acknowledgedBytes?: number;
+          acknowledgedAtMs?: number;
+        };
+        if (acknowledgement.authorizationId !== authorizationId ||
+            acknowledgement.payloadSha256 !== reserved.payloadSha256 ||
+            acknowledgement.archiveId !== reserved.payload.archiveId ||
+            acknowledgement.resultDigest !== reserved.payload.manifestSha256 ||
+            !Number.isSafeInteger(acknowledgement.acknowledgedBytes) ||
+            (acknowledgement.acknowledgedBytes as number) < 1 ||
+            (acknowledgement.acknowledgedBytes as number) > 128 * 1024 * 1024 ||
+            !Number.isSafeInteger(acknowledgement.acknowledgedAtMs) ||
+            (acknowledgement.acknowledgedAtMs as number) < (consumed.consumedAtMs as number)) return { state: 'corrupt' };
+        return { state: 'completed' };
       }
       const receiptBytes = this.readRecord(`${prefix}.receipt`);
       if (!receiptBytes) return { state: 'pending_unknown' };
