@@ -31,6 +31,16 @@
 
 enum cap_state { CAP_OPEN = 1, CAP_CLOSING = 2, CAP_CLOSED = 3 };
 
+#ifdef RE_TESTING
+/* Deterministic process-crash hooks. Never compiled into production builds. */
+static void re_test_crash_at(const char *boundary) {
+  const char *requested = getenv("RE_NATIVE_CRASH_AT");
+  if (requested && boundary && strcmp(requested, boundary) == 0) _exit(197);
+}
+#else
+#define re_test_crash_at(boundary) ((void)0)
+#endif
+
 struct re_dir {
   pthread_mutex_t mutex;
   pthread_cond_t changed;
@@ -1018,8 +1028,10 @@ static int pinned_move_to_named_tombstone(re_dir *parent, const char *name,
                      tombstone_name, RENAME_NOREPLACE) != 0) {
     rc = (errno == ENOSYS || errno == EPERM || errno == EINVAL) ? ENOTSUP : errno;
   } else {
+    re_test_crash_at("after_tombstone_rename_before_parent_fsync");
     int sync_rc;
     do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
+    re_test_crash_at("after_tombstone_rename_after_parent_fsync");
     struct stat moved;
     if (fstatat(parent_fd, tombstone_name, &moved, AT_SYMLINK_NOFOLLOW) != 0 ||
         !same_inode_type(&pinned, &moved, directory)) {
@@ -1069,8 +1081,10 @@ static int pinned_unlink_named_tombstone(re_dir *parent, const char *tombstone_n
     else *outcome = RE_PINNED_UNCERTAIN;
     rc = 0;
   } else {
+    re_test_crash_at("after_tombstone_unlink_before_parent_fsync");
     int sync_rc;
     do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
+    re_test_crash_at("after_tombstone_unlink_after_parent_fsync");
     *outcome = sync_rc == 0 ? RE_PINNED_REMOVED : RE_PINNED_UNCERTAIN;
     rc = 0;
   }
