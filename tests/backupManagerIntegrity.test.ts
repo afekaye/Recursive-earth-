@@ -10,6 +10,8 @@ import {
   createBackupBundle,
   MAX_BACKUP_PLAINTEXT_BYTES,
   readVerifiedBackupState,
+  readArchivedAuditEntries,
+  readAuditArchiveSummary,
   reconcileAtomicWrite,
   sha256Hex,
   verifyBackupRestorability,
@@ -4247,5 +4249,53 @@ test('native backup archive and manifest recover as one shared-coordinator trans
   } finally {
     recoveryDirectory.close();
     fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+test('native audit archive chunk and index recover as one coordinator transaction', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-audit-pair-'));
+  fs.chmodSync(root, 0o700);
+  const addon = loadNativeReceiptDescriptorAddon();
+  const firstDirectory = addon.openTrusted(root);
+  const entries = [{
+    id: 'native-audit-entry-1',
+    actor_id: 'owner-1',
+    actor_email: 'owner@test.invalid',
+    event_type: 'NATIVE_AUDIT_TRANSACTION',
+    severity: 'info',
+    resource_type: 'test',
+    resource_id: null,
+    outcome: 'recorded',
+    details: 'native archive chunk and index transaction',
+    created_at: '2026-12-23T00:00:00.000Z',
+  }] as never;
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(firstDirectory, phase => {
+      if (phase === 'after_target_published') throw new Error('simulated audit pair crash after chunk publication');
+    });
+    const first = archiveOverflowAuditEntries(root, entries, firstDirectory, coordinator);
+    assert.equal(first.ok, false);
+    assert.ok(first.error?.includes('simulated audit pair crash'));
+    assert.equal(firstDirectory.list().filter(name => /^audit_chunk_.*\\.json$/.test(name)).length, 1);
+    assert.equal(firstDirectory.list().includes('audit-index.json'), false);
+  } finally {
+    firstDirectory.close();
+  }
+
+  const recoveryDirectory = addon.openTrusted(root);
+  try {
+    const recoveryCoordinator = new NativeStoreTransactionCoordinator(recoveryDirectory);
+    recoveryCoordinator.recover();
+    const readback = readArchivedAuditEntries(root, 20, recoveryDirectory);
+    assert.deepEqual(readback.errors, []);
+    assert.equal(readback.entries.length, 1);
+    assert.equal(readback.entries[0].id, 'native-audit-entry-1');
+    const summary = readAuditArchiveSummary(root, 0, null, 500, recoveryDirectory);
+    assert.equal(summary.archived_entries_total, 1);
+    assert.equal(recoveryDirectory.list().includes('re-store-transaction.json'), false);
+  } finally {
+    recoveryDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
