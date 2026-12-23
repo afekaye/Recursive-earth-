@@ -4303,3 +4303,55 @@ test('native audit archive chunk and index recover as one coordinator transactio
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('native displaced checkpoint archive and manifest publish as one recoverable transaction', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-displaced-pair-'));
+  fs.chmodSync(root, 0o700);
+  const addon = loadNativeReceiptDescriptorAddon();
+  const firstDirectory = addon.openTrusted(root);
+  const params = {
+    checkpointId: 'checkpoint-transaction-fixture',
+    ecosystemFace: 'positive' as const,
+    actorEmail: 'owner@test.invalid',
+    displacedDescendants: [],
+    preservedUcreRecords: [],
+    preservedCreationOverrides: {},
+    preservedRecoinWallets: [],
+    conflictReport: {} as never,
+  };
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(firstDirectory, phase => {
+      if (phase === 'after_target_published') throw new Error('simulated displaced archive pair crash');
+    });
+    const first = archiveDisplacedCheckpointRecords(root, { ...params, nativeDirectory: firstDirectory, nativeTransactions: coordinator });
+    assert.equal(first.ok, false);
+    assert.ok(first.error?.includes('simulated displaced archive pair crash'));
+    assert.equal(firstDirectory.list().filter(name => /^dcp_.*\.json\.gz$/.test(name)).length, 1);
+    assert.equal(firstDirectory.list().filter(name => /^dcp_.*\.manifest\.json$/.test(name)).length, 0);
+  } finally {
+    firstDirectory.close();
+  }
+
+  const recoveryDirectory = addon.openTrusted(root);
+  try {
+    const recoveryCoordinator = new NativeStoreTransactionCoordinator(recoveryDirectory);
+    recoveryCoordinator.recover();
+    const names = recoveryDirectory.list();
+    const archiveName = names.find(name => /^dcp_.*\.json\.gz$/.test(name));
+    const manifestName = names.find(name => /^dcp_.*\.manifest\.json$/.test(name));
+    assert.ok(archiveName);
+    assert.ok(manifestName);
+    const archiveBytes = readNativeBackupFile(recoveryDirectory, archiveName!, MAX_BACKUP_COMPRESSED_BYTES);
+    const manifestBytes = readNativeBackupFile(recoveryDirectory, manifestName!, 1024 * 1024);
+    const manifest = JSON.parse(manifestBytes.toString('utf8'));
+    assert.equal(sha256Hex(archiveBytes), manifest.archive_sha256);
+    const payload = JSON.parse(zlib.gunzipSync(archiveBytes, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES }).toString('utf8'));
+    assert.equal(payload.checkpoint_id, params.checkpointId);
+    assert.equal(payload.displaced_descendants.length, 0);
+    assert.equal(names.includes('re-store-transaction.json'), false);
+  } finally {
+    recoveryDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
