@@ -334,6 +334,11 @@ test('project archive proof remains pending_unknown until authenticated client d
       'already_recorded',
       'the same digest-bound client acknowledgement is idempotent',
     );
+    assert.throws(
+      () => ledger.recordClientDeliveryAcknowledgement(auth.authorizationId, auth, 4097),
+      /owner_proof_effect_receipt_conflict/,
+      'a duplicate acknowledgement cannot alter the recorded byte count',
+    );
   } finally {
     directory.close();
     fs.rmSync(root, { recursive: true, force: true });
