@@ -241,7 +241,9 @@ async function withNativeReadLease(root, work, options = {}) {
       await publishBytes(lease, 'owner.json', Buffer.from(JSON.stringify({
         version: 1, token: randomUUID(), pid: process.pid,
         bootId: identity.bootId, startTicks: identity.startTicks
-      })), true, undefined, 'reader_lease_owner');
+      })), true, async stage => {
+        if (stage === 'after_reader_lease_owner_write') await options.afterLeaseOwnerStagedWrite?.(leaseName);
+      }, 'reader_lease_owner');
       await lease.syncAsync();
       await lease.closeAsync();
       await readers.syncAsync();
