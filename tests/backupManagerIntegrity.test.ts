@@ -4234,7 +4234,13 @@ test('native backup archive and manifest recover as one shared-coordinator trans
     assert.equal(manifests.length, 1, 'recovery must publish the matching manifest');
     assert.equal(archives.length, 1, 'the already-published archive remains intact');
     assert.equal(names.includes('re-store-transaction.json'), false, 'recovery removes the durable transaction journal');
-    const manifest = JSON.parse(recoveryDirectory.openRead(manifests[0]).read(1024 * 1024).toString('utf8'));
+    const manifestFile = recoveryDirectory.openRead(manifests[0]);
+    let manifest: { id: string; archive_filename: string };
+    try {
+      manifest = JSON.parse(manifestFile.read(1024 * 1024).toString('utf8')) as { id: string; archive_filename: string };
+    } finally {
+      manifestFile.close();
+    }
     assert.equal(manifest.archive_filename, archives[0]);
     const verification = verifyBackupRestorability(manifest.id, backupDir, recoveryDirectory, recoveryCoordinator);
     assert.equal(verification.valid_and_recoverable, true);
