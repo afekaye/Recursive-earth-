@@ -281,6 +281,7 @@ export class NativeJournaledDeletion {
       const pinned = this.directory.openRead(name);
       try {
         this.directory.assertEntryIdentity(name, pinned);
+        pinned.assertIdentity(entry);
         assertSameStableIdentity(entry, expected, false);
         const body: DeleteIntentBody = {
           format_version: FORMAT_VERSION,
@@ -398,6 +399,7 @@ export class NativeJournaledDeletion {
     const pinned = this.directory.openRead(intent.original_name);
     try {
       this.directory.assertEntryIdentity(intent.original_name, pinned);
+      pinned.assertIdentity(original);
       assertSameStableIdentity(original, intent.expected, false);
       const moved = this.directory.movePinnedToTombstone(intent.original_name, intent.tombstone_name, pinned);
       if (moved !== 'moved') {
