@@ -201,3 +201,27 @@ test('SIGTERM and SIGINT drain HTTP before closing persistence exactly once', ()
   assert.deepEqual(events, ['shutdown-start', 'http-drain-start', 'store-close', 'shutdown-complete']);
   assert.equal(exitCode, undefined);
 });
+
+
+test('fresh RecursiveEarthStore process remains consistent after journal unlink before directory sync', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-unlink-fresh-process-'));
+  const fixture = path.join(process.cwd(), 'tests/fixtures/recursiveEarthStoreRecoveryChild.ts');
+  const run = (mode: 'crash-unlink' | 'recover') => spawnSync(
+    'bun',
+    ['run', fixture],
+    { encoding: 'utf8', timeout: 10_000, env: { ...process.env, RE_STORE_RECOVERY_ROOT: root, RE_STORE_RECOVERY_MODE: mode } },
+  );
+  try {
+    const crashed = run('crash-unlink');
+    assert.equal(crashed.status, 87, `child must stop after journal unlink but before directory sync: ${crashed.stderr}`);
+    assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false);
+    const recovered = run('recover');
+    assert.equal(recovered.status, 0, `fresh store must load the fully-published generation: ${recovered.stderr}`);
+    assert.match(recovered.stdout, /fresh-store-recovery-ok/);
+    const primary = fs.readFileSync(path.join(root, 'recursive-earth-state.json'));
+    const lastGood = fs.readFileSync(path.join(root, 'recursive-earth-state.json.last-good'));
+    assert.deepEqual(lastGood, primary);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
