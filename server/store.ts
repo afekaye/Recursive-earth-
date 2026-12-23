@@ -1939,6 +1939,7 @@ export class RecursiveEarthStore {
   private lastAuditArchiveError: string | null = null;
   private persistenceBlockedOnCorruption = false;
   private lifecycleClosed = false;
+  private readonly closedNativeCapabilities = new Set<NativeReceiptDirectoryCapability>();
   private lastRecoveryEvent: BackupSystemStatus['last_recovery_event'] = null;
   private lastEncryptedExportAt: string | null = null;
   private lastEncryptedRestoreAt: string | null = null;
@@ -2013,14 +2014,21 @@ export class RecursiveEarthStore {
    * for a transaction whose durable outcome is uncertain.
    */
   public close(): void {
-    if (this.lifecycleClosed) return;
+    // Fail closed immediately, but retain per-capability completion so a
+    // transient close failure can be retried without double-closing handles
+    // that were already released successfully.
     this.lifecycleClosed = true;
     const errors: unknown[] = [];
     for (const directory of [this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
-      if (!directory) continue;
-      try { directory.close(); } catch (error) { errors.push(error); }
+      if (!directory || this.closedNativeCapabilities.has(directory)) continue;
+      try {
+        directory.close();
+        this.closedNativeCapabilities.add(directory);
+      } catch (error) {
+        errors.push(error);
+      }
     }
-    if (errors.length) throw new AggregateError(errors, 'RecursiveEarthStore closed with one or more native capability close failures.');
+    if (errors.length) throw new AggregateError(errors, 'RecursiveEarthStore close is incomplete; retry close to release remaining native capabilities.');
   }
 
   public isClosed(): boolean {
