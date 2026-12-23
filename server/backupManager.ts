@@ -2096,10 +2096,9 @@ export function archiveOverflowAuditEntries(
     const filename = `${chunkId}.json`;
     const chunkPath = path.join(auditArchiveDir, filename);
 
-    const sortedTimestamps = dedupedBatch
-      .map((e) => e.created_at)
-      .filter((t) => typeof t === 'string' && t.length > 0)
-      .sort();
+    const sortedTimestamps = validatedBatch
+      .map((entry) => entry.created_at)
+      .sort((a, b) => Date.parse(a) - Date.parse(b));
 
     const chunkPayload: AuditArchiveChunkPayload = {
       chunk_id: chunkId,
