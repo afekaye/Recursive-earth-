@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { NativeReceiptDirectoryCapability, NativeReceiptEntryMetadata, NativeReceiptFileCapability } from './nativeCapability.ts';
+import type { NativeReceiptDirectoryCapability, NativeReceiptFileCapability } from './nativeCapability.ts';
 import type { OwnerSessionAuthorization } from './ownerSessionAdapter.ts';
 
 export interface OwnerProofSigner {
