@@ -306,20 +306,27 @@ static napi_value dir_publish_file_between(napi_env env, napi_callback_info info
 
 static int read_entry_identity(napi_env env, napi_value value, re_entry_identity *out) {
   napi_value field;
-  double dev, ino, size, mtime_ms, ctime_ms;
-  uint32_t mode;
-  if (napi_get_named_property(env, value, "dev", &field) != napi_ok || napi_get_value_double(env, field, &dev) != napi_ok ||
+  double dev, ino, size, mtime_sec, ctime_sec;
+  uint32_t mode, mtime_nsec, ctime_nsec, identity_version;
+  if (napi_get_named_property(env, value, "identityVersion", &field) != napi_ok ||
+      napi_get_value_uint32(env, field, &identity_version) != napi_ok || identity_version != 2 ||
+      napi_get_named_property(env, value, "dev", &field) != napi_ok || napi_get_value_double(env, field, &dev) != napi_ok ||
       napi_get_named_property(env, value, "ino", &field) != napi_ok || napi_get_value_double(env, field, &ino) != napi_ok ||
       napi_get_named_property(env, value, "size", &field) != napi_ok || napi_get_value_double(env, field, &size) != napi_ok ||
       napi_get_named_property(env, value, "mode", &field) != napi_ok || napi_get_value_uint32(env, field, &mode) != napi_ok ||
-      napi_get_named_property(env, value, "mtimeMs", &field) != napi_ok || napi_get_value_double(env, field, &mtime_ms) != napi_ok ||
-      napi_get_named_property(env, value, "ctimeMs", &field) != napi_ok || napi_get_value_double(env, field, &ctime_ms) != napi_ok ||
-      !isfinite(dev) || !isfinite(ino) || !isfinite(size) || !isfinite(mtime_ms) || !isfinite(ctime_ms) ||
+      napi_get_named_property(env, value, "mtimeSec", &field) != napi_ok || napi_get_value_double(env, field, &mtime_sec) != napi_ok ||
+      napi_get_named_property(env, value, "mtimeNsec", &field) != napi_ok || napi_get_value_uint32(env, field, &mtime_nsec) != napi_ok ||
+      napi_get_named_property(env, value, "ctimeSec", &field) != napi_ok || napi_get_value_double(env, field, &ctime_sec) != napi_ok ||
+      napi_get_named_property(env, value, "ctimeNsec", &field) != napi_ok || napi_get_value_uint32(env, field, &ctime_nsec) != napi_ok ||
+      !isfinite(dev) || !isfinite(ino) || !isfinite(size) || !isfinite(mtime_sec) || !isfinite(ctime_sec) ||
       dev < 0 || ino < 0 || size < 0 || floor(dev) != dev || floor(ino) != ino ||
-      floor(size) != size || dev > 9007199254740991.0 || ino > 9007199254740991.0 ||
-      size > 9007199254740991.0) return EINVAL;
+      floor(size) != size || floor(mtime_sec) != mtime_sec || floor(ctime_sec) != ctime_sec ||
+      dev > 9007199254740991.0 || ino > 9007199254740991.0 || size > 9007199254740991.0 ||
+      fabs(mtime_sec) > 9007199254740991.0 || fabs(ctime_sec) > 9007199254740991.0 ||
+      mtime_nsec >= 1000000000U || ctime_nsec >= 1000000000U) return EINVAL;
   out->dev = (uint64_t)dev; out->ino = (uint64_t)ino; out->size = (int64_t)size;
-  out->mode = mode; out->mtime_ms = mtime_ms; out->ctime_ms = ctime_ms;
+  out->mode = mode; out->mtime_sec = (int64_t)mtime_sec; out->mtime_nsec = mtime_nsec;
+  out->ctime_sec = (int64_t)ctime_sec; out->ctime_nsec = ctime_nsec;
   return 0;
 }
 
@@ -341,6 +348,7 @@ static napi_value dir_list_entries(napi_env env, napi_callback_info info) {
     const char *type = S_ISREG(st->st_mode) ? "file" : S_ISDIR(st->st_mode) ? "directory" :
       S_ISLNK(st->st_mode) ? "symlink" : "other";
     napi_create_object(env, &item);
+    napi_create_uint32(env, 2, &value); napi_set_named_property(env, item, "identityVersion", value);
     napi_create_string_utf8(env, entries[i].name, NAPI_AUTO_LENGTH, &value); napi_set_named_property(env, item, "name", value);
     napi_create_string_utf8(env, type, NAPI_AUTO_LENGTH, &value); napi_set_named_property(env, item, "type", value);
     napi_create_double(env, (double)st->st_dev, &value); napi_set_named_property(env, item, "dev", value);
