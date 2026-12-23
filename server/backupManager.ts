@@ -2095,7 +2095,7 @@ function prepareNativeAuditOverflowArtifacts(
         chunk_id: chunkId,
         filename: entry.name,
         created_at: payload.created_at,
-        entry_count: payload.entries.length,
+        entry_count: validatedEntries.length,
         sha256: sha256Hex(raw),
         oldest_created_at: timestamps[0] || payload.created_at,
         newest_created_at: timestamps[timestamps.length - 1] || payload.created_at,
