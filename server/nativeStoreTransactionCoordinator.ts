@@ -300,7 +300,11 @@ function validateJournal(value: unknown): TransactionJournal {
     assertComponent(entry.name);
     assertComponent(entry.stage_name);
     if (entry.name === JOURNAL_NAME || entry.stage_name === JOURNAL_NAME ||
-        entry.name.startsWith('.re-store-stage-') || entry.name === entry.stage_name ||
+        entry.name === JOURNAL_V2_NAME || entry.stage_name === JOURNAL_V2_NAME ||
+        entry.name.startsWith('.re-store-stage-') ||
+        entry.name.startsWith(V2_STAGE_PREFIX) || entry.name.startsWith(V2_TOMBSTONE_PREFIX) ||
+        entry.name.startsWith(V2_RECEIPT_PREFIX) || entry.stage_name.startsWith(V2_STAGE_PREFIX) ||
+        entry.name === entry.stage_name ||
         names.has(entry.name) || stageNames.has(entry.stage_name) || names.has(entry.stage_name) ||
         !/^\.re-store-stage-[a-f0-9-]{36}-[0-8]$/.test(entry.stage_name) ||
         typeof entry.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.sha256) ||
@@ -348,7 +352,9 @@ export class NativeStoreTransactionCoordinator {
     const names = new Set<string>();
     for (const entry of entries) {
       assertComponent(entry.name);
-      if (entry.name === JOURNAL_NAME || entry.name.startsWith('.re-store-stage-') ||
+      if (entry.name === JOURNAL_NAME || entry.name === JOURNAL_V2_NAME ||
+          entry.name.startsWith('.re-store-stage-') || entry.name.startsWith(V2_STAGE_PREFIX) ||
+          entry.name.startsWith(V2_TOMBSTONE_PREFIX) || entry.name.startsWith(V2_RECEIPT_PREFIX) ||
           names.has(entry.name) || !Buffer.isBuffer(entry.bytes) || entry.bytes.length > MAX_FILE_BYTES ||
           (entry.expectedCurrentSha256 !== undefined && entry.expectedCurrentSha256 !== null &&
             (typeof entry.expectedCurrentSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(entry.expectedCurrentSha256)))) {
