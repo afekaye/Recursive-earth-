@@ -306,3 +306,71 @@ test('native startup reader rejects directory-entry replacement before accepting
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('fresh OS process recovers an empty directory tombstone without deleting non-empty directory contents', () => {
+  assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must set RE_NATIVE_DIRFD_ADDON to the built production artifact');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-directory-delete-'));
+  fs.chmodSync(root, 0o700);
+  fs.mkdirSync(path.join(root, 'empty-target'), { mode: 0o700 });
+  fs.mkdirSync(path.join(root, 'nonempty-target'), { mode: 0o700 });
+  fs.writeFileSync(path.join(root, 'nonempty-target', 'keep.txt'), 'must survive non-empty directory removal');
+  const childProgram = `
+    import { loadNativeReceiptDescriptorAddon, openNativeReceiptStoreDirectory } from './server/receiptArchive/nativeAddonLoader.ts';
+    import { NativeJournaledDeletion } from './server/receiptArchive/nativeJournaledDeletion.ts';
+    const addon = loadNativeReceiptDescriptorAddon();
+    const directory = openNativeReceiptStoreDirectory(addon, process.env.RE_TEST_ROOT);
+    const deletion = new NativeJournaledDeletion(directory, (phase) => {
+      if (process.env.RE_TEST_CRASH_AT && phase === process.env.RE_TEST_CRASH_AT) process.exit(73);
+    });
+    try {
+      if (process.env.RE_TEST_MODE === 'remove-empty') deletion.removeDirectory('empty-target');
+      else if (process.env.RE_TEST_MODE === 'remove-nonempty') deletion.removeDirectory('nonempty-target');
+      else deletion.recover();
+      directory.close();
+    } catch (error) {
+      process.stderr.write(String(error?.message ?? error));
+      process.exit(74);
+    }
+  `;
+  const run = (mode: string, crashAt?: string) => spawnSync(
+    process.execPath, ['--import', 'tsx', '--input-type=module', '-e', childProgram],
+    {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: { ...process.env, RE_TEST_ROOT: root, RE_TEST_MODE: mode, ...(crashAt ? { RE_TEST_CRASH_AT: crashAt } : {}) },
+    },
+  );
+  try {
+    const crash = run('remove-empty', 'after_tombstone_moved');
+    assert.equal(crash.status, 73, `directory process must terminate after durable tombstone move: ${crash.stderr}`);
+    assert.equal(fs.existsSync(path.join(root, 'empty-target')), false);
+    assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-tombstone-')), true);
+    const recovered = run('recover');
+    assert.equal(recovered.status, 0, `fresh process must recover empty directory tombstone: ${recovered.stderr}`);
+    assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-tombstone-')), false);
+    assert.equal(fs.readdirSync(root).some(name => name.startsWith('.re-delete-intent-')), false);
+
+    const nonempty = run('remove-nonempty');
+    assert.equal(nonempty.status, 74, 'non-empty directory removal must report unresolved rather than recursively delete');
+    const tombstone = fs.readdirSync(root).find(name => name.startsWith('.re-tombstone-'));
+    assert.ok(tombstone, 'non-empty directory remains under its caller-bound tombstone');
+    assert.equal(
+      fs.readFileSync(path.join(root, tombstone, 'keep.txt'), 'utf8'),
+      'must survive non-empty directory removal',
+    );
+    const retry = run('recover');
+    assert.equal(retry.status, 74, 'recovery must continue to preserve a non-empty tombstone');
+    assert.equal(
+      fs.readFileSync(path.join(root, tombstone, 'keep.txt'), 'utf8'),
+      'must survive non-empty directory recovery',
+    );
+    fs.unlinkSync(path.join(root, tombstone, 'keep.txt'));
+    const completed = run('recover');
+    assert.equal(completed.status, 0, `empty directory tombstone should complete after contents are independently removed: ${completed.stderr}`);
+    assert.equal(fs.existsSync(path.join(root, tombstone)), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
