@@ -90,6 +90,7 @@ import {
 } from './receiptArchive/nativeAddonLoader.ts';
 import type {
   NativeReceiptDirectoryCapability,
+  NativeReceiptEntryMetadata,
   NativeReceiptFileCapability,
 } from './receiptArchive/nativeCapability.ts';
 import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
