@@ -63,13 +63,16 @@ try {
   // Pinned deletion is available only under the private directory's cross-process lock.
   dir.lockExclusive();
   try {
+    const absentPinned = dir.openRead('state.dat');
+    assert.equal(dir.unlinkPinned('absent-entry', absentPinned), 'absent');
+    absentPinned.close();
     const pinnedDeletePath = path.join(archive, 'pinned-delete.txt');
     const pinnedDelete = dir.createExclusive('pinned-delete.txt');
     pinnedDelete.write(Buffer.from('pinned payload'));
     pinnedDelete.sync();
     pinnedDelete.close();
     const pinnedDeleteRead = dir.openRead('pinned-delete.txt');
-    dir.unlinkPinned('pinned-delete.txt', pinnedDeleteRead);
+    assert.equal(dir.unlinkPinned('pinned-delete.txt', pinnedDeleteRead), 'removed');
     pinnedDeleteRead.close();
     assert.equal(fs.existsSync(pinnedDeletePath), false, 'pinned unlink removes the exact opened inode');
 
@@ -82,7 +85,7 @@ try {
     const originalPinned = dir.openRead('pinned-replaced.txt');
     fs.renameSync(replacedPath, savedOriginalPath);
     fs.writeFileSync(replacedPath, 'replacement inode', { mode: 0o600 });
-    assert.throws(() => dir.unlinkPinned('pinned-replaced.txt', originalPinned), { code: 'ESTALE' },
+    assert.equal(dir.unlinkPinned('pinned-replaced.txt', originalPinned), 'stale',
       'a replacement basename must never be unlinked as the pinned object');
     assert.equal(fs.readFileSync(replacedPath, 'utf8'), 'replacement inode');
     assert.equal(fs.readFileSync(savedOriginalPath, 'utf8'), 'original inode');
@@ -92,7 +95,7 @@ try {
 
     dir.mkdir('pinned-rmdir');
     const pinnedDirectory = dir.openChild('pinned-rmdir');
-    dir.rmdirPinned('pinned-rmdir', pinnedDirectory);
+    assert.equal(dir.rmdirPinned('pinned-rmdir', pinnedDirectory), 'removed');
     pinnedDirectory.close();
     assert.equal(fs.existsSync(path.join(archive, 'pinned-rmdir')), false,
       'pinned rmdir removes the exact opened empty directory');
@@ -100,7 +103,7 @@ try {
     dir.mkdir('pinned-rmdir-nonempty');
     fs.writeFileSync(path.join(archive, 'pinned-rmdir-nonempty', 'keep.txt'), 'keep');
     const nonemptyDirectory = dir.openChild('pinned-rmdir-nonempty');
-    assert.throws(() => dir.rmdirPinned('pinned-rmdir-nonempty', nonemptyDirectory), { code: 'ENOTEMPTY' });
+    assert.equal(dir.rmdirPinned('pinned-rmdir-nonempty', nonemptyDirectory), 'stale');
     nonemptyDirectory.close();
     assert.equal(fs.readFileSync(path.join(archive, 'pinned-rmdir-nonempty', 'keep.txt'), 'utf8'), 'keep',
       'nonempty directory must be restored and preserved');
