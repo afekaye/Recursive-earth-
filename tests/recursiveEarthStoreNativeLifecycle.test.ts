@@ -112,3 +112,58 @@ test('store startup and process-local expiry pruning preserve staging directorie
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('store close retries only native capabilities whose close previously failed', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-close-retry-'));
+  let failBackupClose = true;
+  let quarantineCloseCalls = 0;
+  let backupCloseCalls = 0;
+  let storeCloseCalls = 0;
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(root, 'recursive-earth-state.json'),
+    backupRoot: root,
+    nativePersistenceFactory: (paths) => {
+      const dependencies = createNativeStoreTestDependencies(paths);
+      const wrap = (capability: typeof dependencies.storeDirectory, name: 'quarantine' | 'backup' | 'store') =>
+        new Proxy(capability, {
+          get(target, property) {
+            if (property === 'close') return () => {
+              if (name === 'quarantine') quarantineCloseCalls++;
+              if (name === 'backup') {
+                backupCloseCalls++;
+                if (failBackupClose) {
+                  failBackupClose = false;
+                  throw new Error('injected backup capability close failure');
+                }
+              }
+              if (name === 'store') storeCloseCalls++;
+              return target.close();
+            };
+            const value = Reflect.get(target, property, target);
+            return typeof value === 'function' ? value.bind(target) : value;
+          },
+        });
+      return {
+        ...dependencies,
+        quarantineDirectory: wrap(dependencies.quarantineDirectory, 'quarantine'),
+        backupDirectory: wrap(dependencies.backupDirectory, 'backup'),
+        storeDirectory: wrap(dependencies.storeDirectory, 'store'),
+      };
+    },
+  });
+  try {
+    assert.throws(() => store.close(), /close is incomplete/);
+    assert.equal(store.isClosed(), true, 'store rejects new work after the first close attempt');
+    assert.equal(quarantineCloseCalls, 1);
+    assert.equal(backupCloseCalls, 1);
+    assert.equal(storeCloseCalls, 1, 'root close is attempted even when a child close fails');
+    store.close();
+    assert.equal(quarantineCloseCalls, 1, 'successfully closed quarantine is not closed twice');
+    assert.equal(backupCloseCalls, 2, 'failed backup close is retried');
+    assert.equal(storeCloseCalls, 1, 'successfully closed store root is not closed twice');
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
