@@ -2321,6 +2321,9 @@ export function archiveDisplacedCheckpointRecords(
     };
     const rawBuf = Buffer.from(JSON.stringify(payload, null, 2), 'utf-8');
     const gzBuf = zlib.gzipSync(rawBuf, { level: 6 });
+    if (rawBuf.length > MAX_BACKUP_PLAINTEXT_BYTES || gzBuf.length > MAX_BACKUP_COMPRESSED_BYTES) {
+      throw new Error('Displaced checkpoint archive exceeds configured compressed or plaintext size limits.');
+    }
     const archiveSha = sha256Hex(gzBuf);
 
     const archivePath = path.join(displacedDir, archiveFilename);
