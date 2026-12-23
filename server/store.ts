@@ -10400,6 +10400,7 @@ export class RecursiveEarthStore {
     const previousPrimarySha256 = previousPrimaryRaw === null ? null : sha256Hex(previousPrimaryRaw);
     const previousLastGoodSha256 = previousLastGoodRaw === null ? null : sha256Hex(previousLastGoodRaw);
     let persistenceFailure = false;
+    let attemptedRestoreSha256: string | null = null;
     let restoreAuditHistory: AuditLogEntry[] = [];
 
     try {
@@ -10491,6 +10492,7 @@ export class RecursiveEarthStore {
 
       const candidateExpectedCounts = hasValidBackupStructure(restoredCandidate).counts!;
       const expectedDiskSha256 = sha256Hex(JSON.stringify(restoredCandidate, null, 2));
+      attemptedRestoreSha256 = expectedDiskSha256;
 
       // Phase 1: Native mode publishes primary + .last-good in one shared journal.
       // Legacy non-native mode retains its historical two-phase write sequence.
@@ -10586,21 +10588,57 @@ export class RecursiveEarthStore {
       if (this.nativeStoreDirectory) {
         try {
           if (!this.nativeStoreTransactions) throw new Error('Native store transaction coordinator is unavailable for restore rollback.');
-          if (!previousPrimaryExists || previousPrimaryRaw === null ||
-              !previousLastGoodExists || previousLastGoodRaw === null) {
-            throw new Error('Exact native restore rollback requires both original files; deletion-capable coordinator support is required to restore an originally absent target.');
+          const rollbackEntries: Array<{ name: string; bytes: Buffer; expectedCurrentSha256: string | null }> = [];
+          const rollbackRemovals: Array<{ name: string; expected: NativeReceiptEntryMetadata }> = [];
+          const primaryName = path.basename(this.dataFile);
+          const lastGoodName = path.basename(this.lastGoodFile);
+          if (previousPrimaryExists && previousPrimaryRaw !== null) {
+            rollbackEntries.push({
+              name: primaryName,
+              bytes: Buffer.from(previousPrimaryRaw, 'utf-8'),
+              expectedCurrentSha256: attemptedRestoreSha256 ?? previousPrimarySha256,
+            });
+          } else {
+            const current = this.readNativeStoreFile(primaryName);
+            if (current.existed) {
+              if (!current.bytes || !attemptedRestoreSha256 || sha256Hex(current.bytes) !== attemptedRestoreSha256) {
+                throw new Error('Native primary rollback refuses to remove an unexpected generation.');
+              }
+              const identity = this.nativeStoreDirectory!.listEntries().find(entry => entry.name === primaryName);
+              if (!identity || identity.type !== 'file') throw new Error('Native primary rollback identity is unavailable.');
+              rollbackRemovals.push({ name: primaryName, expected: identity });
+            }
           }
-          this.nativeStoreTransactions.commit([
-            { name: path.basename(this.dataFile), bytes: Buffer.from(previousPrimaryRaw, 'utf-8') },
-            { name: path.basename(this.lastGoodFile), bytes: Buffer.from(previousLastGoodRaw, 'utf-8') },
-          ]);
-          const restoredPrimary = this.readNativeStoreFile(path.basename(this.dataFile));
-          const restoredLastGood = this.readNativeStoreFile(path.basename(this.lastGoodFile));
-          if (!restoredPrimary.existed || !restoredPrimary.bytes ||
-              sha256Hex(restoredPrimary.bytes) !== previousPrimarySha256 ||
-              !restoredLastGood.existed || !restoredLastGood.bytes ||
-              sha256Hex(restoredLastGood.bytes) !== previousLastGoodSha256) {
-            throw new Error('Native paired restore rollback SHA-256 verification failed.');
+          if (previousLastGoodExists && previousLastGoodRaw !== null) {
+            rollbackEntries.push({
+              name: lastGoodName,
+              bytes: Buffer.from(previousLastGoodRaw, 'utf-8'),
+              expectedCurrentSha256: attemptedRestoreSha256 ?? previousLastGoodSha256,
+            });
+          } else {
+            const current = this.readNativeStoreFile(lastGoodName);
+            if (current.existed) {
+              if (!current.bytes || !attemptedRestoreSha256 || sha256Hex(current.bytes) !== attemptedRestoreSha256) {
+                throw new Error('Native .last-good rollback refuses to remove an unexpected generation.');
+              }
+              const identity = this.nativeStoreDirectory!.listEntries().find(entry => entry.name === lastGoodName);
+              if (!identity || identity.type !== 'file') throw new Error('Native .last-good rollback identity is unavailable.');
+              rollbackRemovals.push({ name: lastGoodName, expected: identity });
+            }
+          }
+          if (rollbackEntries.length + rollbackRemovals.length > 0) {
+            this.nativeStoreTransactions.commitWithRemovals(rollbackEntries, rollbackRemovals);
+          }
+          const restoredPrimary = this.readNativeStoreFile(primaryName);
+          const restoredLastGood = this.readNativeStoreFile(lastGoodName);
+          const primaryMatches = previousPrimaryExists
+            ? restoredPrimary.existed && !!restoredPrimary.bytes && sha256Hex(restoredPrimary.bytes) === previousPrimarySha256
+            : !restoredPrimary.existed;
+          const lastGoodMatches = previousLastGoodExists
+            ? restoredLastGood.existed && !!restoredLastGood.bytes && sha256Hex(restoredLastGood.bytes) === previousLastGoodSha256
+            : !restoredLastGood.existed;
+          if (!primaryMatches || !lastGoodMatches) {
+            throw new Error('Native paired restore rollback exact identity/absence verification failed.');
           }
         } catch (rollbackError) {
           rollbackVerified = false;
