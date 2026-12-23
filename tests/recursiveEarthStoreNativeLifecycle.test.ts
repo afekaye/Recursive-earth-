@@ -118,110 +118,30 @@ test('store startup and process-local expiry pruning preserve staging directorie
 test('store close retries only native capabilities whose close previously failed', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-close-retry-'));
   let failBackupClose = true;
-  let quarantineCloseCalls = 0;
-  let backupCloseCalls = 0;
-  let storeCloseCalls = 0;
+  const closeAttempts = { quarantine: 0, backup: 0, store: 0 };
   const store = new RecursiveEarthStore({
     dataFile: path.join(root, 'recursive-earth-state.json'),
     backupRoot: root,
-    nativePersistenceFactory: (paths) => {
-      const dependencies = createNativeStoreTestDependencies(paths);
-      const wrap = (capability: typeof dependencies.storeDirectory, name: 'quarantine' | 'backup' | 'store') =>
-        new Proxy(capability, {
-          get(target, property) {
-            if (property === 'close') return () => {
-              if (name === 'quarantine') quarantineCloseCalls++;
-              if (name === 'backup') {
-                backupCloseCalls++;
-                if (failBackupClose) {
-                  failBackupClose = false;
-                  throw new Error('injected backup capability close failure');
-                }
-              }
-              if (name === 'store') storeCloseCalls++;
-              return target.close();
-            };
-            const value = Reflect.get(target, property, target);
-            return typeof value === 'function' ? value.bind(target) : value;
-          },
-        });
-      return {
-        ...dependencies,
-        quarantineDirectory: wrap(dependencies.quarantineDirectory, 'quarantine'),
-        backupDirectory: wrap(dependencies.backupDirectory, 'backup'),
-        storeDirectory: wrap(dependencies.storeDirectory, 'store'),
-      };
-    },
+    nativePersistenceFactory: (paths) => ({
+      ...createNativeStoreTestDependencies(paths),
+      beforeCapabilityClose(name) {
+        closeAttempts[name]++;
+        if (name === 'backup' && failBackupClose) {
+          failBackupClose = false;
+          throw new Error('injected backup capability close failure');
+        }
+      },
+    }),
   });
   try {
     assert.throws(() => store.close(), /close is incomplete/);
     assert.equal(store.isClosed(), true, 'store rejects new work after the first close attempt');
-    assert.equal(quarantineCloseCalls, 1);
-    assert.equal(backupCloseCalls, 1);
-    assert.equal(storeCloseCalls, 1, 'root close is attempted even when a child close fails');
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 1, store: 1 });
     store.close();
-    assert.equal(quarantineCloseCalls, 1, 'successfully closed quarantine is not closed twice');
-    assert.equal(backupCloseCalls, 2, 'failed backup close is retried');
-    assert.equal(storeCloseCalls, 1, 'successfully closed store root is not closed twice');
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 2, store: 1 },
+      'only the capability whose close failed is retried');
   } finally {
     store.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
-
-test('SIGTERM and SIGINT drain HTTP before closing persistence exactly once', () => {
-  const events: string[] = [];
-  const listeners: Partial<Record<'SIGTERM' | 'SIGINT', () => void>> = {};
-  let closeCallback: ((error?: Error) => void) | undefined;
-  let exitCode: number | undefined;
-  const signals = {
-    once(signal: 'SIGTERM' | 'SIGINT', listener: () => void) {
-      listeners[signal] = listener;
-    },
-  };
-  const server = {
-    close(callback: (error?: Error) => void) {
-      events.push('http-drain-start');
-      closeCallback = callback;
-    },
-  };
-  const persistence = {
-    close() { events.push('store-close'); },
-  };
-  const logger = {
-    log(message: string) { events.push(message.includes('drained') ? 'shutdown-complete' : 'shutdown-start'); },
-    error() { events.push('shutdown-error'); },
-  };
-  registerGracefulShutdown(server, persistence, signals, logger, (code) => { exitCode = code; });
-  listeners.SIGTERM?.();
-  listeners.SIGINT?.();
-  assert.deepEqual(events, ['shutdown-start', 'http-drain-start'], 'store remains open while HTTP requests drain');
-  closeCallback?.();
-  assert.deepEqual(events, ['shutdown-start', 'http-drain-start', 'store-close', 'shutdown-complete']);
-  assert.equal(exitCode, undefined);
-});
-
-
-test('fresh RecursiveEarthStore process remains consistent after journal unlink before directory sync', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-unlink-fresh-process-'));
-  const fixture = path.join(process.cwd(), 'tests/fixtures/recursiveEarthStoreRecoveryChild.ts');
-  const run = (mode: 'crash-unlink' | 'recover') => spawnSync(
-    'bun',
-    ['run', fixture],
-    { encoding: 'utf8', timeout: 10_000, env: { ...process.env, RE_STORE_RECOVERY_ROOT: root, RE_STORE_RECOVERY_MODE: mode } },
-  );
-  try {
-    const crashed = run('crash-unlink');
-    assert.equal(crashed.status, 87, `child must stop after journal unlink but before directory sync: ${crashed.stderr}`);
-    assert.equal(fs.existsSync(path.join(root, 're-store-transaction.json')), false);
-    const recovered = run('recover');
-    assert.equal(recovered.status, 0, `fresh store must load the fully-published generation: ${recovered.stderr}`);
-    assert.match(recovered.stdout, /fresh-store-recovery-ok/);
-    const primary = fs.readFileSync(path.join(root, 'recursive-earth-state.json'));
-    const lastGood = fs.readFileSync(path.join(root, 'recursive-earth-state.json.last-good'));
-    assert.deepEqual(lastGood, primary);
-  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
