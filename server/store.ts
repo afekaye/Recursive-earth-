@@ -2689,7 +2689,16 @@ export class RecursiveEarthStore {
           : fs.existsSync(this.lastGoodFile))) {
           try {
             if (this.nativeStoreDirectory) {
-              this.publishNativeStoreFile(path.basename(this.lastGoodFile), Buffer.from(raw));
+              if (!this.nativeStoreTransactions) {
+                throw new Error('Native store transaction coordinator is unavailable for startup .last-good promotion.');
+              }
+              // Startup recovery is a store-generation write too. Route it through
+              // the same journal and directory lock as ordinary primary/.last-good
+              // commits so a crash cannot leave an unjournaled shadow generation.
+              this.nativeStoreTransactions.commit([{
+                name: path.basename(this.lastGoodFile),
+                bytes: Buffer.from(raw),
+              }]);
             } else {
               atomicWriteFile(this.lastGoodFile, raw);
             }
