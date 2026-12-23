@@ -38,8 +38,6 @@ export interface OwnerProofEffectReceipt {
   readonly targetIdentity: string;
   readonly resultDigest: string;
   readonly completedAtMs: number;
-  /** Present for a client-verified archive delivery acknowledgement. */
-  readonly acknowledgedBytes?: number;
   readonly outcome: 'committed' | 'replayed';
 }
 
@@ -491,8 +489,6 @@ export class NativeOwnerProofLedger {
   ): 'recorded' | 'already_recorded' {
     if (!receipt || !receipt.effectId || !receipt.targetIdentity ||
         !SAFE_SHA256.test(receipt.resultDigest) || !Number.isSafeInteger(receipt.completedAtMs) ||
-        (receipt.acknowledgedBytes !== undefined &&
-          (!Number.isSafeInteger(receipt.acknowledgedBytes) || receipt.acknowledgedBytes < 1 || receipt.acknowledgedBytes > 128 * 1024 * 1024)) ||
         (receipt.outcome !== 'committed' && receipt.outcome !== 'replayed')) {
       throw new Error('owner_proof_effect_receipt_invalid');
     }
@@ -523,7 +519,6 @@ export class NativeOwnerProofLedger {
           prior.effectId !== receipt.effectId ||
           prior.targetIdentity !== receipt.targetIdentity ||
           prior.resultDigest !== receipt.resultDigest ||
-          prior.acknowledgedBytes !== receipt.acknowledgedBytes ||
           prior.outcome !== receipt.outcome ||
           !Number.isSafeInteger(prior.completedAtMs) ||
           prior.completedAtMs < consumed.consumedAtMs!) {
