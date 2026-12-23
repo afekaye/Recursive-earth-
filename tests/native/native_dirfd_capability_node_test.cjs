@@ -55,7 +55,10 @@ try {
   // Pinned deletion is available only under the private directory's cross-process lock.
   dir.lockExclusive();
   try {
-    assert.throws(() => dir.unlinkPinned('missing', dir.openRead.bind(dir)), { code: 'EINVAL' });
+    const unlockedPinned = dir.openRead('state.dat');
+    assert.throws(() => dir.unlinkPinned('state.dat', unlockedPinned), { code: 'ENOLCK' },
+      'pinned deletion must refuse to run without the namespace flock');
+    unlockedPinned.close();
     const pinnedDeletePath = path.join(archive, 'pinned-delete.txt');
     const pinnedDelete = dir.createExclusive('pinned-delete.txt');
     pinnedDelete.write(Buffer.from('pinned payload'));
