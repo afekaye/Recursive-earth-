@@ -13,7 +13,7 @@ Status: source inventory in progress; the graph is not yet globally serialized. 
 ### Bypass / exception paths identified
 
 - ~~loadFromDisk can call publishNativeStoreFile to promote a recovered .last-good generation outside NativeStoreTransactionCoordinator.commit.~~ **Addressed on PR #303 branch:** native startup promotion now calls the shared coordinator with a one-entry `.last-good` generation; a fresh-store regression test deletes the shadow and verifies startup recreates it with no journal/stage residue. This removes this one startup bypass only; restore promotion/rollback remain open.
-- confirmEncryptedBackupRestore commits the primary through persistToDisk(skipLastGood) but promotes .last-good with atomicWriteFile directly.
+- ~~confirmEncryptedBackupRestore commits the primary through persistToDisk(skipLastGood) but promotes .last-good with atomicWriteFile directly.~~ **Addressed on PR #303 branch:** after independent primary read-back validation, native `.last-good` promotion now commits through `NativeStoreTransactionCoordinator`; non-native mode retains atomicWriteFile. The two restore phases are serialized through the same authority but are not yet one multi-target transaction. Restore rollback still uses direct pathname writes/removals and remains a bypass.
 - Its rollback path restores/removes primary and .last-good directly with atomicWriteFile / fs.rmSync; it does not use the shared journal.
 - publishNativeStoreFile and removeNativeStoreFile are descriptor-relative but are not themselves a multi-target transaction coordinator.
 - Remote Supabase synchronization is dispatched after local commits in many mutation methods; it is not part of the local filesystem transaction and its completion is not the local commit receipt.
