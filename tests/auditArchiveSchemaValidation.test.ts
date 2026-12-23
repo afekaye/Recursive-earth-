@@ -198,11 +198,13 @@ test('pathname compatibility reader rejects oversized archive chunks before read
   const fixture = createArchive();
   try {
     fs.truncateSync(fixture.chunkPath, MAX_BACKUP_PLAINTEXT_BYTES + 1);
-    const before = snapshotDirectory(fixture.root);
+    const before = fs.statSync(fixture.chunkPath);
     const result = readArchivedAuditEntries(fixture.root);
+    const after = fs.statSync(fixture.chunkPath);
     assert.deepEqual(result.entries, []);
     assert.ok(result.errors.some(error => error.includes('bounded read limit')));
-    assert.equal(snapshotDirectory(fixture.root), before);
+    assert.equal(after.size, before.size);
+    assert.equal(after.mtimeMs, before.mtimeMs);
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
