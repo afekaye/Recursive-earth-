@@ -17,7 +17,9 @@
     "lint:server": "tsc --noEmit -p tsconfig.server.json",
     "typecheck:server": "tsc --noEmit -p tsconfig.server.json",
     "typecheck:legacy": "tsc --noEmit -p tsconfig.json",
-    "build:native": "bash scripts/build-native-addon.sh"
+    "build:native": "bash scripts/build-native-addon.sh",
+    "build:native:test": "NATIVE_ADDON_TESTING=1 NATIVE_ADDON_OUTPUT_DIR=build/native-test bash scripts/build-native-addon.sh",
+    "test:native-crash-boundaries": "npm run build:native:test && NATIVE_DIRFD_ADDON=build/native-test/native_dirfd_capability.node node tests/native/native_crash_boundary_test.cjs"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",
