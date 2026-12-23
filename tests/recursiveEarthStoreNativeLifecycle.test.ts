@@ -27,6 +27,34 @@ test('RecursiveEarthStore native dependency factory is injectable and close is i
   }
 });
 
+test('store close releases a retained uncertain-transaction lock for fresh-process recovery', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-close-lock-'));
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(root, 'recursive-earth-state.json'),
+    backupRoot: root,
+    nativePersistenceFactory: (paths) => createNativeStoreTestDependencies(paths, (phase) => {
+      if (phase === 'after_intent_durable') throw new Error('injected uncertain transaction outcome');
+    }),
+  });
+  const fixture = path.join(process.cwd(), 'tests/fixtures/recursiveEarthStoreRecoveryChild.ts');
+  try {
+    const failed = store.authenticateUser('missing-lock-fixture@example.invalid', 'not-a-password');
+    assert.equal(failed.persistenceFailed, true);
+    store.close();
+    const recovered = spawnSync(
+      'bun',
+      ['run', fixture],
+      { encoding: 'utf8', timeout: 10_000, env: { ...process.env, RE_STORE_RECOVERY_ROOT: root, RE_STORE_RECOVERY_MODE: 'recover' } },
+    );
+    assert.equal(recovered.error, undefined, `fresh process must not remain blocked on the old store lock: ${recovered.error}`);
+    assert.equal(recovered.status, 0, `fresh store must recover after close: ${recovered.stderr}`);
+    assert.match(recovered.stdout, /fresh-store-recovery-ok/);
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('fresh RecursiveEarthStore process replays a transaction interrupted after first target publication', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-fresh-process-'));
   const fixture = path.join(process.cwd(), 'tests/fixtures/recursiveEarthStoreRecoveryChild.ts');
