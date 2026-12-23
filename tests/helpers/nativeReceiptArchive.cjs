@@ -234,15 +234,16 @@ async function withNativeReadLease(root, work, options = {}) {
       // Optional deterministic race hook used only by adversarial tests.
       await options.afterLeaseDirectoryCreate?.(leaseName);
       const lease = await readers.openChildAsync(leaseName);
-      const owner = await lease.createExclusiveAsync('owner.json');
       const identity = currentProcessIdentity(process.pid);
-      try {
-        await writeAll(owner, Buffer.from(JSON.stringify({
-          version: 1, token: randomUUID(), pid: process.pid,
-          bootId: identity.bootId, startTicks: identity.startTicks
-        })));
-        await owner.syncAsync();
-      } finally { await owner.closeAsync(); }
+      // Publish owner.json atomically. A writer observing the lease directory
+      // must see either ENOENT (initializing) or the complete durable owner
+      // record, never a visible zero-length/partially-written JSON file.
+      await publishBytes(lease, 'owner.json', Buffer.from(JSON.stringify({
+        version: 1, token: randomUUID(), pid: process.pid,
+        bootId: identity.bootId, startTicks: identity.startTicks
+      })), true, async stage => {
+        if (stage === 'after_reader_lease_owner_write') await options.afterLeaseOwnerStagedWrite?.(leaseName);
+      }, 'reader_lease_owner');
       await lease.syncAsync();
       await lease.closeAsync();
       await readers.syncAsync();

@@ -78,6 +78,37 @@ async function main() {
     assert.equal(await initializingWriter, 'writer-finished');
     assert.equal(initializingWriterFinished, true);
 
+    // Pause after the complete owner JSON has been written to a private staging
+    // file but before sync/publish. The final owner.json name must remain absent,
+    // and a concurrent writer must treat the lease as initializing and wait.
+    let announceOwnerStage, releaseOwnerStage;
+    const ownerStageReady = new Promise(resolve => { announceOwnerStage = resolve; });
+    const ownerStageGate = new Promise(resolve => { releaseOwnerStage = resolve; });
+    let stagedLeaseName;
+    const stagedReader = withNativeReadLease(archive.root, async () => 'staged-reader-finished', {
+      afterLeaseOwnerStagedWrite: async leaseName => {
+        stagedLeaseName = leaseName;
+        announceOwnerStage();
+        await ownerStageGate;
+      }
+    });
+    await ownerStageReady;
+    assert.equal(fs.existsSync(path.join(rootPath, '.receipt-readers', stagedLeaseName, 'owner.json')), false,
+      'owner.json final name is not visible while its complete JSON exists only in the staging file');
+    assert.ok(fs.readdirSync(path.join(rootPath, '.receipt-readers', stagedLeaseName)).some(name => name.startsWith('.stage-')),
+      'private staged owner record exists before atomic publication');
+    let stagedWriterFinished = false;
+    const stagedWriter = withNativeWriterLock(archive.root, async () => {
+      stagedWriterFinished = true;
+      return 'staged-writer-finished';
+    }, { timeoutMs: 2000 });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(stagedWriterFinished, false, 'writer waits while reader owner JSON is staged but not published');
+    releaseOwnerStage();
+    assert.equal(await stagedReader, 'staged-reader-finished');
+    assert.equal(await stagedWriter, 'staged-writer-finished');
+    assert.equal(stagedWriterFinished, true);
+
     child = startChild('reader', rootPath, addonPath);
     await child.ready;
     let writeFinished = false;

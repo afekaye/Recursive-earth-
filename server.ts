@@ -4,6 +4,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { createServer as createViteServer } from 'vite';
 import { store } from './server/store.ts';
+import { registerGracefulShutdown } from './server/gracefulShutdown.ts';
 import { buildRecursiveEarthProjectZip } from './server/projectArchive.ts';
 import {
   getSafeErrorMessage,
@@ -3310,9 +3311,19 @@ async function startServer() {
     );
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Recursive Earth server listening on http://0.0.0.0:${PORT}`);
   });
+
+  registerGracefulShutdown(httpServer, store);
 }
 
-startServer();
+startServer().catch((error) => {
+  console.error('[Recursive Earth] Server startup failed:', error);
+  try {
+    store.close();
+  } catch (closeError) {
+    console.error('[Recursive Earth] Store close after startup failure also failed:', closeError);
+  }
+  process.exitCode = 1;
+});
