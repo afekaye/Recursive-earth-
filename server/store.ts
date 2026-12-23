@@ -1877,6 +1877,45 @@ export function mergeHydratedStateSafely(
   };
 }
 
+export interface NativeStorePersistenceDependencies {
+  storeDirectory: NativeReceiptDirectoryCapability;
+  backupDirectory: NativeReceiptDirectoryCapability;
+  quarantineDirectory: NativeReceiptDirectoryCapability;
+  onTransactionPhase?: (phase: import('./nativeStoreTransactionCoordinator.ts').NativeStoreTransactionPhase, index?: number) => void;
+}
+
+export interface NativeStorePersistencePaths {
+  storeDirectoryPath: string;
+  backupDirectoryPath: string;
+  quarantineDirectoryPath: string;
+}
+
+export type NativeStorePersistenceFactory = (
+  paths: NativeStorePersistencePaths,
+) => NativeStorePersistenceDependencies;
+
+function createNativeStorePersistenceDependencies(
+  paths: NativeStorePersistencePaths,
+): NativeStorePersistenceDependencies {
+  const addon = loadNativeReceiptDescriptorAddon();
+  const storeDirectory = openNativeReceiptStoreDirectory(addon, paths.storeDirectoryPath);
+  let backupDirectory: NativeReceiptDirectoryCapability | null = null;
+  let quarantineDirectory: NativeReceiptDirectoryCapability | null = null;
+  try {
+    backupDirectory = openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.backupDirectoryPath);
+    quarantineDirectory = openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.quarantineDirectoryPath);
+    return { storeDirectory, backupDirectory, quarantineDirectory };
+  } catch (error) {
+    const closeErrors: unknown[] = [];
+    for (const directory of [quarantineDirectory, backupDirectory, storeDirectory]) {
+      if (!directory) continue;
+      try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
+    }
+    if (closeErrors.length) throw new AggregateError([error, ...closeErrors], 'Native persistence dependency construction and cleanup failed.');
+    throw error;
+  }
+}
+
 export class RecursiveEarthStore {
   private state: RecursiveEarthState;
   private channelRequestTimestamps = new Map<string, number[]>();
@@ -1900,6 +1939,7 @@ export class RecursiveEarthStore {
   private lastAuditArchivedAt: string | null = null;
   private lastAuditArchiveError: string | null = null;
   private persistenceBlockedOnCorruption = false;
+  private lifecycleClosed = false;
   private lastRecoveryEvent: BackupSystemStatus['last_recovery_event'] = null;
   private lastEncryptedExportAt: string | null = null;
   private lastEncryptedRestoreAt: string | null = null;
@@ -1917,7 +1957,7 @@ export class RecursiveEarthStore {
     }
   >();
 
-  constructor(options?: { dataFile?: string; backupRoot?: string }) {
+  constructor(options?: { dataFile?: string; backupRoot?: string; nativePersistenceFactory?: NativeStorePersistenceFactory | null }) {
     this.dataFile = path.resolve(options?.dataFile || DATA_FILE);
     this.lastGoodFile = `${this.dataFile}.last-good`;
     const backupRoot = path.resolve(options?.backupRoot || DEFAULT_BACKUP_ROOT);
@@ -1927,26 +1967,23 @@ export class RecursiveEarthStore {
     this.auditArchiveDir = path.join(backupRoot, 'audit-archive');
     this.displacedCheckpointDir = path.join(backupRoot, 'displaced-checkpoints');
     const nativePersistenceRequired =
-      process.env.NODE_ENV === 'production' || Boolean(process.env.RE_NATIVE_DIRFD_ADDON?.trim());
-    this.nativeStoreDirectory = nativePersistenceRequired
-      ? openNativeReceiptStoreDirectory(
-          loadNativeReceiptDescriptorAddon(),
-          path.dirname(this.dataFile),
-        )
+      options?.nativePersistenceFactory !== null &&
+      (Boolean(options?.nativePersistenceFactory) ||
+        process.env.NODE_ENV === 'production' || Boolean(process.env.RE_NATIVE_DIRFD_ADDON?.trim()));
+    const nativeDependencies = nativePersistenceRequired
+      ? (options?.nativePersistenceFactory || createNativeStorePersistenceDependencies)({
+          storeDirectoryPath: path.dirname(this.dataFile),
+          backupDirectoryPath: this.localBackupDir,
+          quarantineDirectoryPath: this.quarantineDir,
+        })
       : null;
+    this.nativeStoreDirectory = nativeDependencies?.storeDirectory ?? null;
+    this.nativeBackupDirectory = nativeDependencies?.backupDirectory ?? null;
+    this.nativeQuarantineDirectory = nativeDependencies?.quarantineDirectory ?? null;
     this.nativeStoreTransactions = this.nativeStoreDirectory
-      ? new NativeStoreTransactionCoordinator(this.nativeStoreDirectory)
+      ? new NativeStoreTransactionCoordinator(this.nativeStoreDirectory, nativeDependencies?.onTransactionPhase)
       : null;
     try {
-      if (this.nativeStoreDirectory) {
-        const retainedRootPath = path.dirname(this.dataFile);
-        this.nativeBackupDirectory = openNativePrivateDirectory(
-          this.nativeStoreDirectory, retainedRootPath, this.localBackupDir,
-        );
-        this.nativeQuarantineDirectory = openNativePrivateDirectory(
-          this.nativeStoreDirectory, retainedRootPath, this.quarantineDir,
-        );
-      }
       // Replay any durable multi-file store intent before reading either state generation.
       this.nativeStoreTransactions?.recover();
       this.state = this.loadFromDisk();
@@ -1971,6 +2008,26 @@ export class RecursiveEarthStore {
       stagingRootDir: this.importStagingDir,
       maxAgeMs: 0,
     });
+  }
+
+  /**
+   * Close retained native capabilities after the HTTP server has drained.
+   * Closing the store directory is also the final kernel-lock release fence
+   * for a transaction whose durable outcome is uncertain.
+   */
+  public close(): void {
+    if (this.lifecycleClosed) return;
+    this.lifecycleClosed = true;
+    const errors: unknown[] = [];
+    for (const directory of [this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
+      if (!directory) continue;
+      try { directory.close(); } catch (error) { errors.push(error); }
+    }
+    if (errors.length) throw new AggregateError(errors, 'RecursiveEarthStore closed with one or more native capability close failures.');
+  }
+
+  public isClosed(): boolean {
+    return this.lifecycleClosed;
   }
 
   private enforceAuditRetentionWithArchival(targetState: RecursiveEarthState): {
@@ -2895,6 +2952,10 @@ export class RecursiveEarthStore {
     targetState: RecursiveEarthState = this.state,
     options?: { skipLastGood?: boolean; allowRestoreCommit?: boolean }
   ): boolean {
+    if (this.lifecycleClosed) {
+      this.lastPersistError = 'RecursiveEarthStore is closed; persistence is unavailable.';
+      return false;
+    }
     if (this.persistenceBlockedOnCorruption && !options?.allowRestoreCommit) {
       this.lastPersistError =
         'Atomic persistence blocked to protect unrecovered quarantined state from being overwritten.';
