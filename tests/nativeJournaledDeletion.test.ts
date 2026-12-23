@@ -195,3 +195,20 @@ test('fresh-process recovery preserves ambiguous deletion after unlink-before-re
   assert.equal([...fs.entries.keys()].some(name => name.startsWith('.re-delete-intent-')), true);
   assert.equal(fs.locked, true, 'uncertain recovery retains the transaction fence');
 });
+
+test('journal-unlink-before-directory-sync failpoint leaves the durable receipt for restart inventory', () => {
+  const fs = new FakeDirectory();
+  fs.add('target.bin', Buffer.from('receipt survives journal removal'));
+  const first = new NativeJournaledDeletion(fs.asCapability(), phase => {
+    if (phase === 'after_intent_unlinked_before_sync') throw new Error('simulated process crash');
+  });
+  assert.throws(() => first.remove('target.bin'), /simulated process crash/);
+  fs.processExit();
+
+  const second = new NativeJournaledDeletion(fs.asCapability());
+  second.recover();
+  assert.equal(fs.entries.has('target.bin'), false);
+  assert.equal([...fs.entries.keys()].some(name => name.startsWith('.re-delete-intent-')), false);
+  assert.equal([...fs.entries.keys()].some(name => name.startsWith('.re-delete-receipt-')), true,
+    'the receipt is retained when a crash occurs after journal unlink');
+});
