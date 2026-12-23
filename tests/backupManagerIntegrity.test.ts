@@ -3786,9 +3786,8 @@ test('AT-132: backup archive published before manifest failure remains an orphan
   }
 });
 
-test('AT-133: audit chunk published before index failure is not reconciled by the next batch retry', () => {
+test('AT-133: audit chunk published before index failure remains an orphan across retry', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-audit-index-fault-'));
-  const originalRename = fs.renameSync;
   const entries = [{
     id: 'audit-entry-132',
     actor_id: 'owner-1',
@@ -3803,32 +3802,25 @@ test('AT-133: audit chunk published before index failure is not reconciled by th
   }] as never;
   try {
     let injected = false;
-    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
-      if (!injected && path.basename(String(newPath)) === 'audit-index.json') {
+    const first = archiveOverflowAuditEntries(root, entries, undefined, undefined, phase => {
+      if (phase === 'after_chunk_published_before_index' && !injected) {
         injected = true;
-        const error = new Error('Injected audit index publication failure') as NodeJS.ErrnoException;
-        error.code = 'EIO';
-        throw error;
+        throw new Error('Injected audit index publication failure');
       }
-      return originalRename(oldPath, newPath);
-    }) as typeof fs.renameSync;
-
-    const first = archiveOverflowAuditEntries(root, entries);
+    });
     assert.equal(first.ok, false);
     assert.equal(injected, true);
     assert.equal(fs.readdirSync(root).filter(name => /^audit_chunk_.*\.json$/.test(name)).length, 1);
     assert.equal(fs.existsSync(path.join(root, 'audit-index.json')), false);
 
-    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     const retry = archiveOverflowAuditEntries(root, entries);
-    assert.equal(retry.ok, true);
+    assert.equal(retry.ok, true, retry.error);
     assert.equal(retry.newArchivedCount, 1);
     assert.equal(fs.readdirSync(root).filter(name => /^audit_chunk_.*\.json$/.test(name)).length, 2);
     const index = JSON.parse(fs.readFileSync(path.join(root, 'audit-index.json'), 'utf8'));
     assert.equal(index.total_archived_entries, 1);
     assert.equal(index.chunks.length, 1);
   } finally {
-    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
