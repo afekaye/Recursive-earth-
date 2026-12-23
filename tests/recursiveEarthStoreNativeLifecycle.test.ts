@@ -161,6 +161,7 @@ test('expired native staged imports are removed post-order through pinned descri
     pruneExpiredStagedImports(): void;
   };
   try {
+    fs.mkdirSync(stagingRoot, { recursive: true, mode: 0o700 });
     const stagedDir = fs.mkdtempSync(path.join(stagingRoot, 're-import-stage-owned-'));
     const nestedDir = path.join(stagedDir, 'nested');
     fs.mkdirSync(nestedDir, { mode: 0o700 });
