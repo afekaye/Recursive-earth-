@@ -10121,7 +10121,8 @@ export class RecursiveEarthStore {
         if (entry.type === 'file') {
           const pinned = directory.openReadArchive(entry.name, entry);
           try {
-            directory.unlinkPinned(entry.name, pinned);
+            const outcome = directory.unlinkPinned(entry.name, pinned);
+            if (outcome !== 'removed' && outcome !== 'absent') throw new Error(`Pinned staged file removal outcome: ${outcome}`);
           } finally {
             pinned.close();
           }
@@ -10129,7 +10130,8 @@ export class RecursiveEarthStore {
           const child = directory.openChildArchive(entry.name, entry);
           try {
             this.removeNativeStagedDirectoryContents(child);
-            directory.rmdirPinned(entry.name, child);
+            const outcome = directory.rmdirPinned(entry.name, child);
+            if (outcome !== 'removed' && outcome !== 'absent') throw new Error(`Pinned staged directory removal outcome: ${outcome}`);
           } finally {
             child.close();
           }
@@ -10164,7 +10166,8 @@ export class RecursiveEarthStore {
       }
       stage = root.openChildArchive(stageName, metadata);
       this.removeNativeStagedDirectoryContents(stage);
-      root.rmdirPinned(stageName, stage);
+      const outcome = root.rmdirPinned(stageName, stage);
+      if (outcome !== 'removed' && outcome !== 'absent') throw new Error(`Pinned staged root removal outcome: ${outcome}`);
       root.sync();
     } catch (error) {
       // A post-unlink fsync error is ambiguous. Reconcile by enumeration; never retry a name blindly.
