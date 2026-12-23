@@ -10503,8 +10503,20 @@ export class RecursiveEarthStore {
         throw new Error('Post-restore disk verification count mismatch.');
       }
 
-      // Phase 3: Promote verified state to .last-good and commit in-memory state
-      atomicWriteFile(this.lastGoodFile, diskRaw);
+      // Phase 3: Promote verified state to .last-good through the same
+      // native store journal. The primary write in phase 1 was already journaled;
+      // this second generation publication must not bypass the shared authority.
+      if (this.nativeStoreDirectory) {
+        if (!this.nativeStoreTransactions) {
+          throw new Error('Native store transaction coordinator is unavailable for restore shadow promotion.');
+        }
+        this.nativeStoreTransactions.commit([{
+          name: path.basename(this.lastGoodFile),
+          bytes: Buffer.from(diskRaw, 'utf8'),
+        }]);
+      } else {
+        atomicWriteFile(this.lastGoodFile, diskRaw);
+      }
       this.state = restoredCandidate;
       this.persistenceBlockedOnCorruption = false;
       this.descendantSeals.clear();
