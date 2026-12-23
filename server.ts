@@ -2146,6 +2146,7 @@ async function startServer() {
 
       if (!capability) {
         if (req.query.owner_proof_retry === '1') {
+          clearOwnerProofCookie(res);
           res.status(428).json({
             error: 'Owner proof cookie was not retained. Enable first-party cookies and retry the project archive request.',
             retry_required: false,
