@@ -7,7 +7,9 @@ import test from 'node:test';
 import {
   atomicWriteFile,
   archiveOverflowAuditEntries,
+  archiveDisplacedCheckpointRecords,
   createBackupBundle,
+  MAX_BACKUP_COMPRESSED_BYTES,
   MAX_BACKUP_PLAINTEXT_BYTES,
   readVerifiedBackupState,
   readArchivedAuditEntries,
@@ -20,6 +22,8 @@ import { RecursiveEarthStore } from '../server/store.ts';
 import { hashSecret } from '../server/security.ts';
 import { loadNativeReceiptDescriptorAddon } from '../server/receiptArchive/nativeAddonLoader.ts';
 import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
+import { readNativeBackupFile } from '../server/receiptArchive/nativeBackupOperations.ts';
+import zlib from 'node:zlib';
 
 
 function withPrimaryRenameFailure<T>(dataFile: string, action: () => T): { result: T; injected: boolean } {
