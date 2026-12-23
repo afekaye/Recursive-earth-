@@ -1701,11 +1701,7 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
         if (params.stagingDirectoryCapability) {
           removePinnedDirectoryTree(params.stagingDirectoryCapability, path.basename(stagedDir));
         } else {
-          if (params.stagingDirectoryCapability) {
-        removePinnedDirectoryTree(params.stagingDirectoryCapability, path.basename(stagedDir));
-      } else {
-        fs.rmSync(stagedDir, { recursive: true, force: true });
-      }
+          fs.rmSync(stagedDir, { recursive: true, force: true });
         }
       } catch {
         // Ignore cleanup error
@@ -1762,9 +1758,13 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
 
   if (!validAndRecoverable && stagedDir) {
     try {
-      fs.rmSync(stagedDir, { recursive: true, force: true });
+      if (params.stagingDirectoryCapability) {
+        removePinnedDirectoryTree(params.stagingDirectoryCapability, path.basename(stagedDir));
+      } else {
+        fs.rmSync(stagedDir, { recursive: true, force: true });
+      }
     } catch {
-      // Ignore cleanup error
+      // Preserve ambiguous cleanup evidence; the caller's staged directory remains discoverable.
     }
     stagedDir = null;
     stagedFilePath = null;
