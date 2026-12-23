@@ -20,12 +20,18 @@ test -f "$NODE_INCLUDE_DIR/node_api.h" || {
   exit 1
 }
 
+if [[ "${NATIVE_ADDON_TESTING:-0}" == "1" ]]; then
+  TEST_FLAGS=(-DRE_TESTING)
+else
+  TEST_FLAGS=()
+fi
+
 mkdir -p "$OUTPUT_DIR"
 tmp_file="$(mktemp "$OUTPUT_DIR/.native_dirfd_capability.XXXXXX")"
 cleanup() { rm -f "$tmp_file"; }
 trap cleanup EXIT
 
-"$CC_BIN" -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability \
+"$CC_BIN" -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability "${TEST_FLAGS[@]}" \
   -std=c11 -Wall -Wextra -Werror -O2 -pthread \
   -I"$NODE_INCLUDE_DIR" -Itests/native \
   tests/native/native_dirfd_capability.c \
