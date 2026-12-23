@@ -1008,6 +1008,8 @@ static int pinned_move_to_named_tombstone(re_dir *parent, const char *name,
   struct stat pinned, named;
   if (fstat(identity_fd, &pinned) != 0) rc = errno;
   else if (directory ? !S_ISDIR(pinned.st_mode) : !S_ISREG(pinned.st_mode)) rc = EINVAL;
+  else if (!directory && (!identity_file->has_opened_stat ||
+      !same_file_snapshot(&identity_file->opened_stat, &pinned))) rc = ESTALE;
   else if (fstatat(parent_fd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
     if (errno == ENOENT) { *outcome = RE_PINNED_MOVE_ABSENT; rc = 0; }
     else rc = errno;
@@ -1054,6 +1056,8 @@ static int pinned_unlink_named_tombstone(re_dir *parent, const char *tombstone_n
   struct stat pinned, named;
   if (fstat(identity_fd, &pinned) != 0) rc = errno;
   else if (directory ? !S_ISDIR(pinned.st_mode) : !S_ISREG(pinned.st_mode)) rc = EINVAL;
+  else if (!directory && (!identity_file->has_opened_stat ||
+      !same_file_snapshot(&identity_file->opened_stat, &pinned))) rc = ESTALE;
   else if (!directory && (!identity_file->has_opened_stat ||
       !same_file_snapshot(&identity_file->opened_stat, &pinned))) rc = ESTALE;
   else if (fstatat(parent_fd, tombstone_name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
