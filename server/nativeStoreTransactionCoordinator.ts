@@ -13,7 +13,8 @@ export type NativeStoreTransactionPhase =
   | 'after_intent_durable'
   | 'after_target_published'
   | 'after_targets_synced'
-  | 'after_journal_removed';
+  | 'after_journal_removed'
+  | 'after_journal_unlinked_before_sync';
 
 export interface NativeStoreTransactionEntry {
   name: string;
@@ -240,6 +241,9 @@ export class NativeStoreTransactionCoordinator {
       this.onPhase?.('after_targets_synced');
       this.verifyTargets(journalEntries);
       this.directory.unlink(JOURNAL_NAME);
+      // A process can die after unlink but before the directory fsync. Keep this
+      // boundary explicit so fresh-process tests cover the ambiguous durability window.
+      this.onPhase?.('after_journal_unlinked_before_sync');
       this.directory.sync();
       this.onPhase?.('after_journal_removed');
       this.release();
@@ -320,6 +324,8 @@ export class NativeStoreTransactionCoordinator {
     this.directory.sync();
     this.verifyTargets(journal.entries);
     this.directory.unlink(JOURNAL_NAME);
+    // Recovery has the same unlink/fsync crash window as the normal commit path.
+    this.onPhase?.('after_journal_unlinked_before_sync');
     this.directory.sync();
   }
 }
