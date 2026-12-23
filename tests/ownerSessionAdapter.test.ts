@@ -142,3 +142,32 @@ test('fails closed when the current user lookup or revocation store is unavailab
     { ok: false, reason: 'session_state_unavailable' }
   );
 });
+
+
+test('expired consumed proof may be acknowledged only after the caller opts into receipt-only revalidation', async () => {
+  const expiredScope = { ...scope, expiresAtMs: NOW - 10_000 };
+  assert.deepEqual(
+    await authorizeOwnerArchiveSession(local, expiredScope, deps()),
+    { ok: false, reason: 'expired_or_excessive_scope' },
+  );
+  const acknowledgement = await authorizeOwnerArchiveSession(
+    local,
+    expiredScope,
+    deps(),
+    { allowExpiredConsumedAcknowledgement: true },
+  );
+  assert.equal(acknowledgement.ok, true);
+  if (acknowledgement.ok) {
+    assert.equal(acknowledgement.expiresAtMs, expiredScope.expiresAtMs,
+      'revalidation preserves the original proof expiry in the canonical payload');
+  }
+  assert.deepEqual(
+    await authorizeOwnerArchiveSession(
+      { ...local, internalUserId: 'non-owner' },
+      expiredScope,
+      deps({ getCurrentUser: (id) => ({ id, role: 'steward' }) }),
+      { allowExpiredConsumedAcknowledgement: true },
+    ),
+    { ok: false, reason: 'not_owner' },
+  );
+});
