@@ -10,6 +10,9 @@ const JOURNAL_V2_NAME = 're-store-transaction-v2.json';
 const V2_STAGE_PREFIX = '.re-store-v2-stage-';
 const V2_TOMBSTONE_PREFIX = '.re-tombstone-v2-';
 const V2_RECEIPT_PREFIX = '.re-store-v2-receipt-';
+const isReservedDeletionArtifactName = (name: string): boolean =>
+  name.startsWith('.re-tombstone-') || name.startsWith('.re-delete-intent-') ||
+  name.startsWith('.re-delete-receipt-') || name.startsWith('.re-delete-stage-');
 const FORMAT_VERSION = 1;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_JOURNAL_BYTES = 64 * 1024;
@@ -162,7 +165,7 @@ function validateV2Journal(value: unknown): V2Journal {
     if (names.has(operation.name) || operation.name === JOURNAL_NAME || operation.name === JOURNAL_V2_NAME ||
         operation.name.startsWith('.re-store-stage-') ||
         operation.name.startsWith(V2_STAGE_PREFIX) || operation.name.startsWith(V2_TOMBSTONE_PREFIX) ||
-        operation.name.startsWith(V2_RECEIPT_PREFIX)) {
+        operation.name.startsWith(V2_RECEIPT_PREFIX) || isReservedDeletionArtifactName(operation.name)) {
       throw new NativeStoreTransactionError('Transaction target names are duplicated or reserved', 'CORRUPT');
     }
     names.add(operation.name);
@@ -305,7 +308,8 @@ function validateJournal(value: unknown): TransactionJournal {
         entry.name === JOURNAL_V2_NAME || entry.stage_name === JOURNAL_V2_NAME ||
         entry.name.startsWith('.re-store-stage-') ||
         entry.name.startsWith(V2_STAGE_PREFIX) || entry.name.startsWith(V2_TOMBSTONE_PREFIX) ||
-        entry.name.startsWith(V2_RECEIPT_PREFIX) || entry.stage_name.startsWith(V2_STAGE_PREFIX) ||
+        entry.name.startsWith(V2_RECEIPT_PREFIX) || isReservedDeletionArtifactName(entry.name) ||
+        isReservedDeletionArtifactName(entry.stage_name) || entry.stage_name.startsWith(V2_STAGE_PREFIX) ||
         entry.name === entry.stage_name ||
         names.has(entry.name) || stageNames.has(entry.stage_name) || names.has(entry.stage_name) ||
         !/^\.re-store-stage-[a-f0-9-]{36}-[0-8]$/.test(entry.stage_name) ||
@@ -486,6 +490,7 @@ export class NativeStoreTransactionCoordinator {
           removal.name === JOURNAL_NAME || removal.name === JOURNAL_V2_NAME ||
           removal.name.startsWith('.re-store-stage-') || removal.name.startsWith(V2_STAGE_PREFIX) ||
           removal.name.startsWith(V2_TOMBSTONE_PREFIX) || removal.name.startsWith(V2_RECEIPT_PREFIX) ||
+          isReservedDeletionArtifactName(removal.name) ||
           (removal.expected.type !== 'file' && removal.expected.type !== 'directory')) {
         throw new NativeStoreTransactionError('Store transaction v2 removal entry is invalid', 'LIMIT');
       }
