@@ -19,7 +19,7 @@ static const char *errno_name(int e) {
     case EACCES: return "EACCES"; case EBADF: return "EBADF";
     case EEXIST: return "EEXIST"; case EINVAL: return "EINVAL";
     case EIO: return "EIO"; case ELOOP: return "ELOOP";
-    case ENOENT: return "ENOENT"; case ENOMEM: return "ENOMEM";
+    case ENOENT: return "ENOENT"; case ENOLCK: return "ENOLCK"; case ENOMEM: return "ENOMEM";
     case ENOSPC: return "ENOSPC"; case ENOTDIR: return "ENOTDIR"; case ENOTEMPTY: return "ENOTEMPTY";
     case ENOTSUP: return "ENOTSUP"; case EPERM: return "EPERM";
     case EXDEV: return "EXDEV"; case EBUSY: return "EBUSY"; case ESTALE: return "ESTALE";
