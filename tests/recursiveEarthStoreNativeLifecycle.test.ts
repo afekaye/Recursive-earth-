@@ -144,10 +144,60 @@ test('store startup and process-local expiry pruning preserve staging directorie
 });
 
 
+test('expired native staged imports are removed post-order through pinned descriptors and unknown entries are preserved', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-staged-import-pinned-cleanup-'));
+  const stagingRoot = path.join(root, 'staging');
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(root, 'recursive-earth-state.json'),
+    backupRoot: root,
+    nativePersistenceFactory: (paths) => createNativeStoreTestDependencies(paths),
+  });
+  type StageRecord = {
+    stageId: string; backupId: string; stagedDir: string; stagedFilePath: string;
+    payloadSha256: string; expiresAtMs: number; preview: object;
+  };
+  const internals = store as unknown as {
+    stagedEncryptedImports: Map<string, StageRecord>;
+    pruneExpiredStagedImports(): void;
+  };
+  try {
+    const stagedDir = fs.mkdtempSync(path.join(stagingRoot, 're-import-stage-owned-'));
+    const nestedDir = path.join(stagedDir, 'nested');
+    fs.mkdirSync(nestedDir, { mode: 0o700 });
+    const stagedFilePath = path.join(stagedDir, 'decrypted-state.json');
+    fs.writeFileSync(stagedFilePath, '{"safe":true}', { mode: 0o600 });
+    fs.writeFileSync(path.join(stagedDir, '.staging-meta.json'), '{"owned":true}', { mode: 0o600 });
+    fs.writeFileSync(path.join(nestedDir, 'nested.txt'), 'nested', { mode: 0o600 });
+    internals.stagedEncryptedImports.set('stg_expired_native', {
+      stageId: 'stg_expired_native', backupId: 'backup-test', stagedDir, stagedFilePath,
+      payloadSha256: 'a'.repeat(64), expiresAtMs: Date.now() - 1, preview: {},
+    });
+    internals.pruneExpiredStagedImports();
+    assert.equal(fs.existsSync(stagedDir), false, 'post-order pinned cleanup removes the staged directory tree');
+    assert.equal(internals.stagedEncryptedImports.has('stg_expired_native'), false);
+
+    const unsafeDir = fs.mkdtempSync(path.join(stagingRoot, 're-import-stage-unsafe-'));
+    fs.symlinkSync('/etc/passwd', path.join(unsafeDir, 'unexpected-link'));
+    internals.stagedEncryptedImports.set('stg_unsafe_native', {
+      stageId: 'stg_unsafe_native', backupId: 'backup-test', stagedDir: unsafeDir,
+      stagedFilePath: path.join(unsafeDir, 'missing.json'), payloadSha256: 'b'.repeat(64),
+      expiresAtMs: Date.now() - 1, preview: {},
+    });
+    internals.pruneExpiredStagedImports();
+    assert.equal(fs.existsSync(path.join(unsafeDir, 'unexpected-link')), true,
+      'unknown symlink entries are not followed or deleted');
+    assert.equal(internals.stagedEncryptedImports.has('stg_unsafe_native'), true,
+      'cleanup uncertainty retains the in-memory stage record for reconciliation');
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('store close retries only native capabilities whose close previously failed', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-close-retry-'));
   let failBackupClose = true;
-  const closeAttempts = { quarantine: 0, backup: 0, store: 0 };
+  const closeAttempts = { quarantine: 0, backup: 0, staging: 0, store: 0 };
   const store = new RecursiveEarthStore({
     dataFile: path.join(root, 'recursive-earth-state.json'),
     backupRoot: root,
@@ -165,9 +215,9 @@ test('store close retries only native capabilities whose close previously failed
   try {
     assert.throws(() => store.close(), /close is incomplete/);
     assert.equal(store.isClosed(), true, 'store rejects new work after the first close attempt');
-    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 1, store: 1 });
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 1, staging: 0, store: 1 });
     store.close();
-    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 2, store: 1 },
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 2, staging: 0, store: 1 },
       'only the capability whose close failed is retried');
   } finally {
     store.close();
