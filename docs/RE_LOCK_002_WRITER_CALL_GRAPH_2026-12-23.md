@@ -12,7 +12,7 @@ Status: source inventory in progress; the graph is not yet globally serialized. 
 
 ### Bypass / exception paths identified
 
-- loadFromDisk can call publishNativeStoreFile to promote a recovered .last-good generation outside NativeStoreTransactionCoordinator.commit.
+- ~~loadFromDisk can call publishNativeStoreFile to promote a recovered .last-good generation outside NativeStoreTransactionCoordinator.commit.~~ **Addressed on PR #303 branch:** native startup promotion now calls the shared coordinator with a one-entry `.last-good` generation; a fresh-store regression test deletes the shadow and verifies startup recreates it with no journal/stage residue. This removes this one startup bypass only; restore promotion/rollback remain open.
 - confirmEncryptedBackupRestore commits the primary through persistToDisk(skipLastGood) but promotes .last-good with atomicWriteFile directly.
 - Its rollback path restores/removes primary and .last-good directly with atomicWriteFile / fs.rmSync; it does not use the shared journal.
 - publishNativeStoreFile and removeNativeStoreFile are descriptor-relative but are not themselves a multi-target transaction coordinator.
