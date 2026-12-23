@@ -4324,7 +4324,7 @@ test('native displaced-checkpoint archive and manifest recover as one coordinato
     const first = archiveDisplacedCheckpointRecords(root, params, firstDirectory, coordinator);
     assert.equal(first.ok, false);
     assert.ok(first.error?.includes('simulated displaced archive pair crash'));
-    assert.equal(firstDirectory.list().filter(name => /^dcp_.*\\.json\\.gz$/.test(name)).length, 1);
+    assert.equal(firstDirectory.list().filter(name => /^dcp_.*\.json\.gz$/.test(name)).length, 1);
     assert.equal(firstDirectory.list().some(name => name.endsWith('.manifest.json')), false);
   } finally {
     firstDirectory.close();
@@ -4334,7 +4334,7 @@ test('native displaced-checkpoint archive and manifest recover as one coordinato
   try {
     new NativeStoreTransactionCoordinator(recoveryDirectory).recover();
     const names = recoveryDirectory.list();
-    const archives = names.filter(name => /^dcp_.*\\.json\\.gz$/.test(name));
+    const archives = names.filter(name => /^dcp_.*\.json\.gz$/.test(name));
     const manifests = names.filter(name => name.endsWith('.manifest.json'));
     assert.equal(archives.length, 1);
     assert.equal(manifests.length, 1);
