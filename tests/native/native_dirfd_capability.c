@@ -29,6 +29,15 @@
 #error "Linux renameat2 is required; no pathname fallback is permitted"
 #endif
 
+#ifdef RE_NATIVE_TEST_FAILPOINTS
+static void native_test_failpoint(const char *name) {
+  const char *configured = getenv("RE_NATIVE_FAILPOINT");
+  if (configured && strcmp(configured, name) == 0) _exit(86);
+}
+#else
+#define native_test_failpoint(name) ((void)0)
+#endif
+
 enum cap_state { CAP_OPEN = 1, CAP_CLOSING = 2, CAP_CLOSED = 3 };
 
 struct re_dir {
@@ -1018,8 +1027,10 @@ static int pinned_move_to_named_tombstone(re_dir *parent, const char *name,
                      tombstone_name, RENAME_NOREPLACE) != 0) {
     rc = (errno == ENOSYS || errno == EPERM || errno == EINVAL) ? ENOTSUP : errno;
   } else {
+    if (directory) native_test_failpoint("directory_tombstone_after_rename_before_parent_fsync");
     int sync_rc;
     do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
+    if (directory) native_test_failpoint("directory_tombstone_after_parent_fsync");
     struct stat moved;
     if (fstatat(parent_fd, tombstone_name, &moved, AT_SYMLINK_NOFOLLOW) != 0 ||
         !same_inode_type(&pinned, &moved, directory)) {
@@ -1064,20 +1075,27 @@ static int pinned_unlink_named_tombstone(re_dir *parent, const char *tombstone_n
   } else if (!same_inode_type(&pinned, &named, directory)) {
     *outcome = RE_PINNED_STALE;
     rc = 0;
-  } else if (unlinkat(parent_fd, tombstone_name, directory ? AT_REMOVEDIR : 0) != 0) {
-    if (directory && errno == ENOTEMPTY) *outcome = RE_PINNED_STALE;
-    else *outcome = RE_PINNED_UNCERTAIN;
-    rc = 0;
   } else {
-    int sync_rc;
-    do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
-    *outcome = sync_rc == 0 ? RE_PINNED_REMOVED : RE_PINNED_UNCERTAIN;
-    rc = 0;
+    if (directory) native_test_failpoint("directory_tombstone_before_rmdir");
+    if (unlinkat(parent_fd, tombstone_name, directory ? AT_REMOVEDIR : 0) != 0) {
+      if (directory && errno == ENOTEMPTY) *outcome = RE_PINNED_STALE;
+      else *outcome = RE_PINNED_UNCERTAIN;
+      rc = 0;
+    } else {
+      if (directory) native_test_failpoint("directory_tombstone_after_rmdir_before_parent_fsync");
+      int sync_rc;
+      do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
+      if (directory) native_test_failpoint("directory_tombstone_after_parent_fsync");
+      *outcome = sync_rc == 0 ? RE_PINNED_REMOVED : RE_PINNED_UNCERTAIN;
+      rc = 0;
+    }
   }
   if (directory) dir_release(identity_directory); else file_release(identity_file);
   dir_release(parent);
   return rc;
 }
+
+/* replaced pinned tombstone body */
 
 int re_dir_move_pinned_to_tombstone(re_dir *dir, const char *name,
     const char *tombstone_name, re_file *identity_file, re_pinned_move_outcome *outcome) {
