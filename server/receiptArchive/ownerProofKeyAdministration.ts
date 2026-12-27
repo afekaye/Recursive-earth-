@@ -90,10 +90,10 @@ export class OwnerProofKeyAdministration {
     await this.assertProvisioningSigner(signer, keyId);
     const activeHeadSha = this.registry.activeKeyHeadSha256();
     if (this.registry.activeKeyId() !== null) throw new Error('owner_proof_key_provision_requires_no_active_key');
-    const authorization = await this.authorize(context, 'provision', keyId, 0, undefined, null, request);
+    const authorization = await this.authorize(context, 'provision', keyId, 0, undefined, activeHeadSha, request);
     return this.registry.commitAuthorizedLifecycle({
       action: 'provision', keyId, expectedGeneration: 0,
-      expectedActiveHeadSha256: null, authorization,
+      expectedActiveHeadSha256: activeHeadSha, authorization,
     });
   }
 
