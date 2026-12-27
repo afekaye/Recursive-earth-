@@ -30,3 +30,15 @@ This branch is an isolated remediation candidate. It does not modify the canonic
 2. Obtain separately authenticated Agent 2 review; the PR owner must not self-certify.
 3. Continue native cross-directory transaction work on its own exact base, including expected-predecessor CAS, fresh-process recovery and journal-unlink/root-directory-fsync crash boundaries.
 4. Keep the canonical ledger at 162/500 until formal sequential acceptance and Owner-approved ledger update.
+
+
+### Cycle 220 follow-up — strict control journal replay
+
+The consolidated branch now also ports the separate Cycle 220 strict-replay hardening:
+- bounded strict JSON parser (byte, depth, node, string and event ceilings);
+- duplicate-key and non-finite rejection;
+- exact root/event schemas;
+- strict non-boolean version/sequence/time and boolean health/quorum checks;
+- bounded Owner/reason/operation fields and recursive validation of approval/quorum claims.
+
+This closes the control journal's parser/schema gap identified in the 27-Dec reconciliation. It does not close the distinct durable replication gap: \`PENDING_REPLICATION\` still requires a real durable outbox, remote acknowledgement/retry, and cross-process reconciliation. The emergency-stop evidence ledger remains a synthetic verifier model, not a peer transport or production trust anchor.

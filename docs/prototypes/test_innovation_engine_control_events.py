@@ -148,5 +148,55 @@ class OwnerControlJournalTests(unittest.TestCase):
         with self.assertRaisesRegex(ControlError, "sequence or hash-chain"):
             OwnerControlJournal.restore_json(json.dumps(data), self.approval, self.quorum)
 
+
+    def test_restore_rejects_duplicate_json_keys(self):
+        with self.assertRaisesRegex(ControlError, "Duplicate JSON"):
+            OwnerControlJournal.restore_json('{"version":1,"version":1,"events":[]}', self.approval, self.quorum)
+
+    def test_restore_rejects_non_finite_json(self):
+        with self.assertRaises(ControlError):
+            OwnerControlJournal.restore_json('{"version":1,"events":[],"extra":NaN}', self.approval, self.quorum)
+
+    def test_restore_rejects_unknown_root_and_event_fields(self):
+        with self.assertRaisesRegex(ControlError, "root schema"):
+            OwnerControlJournal.restore_json('{"version":1,"events":[],"extra":true}', self.approval, self.quorum)
+        self.act("PAUSE", "strict-op", 10)
+        data = json.loads(self.journal.export_json())
+        data["events"][0]["extra"] = "unexpected"
+        with self.assertRaisesRegex(ControlError, "event schema"):
+            OwnerControlJournal.restore_json(json.dumps(data), self.approval, self.quorum)
+
+    def test_restore_rejects_boolean_version_and_timestamp(self):
+        data = {"version": True, "events": []}
+        with self.assertRaisesRegex(ControlError, "version"):
+            OwnerControlJournal.restore_json(json.dumps(data), self.approval, self.quorum)
+        self.act("PAUSE", "strict-op", 10)
+        data = json.loads(self.journal.export_json())
+        data["events"][0]["at"] = True
+        with self.assertRaisesRegex(ControlError, "timestamp"):
+            OwnerControlJournal.restore_json(json.dumps(data), self.approval, self.quorum)
+
+    def test_restore_rejects_oversized_and_deep_journals(self):
+        with self.assertRaisesRegex(ControlError, "byte limit"):
+            OwnerControlJournal.restore_json(" " * (1_048_577), self.approval, self.quorum)
+        nested = 0
+        for _ in range(34):
+            nested = [nested]
+        raw = json.dumps({"version": 1, "events": [], "padding": nested})
+        with self.assertRaisesRegex(ControlError, "depth or node limit"):
+            OwnerControlJournal.restore_json(raw, self.approval, self.quorum)
+
+    def test_append_rejects_boolean_time_and_non_boolean_flags(self):
+        with self.assertRaisesRegex(ControlError, "timestamp"):
+            self.journal.append("PAUSE", "owner:owner-1", "reason", "bad-time", {}, {}, True)
+        with self.assertRaisesRegex(ControlError, "flags must be booleans"):
+            self.journal.append("PAUSE", "owner:owner-1", "reason", "bad-flags", {}, {}, 10, health_ok=1)
+
+    def test_append_rejects_non_finite_receipt_claims(self):
+        with self.assertRaisesRegex(ControlError, "Non-finite"):
+            self.journal.append("PAUSE", "owner:owner-1", "reason", "bad-receipt",
+                                {"x": float("nan")}, {}, 10)
+
+
 if __name__ == "__main__":
     unittest.main()
