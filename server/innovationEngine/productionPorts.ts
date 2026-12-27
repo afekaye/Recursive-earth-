@@ -1,16 +1,11 @@
 import type { NativeReceiptDescriptorAddon } from "../receiptArchive/nativeCapability.ts";
+import type { CanonicalJournalPort } from "./canonicalJournal.ts";
 
 /**
  * These ports define the production integration seam only. Implementations must
  * provide durable semantics; shape validation below does not certify durability,
  * consensus, authentication, or crash recovery.
  */
-export interface CanonicalJournalPort<AppendCommand = unknown, Snapshot = unknown, Receipt = unknown> {
-  appendDurably(command: AppendCommand): Promise<Receipt>;
-  readSnapshot(): Promise<Snapshot>;
-  restoreSnapshot(snapshot: Snapshot, expectedHead: string): Promise<Receipt>;
-}
-
 export interface LeaseHistoryPort<GrantCommand = unknown, Snapshot = unknown, Receipt = unknown> {
   appendGrantDurably(command: GrantCommand): Promise<Receipt>;
   readVerifiedHistory(): Promise<Snapshot>;
