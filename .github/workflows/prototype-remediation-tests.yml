@@ -30,3 +30,5 @@ jobs:
       - name: Run prototype regression suite
         working-directory: docs/prototypes
         run: python -m unittest discover -s . -p "test_*.py" -v
+
+# Re-run consolidated remediation suite after strict control error-assertion correction and Cycle 226 binding integration.
