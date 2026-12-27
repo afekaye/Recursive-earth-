@@ -184,10 +184,10 @@ test('expired native staged imports are removed post-order through pinned descri
   });
   type StageRecord = {
     stageId: string; backupId: string; stagedDir: string; stagedFilePath: string;
-    stageName: string; stageEntry: { name: string; type: string; [key: string]: unknown };
+    stageName: string; stageEntry: any;
     payloadSha256: string; expiresAtMs: number; preview: object;
   };
-  const stagingCapability = (store as unknown as { nativeImportStagingDirectory: { listEntries(): Array<{ name: string; type: string; [key: string]: unknown }> } }).nativeImportStagingDirectory;
+  const stagingCapability = (store as unknown as { nativeImportStagingDirectory: { listEntries(): any[] } }).nativeImportStagingDirectory;
   const internals = store as unknown as {
     stagedEncryptedImports: Map<string, StageRecord>;
     pruneExpiredStagedImports(): void;
