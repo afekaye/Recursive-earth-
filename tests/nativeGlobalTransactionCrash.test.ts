@@ -56,6 +56,20 @@ const childProgram = `
       );
       const { intent_sha256: _intentDigest, ...intentBody } = args.intent;
       coordinator.execute(intentBody);
+    } else if (args.mode === 'snapshot') {
+      globalStore.runWithConsistentReadSnapshot(() => {
+        const readHeads = () => args.participants.map(item =>
+          stores.get(item.participantId).readLatestJournal(item.participantId)?.journal_sha256 ?? null,
+        );
+        const before = readHeads();
+        fs.writeFileSync(args.readyFile, JSON.stringify(before));
+        const pause = new Int32Array(new SharedArrayBuffer(4));
+        while (!fs.existsSync(args.releaseFile)) Atomics.wait(pause, 0, 0, 5);
+        const after = readHeads();
+        if (JSON.stringify(after) !== JSON.stringify(before)) {
+          throw new Error('mixed_generation_observed_inside_consistent_snapshot');
+        }
+      });
     } else if (args.mode === 'local') {
       const item = args.participants[0];
       const store = stores.get(item.participantId);
@@ -311,8 +325,10 @@ test('simultaneous global/local writers serialize on the participant directory u
       } else {
         assert.equal(globalReceipt, false, 'losing global writer must not publish a terminal receipt');
         assert.equal(actual, Buffer.from(localArgs.participants[0].localPayload, 'base64').toString('utf8'));
-        assert.throws(() => recover(f), /global_transaction_predecessor_cas_conflict/,
-          'restart recovery must keep the stale global intent fail-closed after the local winner');
+        assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
+          `re-global-intent-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), false,
+          'stale global intent must be rejected before durable publication');
+        assert.deepEqual(recover(f), [], 'no stale intent should remain for restart recovery');
       }
     } finally {
       f.cleanup();
@@ -339,8 +355,10 @@ test('global and local writers fail closed in either serialization order', () =>
         const local = runChild(localArgs);
         assert.equal(local.status, 0, local.stderr);
         const global = runChild(globalArgs);
-        assert.notEqual(global.status, 0, 'global writer must reject the stale participant journal predecessor');
+        assert.notEqual(global.status, 0, 'global writer must reject the stale participant journal predecessor before intent publication');
         assert.equal(fs.readFileSync(path.join(f.participants[0].root, f.participants[0].targetName), 'utf8'), 'local-result');
+        assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
+          `re-global-intent-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), false);
         assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
           `re-global-receipt-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), false);
       } else {
@@ -356,5 +374,115 @@ test('global and local writers fail closed in either serialization order', () =>
     } finally {
       f.cleanup();
     }
+  }
+});
+
+
+test('consistent multi-participant reader gate prevents a mixed-generation snapshot', async () => {
+  const f = fixture();
+  const snapshotReady = path.join(f.root, 'snapshot.ready');
+  const snapshotRelease = path.join(f.root, 'snapshot.release');
+  const writerReady = path.join(f.root, 'writer.ready');
+  const writerStart = path.join(f.root, 'writer.start');
+  const spawnTracked = (args: Record<string, unknown>) => {
+    const child = spawn(process.execPath,
+      ['--import', 'tsx', '--input-type=module', '-e', childProgram, JSON.stringify(args)],
+      { cwd: process.cwd(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }>(
+      resolve => child.once('close', (code, signal) => resolve({ code, signal, stdout, stderr })),
+    );
+    return { child, done };
+  };
+  const waitFor = async (file: string) => {
+    const deadline = Date.now() + 15_000;
+    while (!fs.existsSync(file)) {
+      if (Date.now() > deadline) throw new Error(`barrier file was not published: ${file}`);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  let snapshot: ReturnType<typeof spawnTracked> | undefined;
+  let writer: ReturnType<typeof spawnTracked> | undefined;
+  try {
+    snapshot = spawnTracked({
+      mode: 'snapshot', coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+      participants: f.participants, readyFile: snapshotReady, releaseFile: snapshotRelease,
+    });
+    await waitFor(snapshotReady);
+    writer = spawnTracked({
+      mode: 'global', startFile: writerStart, readyFile: writerReady,
+      coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+      participants: f.participants, intent: f.intent,
+    });
+    await waitFor(writerReady);
+    fs.writeFileSync(writerStart, 'go');
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.notEqual(writer.child.exitCode, 0,
+      'a writer must not commit while a consistent multi-participant read snapshot is held');
+    assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
+      `re-global-intent-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), false,
+      'a contending writer must not publish an intent during the snapshot');
+    for (const item of f.participants) {
+      assert.equal(fs.existsSync(path.join(item.root, item.targetName)), false,
+        'participant targets must remain at the pre-snapshot generation');
+    }
+    fs.writeFileSync(snapshotRelease, 'release');
+    const snapshotResult = await snapshot.done;
+    assert.equal(snapshotResult.code, 0, snapshotResult.stderr);
+    const firstWriterResult = await writer.done;
+    if (firstWriterResult.code !== 0) {
+      // Native lock contention is fail-fast on this capability. Retry after
+      // the snapshot scope releases; the successor must then make progress.
+      const retry = runChild({
+        mode: 'global', coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+        participants: f.participants, intent: f.intent,
+      });
+      assert.equal(retry.status, 0, retry.stderr);
+    }
+    for (const item of f.participants) {
+      assert.equal(fs.readFileSync(path.join(item.root, item.targetName), 'utf8'),
+        Buffer.from(item.globalPayload, 'base64').toString('utf8'));
+    }
+  } finally {
+    if (snapshot && snapshot.child.exitCode === null) snapshot.child.kill('SIGKILL');
+    if (writer && writer.child.exitCode === null) writer.child.kill('SIGKILL');
+    f.cleanup();
+  }
+});
+
+
+test('global coordinator lock remains poisoned after durable intent roll-forward failure', () => {
+  const f = fixture();
+  const coordinatorDirectory = addon.openTrusted(f.coordinatorRoot);
+  const globalDirectory = addon.openTrusted(f.globalRoot);
+  const globalStore = new NativeParticipantJournalStore(globalDirectory, coordinatorDirectory);
+  const stores = new Map<string, NativeParticipantJournalStore>();
+  const policies = new Map<string, string>();
+  const directories = f.participants.map(item => addon.openTrusted(item.root));
+  try {
+    f.participants.forEach((item, index) => {
+      stores.set(item.participantId, new NativeParticipantJournalStore(directories[index], coordinatorDirectory));
+      policies.set(item.participantId, item.policy);
+    });
+    const coordinator = new NativeGlobalTransactionCoordinator(
+      globalStore, stores, policies,
+      phase => { if (phase === 'after_global_intent_durable') throw new Error('injected_post_intent_failure'); },
+    );
+    const { intent_sha256: _intentDigest, ...intentBody } = f.intent;
+    assert.throws(() => coordinator.execute(intentBody), /injected_post_intent_failure/);
+    assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
+      `re-global-intent-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), true,
+      'the durable intent must remain available for fresh-process recovery');
+    assert.throws(() => globalStore.runWithCoordinatorLock(() => undefined),
+      /native_shared_writer_coordinator_poisoned/,
+      'the same process must not admit another writer after durable uncertainty');
+  } finally {
+    for (const directory of directories) directory.close();
+    globalDirectory.close();
+    coordinatorDirectory.close();
+    f.cleanup();
   }
 });

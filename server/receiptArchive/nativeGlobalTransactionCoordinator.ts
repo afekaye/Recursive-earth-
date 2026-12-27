@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   assertGlobalReceiptCompletesIntent,
   createParticipantReceipt,
+  createGlobalIntent,
   deriveAppliedParticipantJournal,
   validateGlobalIntent,
   validateGlobalReceipt,
@@ -26,10 +27,11 @@ export type NativeGlobalTransactionPhase =
   | 'after_terminal_global_receipt_published';
 
 /**
- * Roll-forward-only coordinator. Global intent is durably published before
- * the first participant journal is changed. Every participant is locked in
- * stable participant UUID order. Each participant's native transaction journal
- * supplies its own directory-inode lock and crash-recovery boundary.
+ * Roll-forward-only coordinator. The shared global writer fence is acquired
+ * before any participant lock. Participant operations are visited in the
+ * protocol's validated stable UUID order; local participant writers and readers
+ * re-enter the same global fence before touching their participant directory.
+ * The global fence remains held across intent publication and roll-forward.
  */
 export class NativeGlobalTransactionCoordinator {
   private readonly participants: Map<string, NativeParticipantJournalStore>;
@@ -45,13 +47,23 @@ export class NativeGlobalTransactionCoordinator {
 
   execute(body: GlobalIntentBody): GlobalReceipt {
     return this.globalStore.runWithCoordinatorLock(() => {
-      // Never publish a successor intent while an earlier transaction is
-      // unresolved. Recover/validate the durable intent set under the same
-      // coordinator lock before admitting another global transaction.
+      // Resolve earlier durable intents before admitting a successor.
       this.recoverAll();
+      // Validate the proposed body before any durable publication. The shared
+      // coordinator scope is already held, and participant reads re-enter it.
+      const proposed = createGlobalIntent(body);
+      this.assertPredecessors(proposed);
       const sealed = this.globalStore.writeGlobalIntent(body);
-      this.onPhase?.('after_global_intent_durable');
-      return this.rollForward(validateGlobalIntent(sealed));
+      try {
+        this.onPhase?.('after_global_intent_durable');
+        return this.rollForward(validateGlobalIntent(sealed));
+      } catch (error) {
+        // Once intent publication succeeds, any incomplete roll-forward is a
+        // durable uncertainty. Retain the shared global lock until process or
+        // capability teardown; recovery must run in a fresh process.
+        this.globalStore.poisonCoordinatorLock();
+        throw error;
+      }
     });
   }
 
@@ -59,9 +71,41 @@ export class NativeGlobalTransactionCoordinator {
     return this.globalStore.runWithCoordinatorLock(() => {
       const intents = this.globalStore.readGlobalIntents();
       const receipts: GlobalReceipt[] = [];
-      for (const intent of intents) receipts.push(this.rollForward(intent));
-      return receipts;
+      try {
+        for (const intent of intents) receipts.push(this.rollForward(intent));
+        return receipts;
+      } catch (error) {
+        if (intents.length > 0) this.globalStore.poisonCoordinatorLock();
+        throw error;
+      }
     });
+  }
+
+  private assertPredecessors(body: GlobalIntentBody): void {
+    for (const expected of body.participants) {
+      const store = this.participants.get(expected.participant_id);
+      if (!store) throw new Error('global_transaction_participant_unavailable');
+      const policyDigest = this.policyDigestByParticipant.get(expected.participant_id);
+      if (!policyDigest) throw new Error('global_transaction_participant_policy_unavailable');
+      const record = store.readParticipant(policyDigest);
+      if (!record || record.participant_id !== expected.participant_id ||
+          record.record_sha256 !== expected.participant_record_sha256 ||
+          record.policy_sha256 !== policyDigest) {
+        throw new Error('global_transaction_pre_intent_participant_identity_or_policy_conflict');
+      }
+      const current = store.readLatestJournal(expected.participant_id);
+      if ((current?.journal_sha256 ?? null) !== expected.expected_journal_sha256) {
+        throw new Error('global_transaction_pre_intent_predecessor_conflict');
+      }
+      const prepared = store.readPreparedJournal(
+        expected.participant_id, body.epoch_id, body.transaction_id, expected.prepared_journal_sha256,
+      );
+      if (!prepared || prepared.previous_journal_sha256 !== (current?.journal_sha256 ?? null) ||
+          prepared.sequence !== (current?.sequence ?? 0) + 1 ||
+          deriveAppliedParticipantJournal(prepared).journal_sha256 !== expected.next_journal_sha256) {
+        throw new Error('global_transaction_pre_intent_prepared_journal_conflict');
+      }
+    }
   }
 
   private rollForward(rawIntent: GlobalIntent): GlobalReceipt {

@@ -344,5 +344,11 @@ test('execute does not publish a successor while an earlier global intent is unr
   );
 
   assert.throws(() => coordinator.execute(secondIntent), /global_transaction_prepared_journal_missing/);
-  assert.equal(globalStore.readGlobalIntents().length, 1);
+  const durableIntentNames = [...coordinatorDir.files.keys()]
+    .filter(name => /^re-global-intent-[0-9a-f-]{36}-[0-9a-f-]{36}\.json$/.test(name));
+  assert.equal(durableIntentNames.length, 1,
+    'the unresolved earlier intent remains durable and the successor intent is not published');
+  assert.throws(() => globalStore.runWithCoordinatorLock(() => undefined),
+    /native_shared_writer_coordinator_poisoned/,
+    'the unresolved durable intent must poison the coordinator until fresh-process recovery');
 });

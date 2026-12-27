@@ -340,6 +340,9 @@ export class NativeStoreTransactionCoordinator {
     private readonly onPhase?: (phase: NativeStoreTransactionPhase, index?: number) => void,
   ) {}
 
+  /** True only while this coordinator deliberately retains its native lock after an uncertain durable outcome. */
+  hasRetainedLock(): boolean { return this.lockHeld; }
+
   recover(): void {
     this.acquire();
     try {

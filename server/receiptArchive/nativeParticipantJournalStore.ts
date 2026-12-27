@@ -24,6 +24,22 @@ import {
   requireNativeDirectoryIdentityV5,
   type NativeReceiptDirectoryCapability,
 } from './nativeCapability.ts';
+interface SharedCoordinatorLockState { depth: number; poisoned: boolean; }
+interface SharedParticipantLockState { depth: number; }
+const coordinatorLockStates = new WeakMap<object, SharedCoordinatorLockState>();
+const participantLockStates = new WeakMap<object, SharedParticipantLockState>();
+
+function coordinatorState(directory: object): SharedCoordinatorLockState {
+  let state = coordinatorLockStates.get(directory);
+  if (!state) { state = { depth: 0, poisoned: false }; coordinatorLockStates.set(directory, state); }
+  return state;
+}
+function participantState(directory: object): SharedParticipantLockState {
+  let state = participantLockStates.get(directory);
+  if (!state) { state = { depth: 0 }; participantLockStates.set(directory, state); }
+  return state;
+}
+
 
 const MAX_RECORD_BYTES = 2 * 1024 * 1024;
 const NAME = /^[A-Za-z0-9._-]{1,180}$/;
@@ -133,41 +149,59 @@ export class NativeParticipantJournalStore {
     }
   }
 
-  private participantLockDepth = 0;
   private withParticipantLock<T>(run: () => T): T {
-    if (this.participantLockDepth > 0) {
-      this.participantLockDepth += 1;
-      try { return run(); } finally { this.participantLockDepth -= 1; }
-    }
-    this.participantDirectory.lockExclusive();
-    try {
-      this.participantDirectory.assertLocked();
-      this.participantLockDepth = 1;
-      return run();
-    } finally {
-      this.participantLockDepth = 0;
-      this.participantDirectory.unlock();
-    }
+    // Every participant operation, including reads, enters the shared global
+    // coordinator scope first. The WeakMap is keyed by the retained native
+    // directory capability so distinct store wrappers over that capability
+    // share one re-entrant lock owner.
+    return this.withCoordinatorLock(() => {
+      const state = participantState(this.participantDirectory);
+      if (state.depth > 0) {
+        state.depth += 1;
+        try { return run(); } finally { state.depth -= 1; }
+      }
+      this.participantDirectory.lockExclusive();
+      try {
+        this.participantDirectory.assertLocked();
+        state.depth = 1;
+        return run();
+      } finally {
+        state.depth = 0;
+        this.participantDirectory.unlock();
+      }
+    });
   }
   runWithParticipantLock<T>(run: () => T): T { return this.withParticipantLock(run); }
 
-  private coordinatorLockDepth = 0;
   private withCoordinatorLock<T>(run: () => T): T {
-    if (this.coordinatorLockDepth > 0) {
-      this.coordinatorLockDepth += 1;
-      try { return run(); } finally { this.coordinatorLockDepth -= 1; }
+    const state = coordinatorState(this.coordinatorDirectory);
+    if (state.poisoned) throw new Error('native_shared_writer_coordinator_poisoned');
+    if (state.depth > 0) {
+      state.depth += 1;
+      try { return run(); } finally { state.depth -= 1; }
     }
     this.coordinatorDirectory.lockExclusive();
     try {
       this.coordinatorDirectory.assertLocked();
-      this.coordinatorLockDepth = 1;
+      state.depth = 1;
       return run();
     } finally {
-      this.coordinatorLockDepth = 0;
-      this.coordinatorDirectory.unlock();
+      state.depth = 0;
+      // A durable global intent whose roll-forward failed is an unresolved
+      // transaction fence. Keep the native lock pinned until capability/process
+      // teardown; a fresh process must perform recovery.
+      if (!state.poisoned) this.coordinatorDirectory.unlock();
     }
   }
   runWithCoordinatorLock<T>(run: () => T): T { return this.withCoordinatorLock(run); }
+  /** Hold the shared global coordinator fence across a complete multi-participant read. */
+  runWithConsistentReadSnapshot<T>(read: () => T): T { return this.withCoordinatorLock(read); }
+
+  poisonCoordinatorLock(): void {
+    const state = coordinatorState(this.coordinatorDirectory);
+    if (state.depth < 1) throw new Error('native_shared_writer_poison_requires_owned_lock');
+    state.poisoned = true;
+  }
 
   registerParticipant(record: ParticipantRecord, actualPolicySha256: string): ParticipantRecord {
     return this.withParticipantLock(() => {
@@ -255,41 +289,45 @@ export class NativeParticipantJournalStore {
   }
 
   applyPreparedJournal(previous: ParticipantJournal | null, prepared: ParticipantJournal): ParticipantJournal {
-    const checked = validateParticipantJournal(prepared);
-    if (checked.phase !== 'prepared') throw new Error('native_participant_prepared_phase_required');
-    assertParticipantJournalExtends(previous, checked);
-    const coordinator = new NativeStoreTransactionCoordinator(this.participantDirectory, this.onLocalTransactionPhase);
-    // Recover any interrupted participant-local transaction before inspecting
-    // target generations; otherwise a partially published target set is ambiguous.
-    coordinator.recover();
-    const entries: NativeStoreTransactionEntry[] = [];
-    for (const operation of checked.operations) {
-      const current = readOptional(this.participantDirectory, operation.name, 128 * 1024 * 1024);
-      if (current && current.byteLength === operation.byte_length &&
-          createHash('sha256').update(current).digest('hex') === operation.result_sha256) {
-        continue;
+    return this.withCoordinatorLock(() => {
+      const checked = validateParticipantJournal(prepared);
+      if (checked.phase !== 'prepared') throw new Error('native_participant_prepared_phase_required');
+      assertParticipantJournalExtends(previous, checked);
+      const coordinator = new NativeStoreTransactionCoordinator(this.participantDirectory, this.onLocalTransactionPhase);
+      try {
+        // Recovery and publication execute under the global-first shared scope.
+        coordinator.recover();
+        const entries: NativeStoreTransactionEntry[] = [];
+        for (const operation of checked.operations) {
+          const current = readOptional(this.participantDirectory, operation.name, 128 * 1024 * 1024);
+          if (current && current.byteLength === operation.byte_length &&
+              createHash('sha256').update(current).digest('hex') === operation.result_sha256) continue;
+          if (current === null ? operation.predecessor_sha256 !== null :
+              createHash('sha256').update(current).digest('hex') !== operation.predecessor_sha256) {
+            throw new Error('native_participant_operation_predecessor_cas_conflict');
+          }
+          const staged = readOptional(this.participantDirectory, operation.staged_name, 128 * 1024 * 1024);
+          if (!staged || staged.byteLength !== operation.byte_length ||
+              createHash('sha256').update(staged).digest('hex') !== operation.result_sha256) {
+            throw new Error('native_participant_staged_payload_missing_or_corrupt');
+          }
+          entries.push({ name: operation.name, bytes: staged, expectedCurrentSha256: operation.predecessor_sha256 });
+        }
+        if (entries.length > 0) coordinator.commit(entries);
+        for (const operation of checked.operations) {
+          const current = readOptional(this.participantDirectory, operation.name, 128 * 1024 * 1024);
+          if (!current || current.byteLength !== operation.byte_length ||
+              createHash('sha256').update(current).digest('hex') !== operation.result_sha256) {
+            throw new Error('native_participant_operation_result_readback_mismatch');
+          }
+        }
+        const { journal_sha256: _preparedDigest, ...body } = checked;
+        return createParticipantJournal({ ...body, phase: 'applied' });
+      } catch (error) {
+        if (coordinator.hasRetainedLock()) this.poisonCoordinatorLock();
+        throw error;
       }
-      if (current === null ? operation.predecessor_sha256 !== null :
-          createHash('sha256').update(current).digest('hex') !== operation.predecessor_sha256) {
-        throw new Error('native_participant_operation_predecessor_cas_conflict');
-      }
-      const staged = readOptional(this.participantDirectory, operation.staged_name, 128 * 1024 * 1024);
-      if (!staged || staged.byteLength !== operation.byte_length ||
-          createHash('sha256').update(staged).digest('hex') !== operation.result_sha256) {
-        throw new Error('native_participant_staged_payload_missing_or_corrupt');
-      }
-      entries.push({ name: operation.name, bytes: staged, expectedCurrentSha256: operation.predecessor_sha256 });
-    }
-    if (entries.length > 0) coordinator.commit(entries);
-    for (const operation of checked.operations) {
-      const current = readOptional(this.participantDirectory, operation.name, 128 * 1024 * 1024);
-      if (!current || current.byteLength !== operation.byte_length ||
-          createHash('sha256').update(current).digest('hex') !== operation.result_sha256) {
-        throw new Error('native_participant_operation_result_readback_mismatch');
-      }
-    }
-    const { journal_sha256: _preparedDigest, ...body } = checked;
-    return createParticipantJournal({ ...body, phase: 'applied' });
+    });
   }
 
   appendJournal(
