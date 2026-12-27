@@ -78,13 +78,13 @@ static void race(re_dir *dir, const char *ready_path, const char *release_path) 
      this service process held the root/participant transaction boundary.
      Success is possible only if the namespace boundary was broken. */
   re_pinned_move_outcome outcome = RE_PINNED_MOVE_UNCERTAIN;
-  require(re_dir_move_pinned_to_tombstone(dir, "candidate.dat", "candidate.cas-tombstone", pinned, &outcome),
+  require(re_dir_move_pinned_to_tombstone(dir, "candidate.dat", ".re-tombstone-broker-race", pinned, &outcome),
           "move the exact pinned predecessor to retained tombstone");
   if (outcome != RE_PINNED_MOVE_MOVED) fail("expected predecessor move did not complete", ESTALE);
   require(re_dir_sync(dir), "sync participant after tombstone move");
 
   re_file *tombstone = NULL;
-  require(re_dir_open_read(dir, "candidate.cas-tombstone", &tombstone), "open retained tombstone");
+  require(re_dir_open_read(dir, ".re-tombstone-broker-race", &tombstone), "open retained tombstone");
   char bytes[128] = {0}; size_t count = 0;
   require(re_file_read(tombstone, bytes, sizeof(bytes), &count), "read retained tombstone");
   const char expected[] = "broker-owned-original-inode";
@@ -98,7 +98,7 @@ static void race(re_dir *dir, const char *ready_path, const char *release_path) 
   int target_present = 0, tombstone_present = 0;
   for (size_t i = 0; i < entry_count; ++i) {
     if (strcmp(entries[i].name, "candidate.dat") == 0) target_present = 1;
-    if (strcmp(entries[i].name, "candidate.cas-tombstone") == 0) tombstone_present = 1;
+    if (strcmp(entries[i].name, ".re-tombstone-broker-race") == 0) tombstone_present = 1;
   }
   re_dir_entries_free(entries, entry_count);
   if (target_present || !tombstone_present) fail("unexpected target/tombstone inventory after broker move", EIO);
