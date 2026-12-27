@@ -79,8 +79,14 @@ function child(root: string, mode: 'commit' | 'recover', crashAt?: string) {
     RE_CROSS_ROOT: root,
     RE_CROSS_MODE: mode,
   };
-  if (crashAt) env.RE_CROSS_CRASH_AT = crashAt;
-  else delete env.RE_CROSS_CRASH_AT;
+  if (crashAt?.startsWith('native:')) {
+    env.RE_NATIVE_CRASH_AT = crashAt.slice('native:'.length);
+    delete env.RE_CROSS_CRASH_AT;
+  } else {
+    delete env.RE_NATIVE_CRASH_AT;
+    if (crashAt) env.RE_CROSS_CRASH_AT = crashAt;
+    else delete env.RE_CROSS_CRASH_AT;
+  }
   return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', childProgram], {
     cwd: process.cwd(), encoding: 'utf8', timeout: 30_000, env,
   });
@@ -107,7 +113,7 @@ test('cross-directory transaction publishes multiple participants and retains re
 
 for (const phase of [
   'after_intent_durable',
-  'after_tombstone_moved_before_participant_sync',
+  'after_tombstone_move_returned',
   'after_target_published_before_participant_sync',
   'after_receipt_durable_before_journal_unlink',
   'after_journal_unlinked_before_root_sync',
@@ -116,6 +122,22 @@ for (const phase of [
     const root = fixture();
     try {
       const crashed = child(root, 'commit', phase);
+      assert.equal(crashed.status, 197, crashed.stderr);
+      const recovery = child(root, 'recover');
+      assert.equal(recovery.status, 0, recovery.stderr);
+      assertRecovered(root);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+}
+
+for (const phase of [
+  'after_tombstone_rename_before_parent_fsync',
+  'after_tombstone_rename_after_parent_fsync',
+]) {
+  test('native C fresh-process recovery at ' + phase, { skip: !addonPath }, () => {
+    const root = fixture();
+    try {
+      const crashed = child(root, 'commit', 'native:' + phase);
       assert.equal(crashed.status, 197, crashed.stderr);
       const recovery = child(root, 'recover');
       assert.equal(recovery.status, 0, recovery.stderr);
