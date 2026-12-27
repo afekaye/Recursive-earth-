@@ -38,8 +38,8 @@ const childProgram = `
   const participantDirectories = [];
   const stores = new Map();
   const policies = new Map();
-  const crash = phase => {
-    if (args.crashAt === phase) process.kill(process.pid, 'SIGKILL');
+  const crash = (phase, participantId) => {
+    if (args.crashAt === phase || args.crashAt === phase + ':' + participantId) process.kill(process.pid, 'SIGKILL');
   };
   for (const item of args.participants) {
     const directory = native.openTrusted(item.root);
@@ -52,7 +52,7 @@ const childProgram = `
   try {
     if (args.mode === 'global') {
       const coordinator = new NativeGlobalTransactionCoordinator(
-        globalStore, stores, policies, phase => crash(phase),
+        globalStore, stores, policies, (phase, participantId) => crash(phase, participantId),
       );
       const { intent_sha256: _intentDigest, ...intentBody } = args.intent;
       coordinator.execute(intentBody);
@@ -100,7 +100,7 @@ function fixture() {
   const participants = [];
   const stores: NativeParticipantJournalStore[] = [];
   try {
-    for (let index = 0; index < 2; index += 1) {
+    for (let index = 0; index < 3; index += 1) {
       const participantRoot = path.join(root, `participant-${index}`);
       fs.mkdirSync(participantRoot, { mode: 0o700 });
       const directory = addon.openTrusted(participantRoot);
@@ -252,6 +252,32 @@ for (const crashAt of crashBoundaries) {
       }
       assert.deepEqual(recover(f).map(receipt => receipt.receipt_sha256),
         recovered.map(receipt => receipt.receipt_sha256), 'a second fresh recovery must be idempotent');
+    } finally {
+      f.cleanup();
+    }
+  });
+}
+
+
+for (const phase of ['after_participant_applied_journal_published', 'after_participant_receipt_published'] as const) {
+  test(`fresh-process three-participant SIGKILL recovery completes after the final participant at ${phase}`, () => {
+    const f = fixture();
+    try {
+      const finalParticipant = f.participants[f.participants.length - 1];
+      const child = runChild({
+        mode: 'global', crashAt: `${phase}:${finalParticipant.participantId}`,
+        coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+        participants: f.participants, intent: f.intent,
+      });
+      assert.equal(child.signal, 'SIGKILL', `child must terminate at final participant ${phase}: ${child.stderr}`);
+      const recovered = recover(f);
+      assert.equal(recovered.length, 1);
+      for (const item of f.participants) {
+        assert.equal(fs.readFileSync(path.join(item.root, item.targetName), 'utf8'),
+          Buffer.from(item.globalPayload, 'base64').toString('utf8'));
+      }
+      assert.deepEqual(recover(f).map(receipt => receipt.receipt_sha256),
+        recovered.map(receipt => receipt.receipt_sha256));
     } finally {
       f.cleanup();
     }
