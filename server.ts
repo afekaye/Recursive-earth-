@@ -18,12 +18,16 @@ import { syncProfileToSupabase, verifySupabaseAccessToken } from './server/supab
 import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
 import {
   authorizeOwnerArchiveSession,
-  authorizeAndIssueOwnerProof,
-  revalidateAndConsumeOwnerProof,
   type OwnerArchiveScope,
+  type OwnerSessionAdapterDependencies,
   type TrustedOwnerSessionContext,
 } from './server/receiptArchive/ownerSessionAdapter.ts';
-import type { OwnerProofCapability, OwnerProofSigner } from './server/receiptArchive/ownerProofLifecycle.ts';
+import {
+  authorizeAndIssueOwnerProof,
+  revalidateAndConsumeOwnerProof,
+  type OwnerProofCapability,
+  type OwnerProofSigner,
+} from './server/receiptArchive/ownerProofLifecycle.ts';
 import { createEnvironmentOwnerProofSigner } from './server/receiptArchive/ownerProofSigner.ts';
 import {
   inspectSupabaseUrlShape,
