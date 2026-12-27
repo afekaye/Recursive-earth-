@@ -27,10 +27,11 @@ export type NativeGlobalTransactionPhase =
   | 'after_terminal_global_receipt_published';
 
 /**
- * Roll-forward-only coordinator. Global intent is durably published before
- * the first participant journal is changed. Every participant is locked in
- * stable participant UUID order. Each participant's native transaction journal
- * supplies its own directory-inode lock and crash-recovery boundary.
+ * Roll-forward-only coordinator. The shared global writer fence is acquired
+ * before any participant lock. Participant operations are visited in the
+ * protocol's validated stable UUID order; local participant writers and readers
+ * re-enter the same global fence before touching their participant directory.
+ * The global fence remains held across intent publication and roll-forward.
  */
 export class NativeGlobalTransactionCoordinator {
   private readonly participants: Map<string, NativeParticipantJournalStore>;
