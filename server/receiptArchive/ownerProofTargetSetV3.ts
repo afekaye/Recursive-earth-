@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import type { NativeStoreTransactionCoordinator, NativeStoreTransactionEntry } from '../nativeStoreTransactionCoordinator.ts';
-import type { OwnerSessionAuthorization } from './ownerSessionAdapter.ts';
+import { authorizeOwnerArchiveSession, type OwnerArchiveScope, type OwnerSessionAdapterDependencies, type OwnerSessionAuthorization, type TrustedOwnerSessionContext } from './ownerSessionAdapter.ts';
 import type { OwnerProofSigner } from './ownerProofLifecycle.ts';
 import type { NativeOwnerProofKeyRegistry } from './ownerProofKeyRegistry.ts';
+import type { NativeOwnerProofTargetSetV3Ledger } from './ownerProofTargetSetV3Ledger.ts';
 import {
   assertCanonicalOwnerProofTargetSetUnchanged,
   type CanonicalOwnerProofTargetSet,
@@ -186,7 +187,7 @@ export async function commitOwnerProofTargetSetV3(input: {
   canonical: CanonicalOwnerProofTargetSet;
   keyRegistry: NativeOwnerProofKeyRegistry;
   effectId: string;
-  assertConsumed: (payloadSha256: string) => void;
+  ledger: NativeOwnerProofTargetSetV3Ledger;
   readRecord: (name: string) => Buffer | null;
   now?: () => number;
 }): Promise<'recorded' | 'already_recorded'> {
@@ -195,7 +196,7 @@ export async function commitOwnerProofTargetSetV3(input: {
   await verifyOwnerProofTargetSetCapabilityV3(
     input.signer, input.capability, input.authorization, input.canonical, input.keyRegistry, now,
   );
-  input.assertConsumed(input.capability.payloadSha256);
+  input.ledger.assertConsumed(input.capability.payloadSha256, input.capability.payload.authorizationId);
   // The final mutation-sensitive check is immediately adjacent to coordinator.commit.
   assertCanonicalOwnerProofTargetSetUnchanged(input.canonical);
 
@@ -257,6 +258,7 @@ export async function commitOwnerProofTargetSetV3(input: {
   try {
     input.coordinator.commit(coordinatorEntries, [
       input.keyRegistry.transactionPrecondition(input.capability.keyId),
+      input.ledger.transactionPrecondition(input.capability.payloadSha256, input.capability.payload.authorizationId),
     ]);
     return 'recorded';
   } catch (error) {
@@ -274,4 +276,68 @@ export async function commitOwnerProofTargetSetV3(input: {
     }
     return 'already_recorded';
   }
+}
+
+
+/** Revalidate a trusted middleware-created Owner session before v3 reservation and signing. */
+export async function authorizeAndIssueOwnerProofTargetSetV3(
+  context: TrustedOwnerSessionContext,
+  scope: OwnerArchiveScope,
+  sessionDependencies: OwnerSessionAdapterDependencies,
+  signer: OwnerProofSigner,
+  policyVersion: number,
+  canonical: CanonicalOwnerProofTargetSet,
+  keyRegistry: NativeOwnerProofKeyRegistry,
+  ledger: NativeOwnerProofTargetSetV3Ledger,
+): Promise<OwnerProofTargetSetCapabilityV3> {
+  const authorization = await authorizeOwnerArchiveSession(context, scope, sessionDependencies);
+  if (!authorization.ok) throw new Error(`owner_proof_v3_authorization_denied:${authorization.reason}`);
+  const capability = await issueOwnerProofTargetSetCapabilityV3(
+    signer, authorization, policyVersion, canonical, keyRegistry,
+  );
+  await ledger.reserveAndIssue(capability);
+  return capability;
+}
+
+/** Revalidate current role, identity mapping, session revocation and scope before one-time consumption. */
+export async function revalidateAndConsumeOwnerProofTargetSetV3(
+  capability: OwnerProofTargetSetCapabilityV3,
+  context: TrustedOwnerSessionContext,
+  scope: OwnerArchiveScope,
+  sessionDependencies: OwnerSessionAdapterDependencies,
+  signer: OwnerProofSigner,
+  canonical: CanonicalOwnerProofTargetSet,
+  keyRegistry: NativeOwnerProofKeyRegistry,
+  ledger: NativeOwnerProofTargetSetV3Ledger,
+): Promise<'consumed' | 'already_consumed'> {
+  const authorization = await authorizeOwnerArchiveSession(context, scope, sessionDependencies);
+  if (!authorization.ok) throw new Error(`owner_proof_v3_revalidation_denied:${authorization.reason}`);
+  const currentAuthorization = { ...authorization, issuedAtMs: capability.payload.issuedAtMs };
+  await verifyOwnerProofTargetSetCapabilityV3(
+    signer, capability, currentAuthorization, canonical, keyRegistry,
+    sessionDependencies.now ?? Date.now,
+  );
+  return ledger.consume(capability, currentAuthorization);
+}
+
+/**
+ * Preferred protected-effect entry point. It obtains a fresh trusted Owner
+ * authorization immediately before the v3 adapter, rather than accepting a
+ * caller-created authorization object as proof of current session state.
+ */
+export async function revalidateAndCommitOwnerProofTargetSetV3(
+  input: Omit<Parameters<typeof commitOwnerProofTargetSetV3>[0], 'authorization'> & {
+    context: TrustedOwnerSessionContext;
+    scope: OwnerArchiveScope;
+    sessionDependencies: OwnerSessionAdapterDependencies;
+  },
+): Promise<'recorded' | 'already_recorded'> {
+  const authorization = await authorizeOwnerArchiveSession(
+    input.context, input.scope, input.sessionDependencies,
+  );
+  if (!authorization.ok) throw new Error(`owner_proof_v3_effect_authorization_denied:${authorization.reason}`);
+  return commitOwnerProofTargetSetV3({
+    ...input,
+    authorization: { ...authorization, issuedAtMs: input.capability.payload.issuedAtMs },
+  });
 }
