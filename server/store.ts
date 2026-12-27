@@ -134,6 +134,9 @@ import {
   createBackupBundle,
   createEncryptedBackupBundle,
   decryptAndVerifyEncryptedBackupInIsolation,
+  recoverNativeEncryptedImportStages,
+  readNativeEncryptedImportStagePayload,
+  removeNativeEncryptedImportStage,
   hashFileSha256Sync,
   hasValidBackupStructure,
   listBackupManifests,
@@ -1891,6 +1894,7 @@ export interface NativeStorePersistenceDependencies {
   auditArchiveDirectory?: NativeReceiptDirectoryCapability;
   displacedCheckpointDirectory?: NativeReceiptDirectoryCapability;
   onTransactionPhase?: (phase: import('./nativeStoreTransactionCoordinator.ts').NativeStoreTransactionPhase, index?: number) => void;
+  importStagingDirectory?: NativeReceiptDirectoryCapability;
   beforeCapabilityClose?: (name: 'quarantine' | 'backup' | 'displaced' | 'staging' | 'store') => void;
 }
 
@@ -1900,6 +1904,7 @@ export interface NativeStorePersistencePaths {
   quarantineDirectoryPath: string;
   auditArchiveDirectoryPath?: string;
   displacedCheckpointDirectoryPath?: string;
+  importStagingDirectoryPath?: string;
 }
 
 export type NativeStorePersistenceFactory = (
@@ -1915,6 +1920,7 @@ function createNativeStorePersistenceDependencies(
   let quarantineDirectory: NativeReceiptDirectoryCapability | null = null;
   let auditArchiveDirectory: NativeReceiptDirectoryCapability | null = null;
   let displacedCheckpointDirectory: NativeReceiptDirectoryCapability | null = null;
+  let importStagingDirectory: NativeReceiptDirectoryCapability | null = null;
   try {
     backupDirectory = openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.backupDirectoryPath);
     quarantineDirectory = openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.quarantineDirectoryPath);
@@ -1924,16 +1930,20 @@ function createNativeStorePersistenceDependencies(
     displacedCheckpointDirectory = paths.displacedCheckpointDirectoryPath
       ? openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.displacedCheckpointDirectoryPath)
       : null;
+    importStagingDirectory = paths.importStagingDirectoryPath
+      ? openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.importStagingDirectoryPath)
+      : null;
     return {
       storeDirectory,
       backupDirectory,
       quarantineDirectory,
       auditArchiveDirectory: auditArchiveDirectory ?? undefined,
       displacedCheckpointDirectory: displacedCheckpointDirectory ?? undefined,
+      importStagingDirectory: importStagingDirectory ?? undefined,
     };
   } catch (error) {
     const closeErrors: unknown[] = [];
-    for (const directory of [displacedCheckpointDirectory, auditArchiveDirectory, quarantineDirectory, backupDirectory, storeDirectory]) {
+    for (const directory of [importStagingDirectory, displacedCheckpointDirectory, auditArchiveDirectory, quarantineDirectory, backupDirectory, storeDirectory]) {
       if (!directory) continue;
       try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
     }
@@ -2014,6 +2024,7 @@ export class RecursiveEarthStore {
           quarantineDirectoryPath: this.quarantineDir,
           auditArchiveDirectoryPath: this.auditArchiveDir,
           displacedCheckpointDirectoryPath: this.displacedCheckpointDir,
+          importStagingDirectoryPath: this.importStagingDir,
         })
       : null;
     this.nativeStoreDirectory = nativeDependencies?.storeDirectory ?? null;
@@ -2021,6 +2032,7 @@ export class RecursiveEarthStore {
     this.nativeQuarantineDirectory = nativeDependencies?.quarantineDirectory ?? null;
     this.nativeAuditDirectory = nativeDependencies?.auditArchiveDirectory ?? null;
     this.nativeDisplacedCheckpointDirectory = nativeDependencies?.displacedCheckpointDirectory ?? null;
+    this.nativeImportStagingDirectory = nativeDependencies?.importStagingDirectory ?? null;
     this.beforeNativeCapabilityClose = nativeDependencies?.beforeCapabilityClose;
     this.nativeStoreTransactions = this.nativeStoreDirectory
       ? new NativeStoreTransactionCoordinator(this.nativeStoreDirectory, nativeDependencies?.onTransactionPhase)
@@ -2041,9 +2053,10 @@ export class RecursiveEarthStore {
       this.nativeAuditTransactions?.recover();
       this.nativeDisplacedCheckpointTransactions?.recover();
       this.state = this.loadFromDisk();
+      if (this.nativeImportStagingDirectory) this.recoverNativeImportStagesAtStartup();
     } catch (startupError) {
       const closeErrors: unknown[] = [];
-      for (const directory of [this.nativeDisplacedCheckpointDirectory, this.nativeAuditDirectory, this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
+      for (const directory of [this.nativeImportStagingDirectory, this.nativeDisplacedCheckpointDirectory, this.nativeAuditDirectory, this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
         if (!directory) continue;
         try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
       }
@@ -10394,31 +10407,65 @@ export class RecursiveEarthStore {
   // Stage 1A-2: Encrypted Off-Host Backup Export & Safe Staged Import/Restore
   // ---------------------------------------------------------------------------
   private getNativeImportStagingDirectory(): NativeReceiptDirectoryCapability {
-    if (!this.nativeStoreDirectory) {
-      throw new Error('Native staged-import cleanup is unavailable outside native persistence mode.');
+    if (!this.nativeStoreDirectory || !this.nativeImportStagingDirectory) {
+      throw new Error('Native descriptor-relative import staging capability is unavailable; pathname fallback is prohibited.');
     }
-    if (!this.nativeImportStagingDirectory) {
-      const addon = loadNativeReceiptDescriptorAddon();
-      const directory = addon.openTrusted(path.resolve(this.importStagingDir));
-      try {
-        directory.assertPrivate();
-        this.nativeImportStagingDirectory = directory;
-      } catch (error) {
-        try { directory.close(); } catch { /* preserve validation error */ }
-        throw error;
-      }
-    }
+    this.nativeImportStagingDirectory.assertPrivate();
     return this.nativeImportStagingDirectory;
   }
 
-  private removeStagedImportDirectory(stagedDir: string): void {
+  private recoverNativeImportStagesAtStartup(): void {
+    const root = this.getNativeImportStagingDirectory();
+    const recovered = recoverNativeEncryptedImportStages<RecursiveEarthState>({
+      root,
+      validateState: isValidLoadedState,
+    });
+    for (const item of recovered.recovered) {
+      const preview: StagedImportPreview = {
+        stage_id: item.stageId,
+        backup_id: item.backupId,
+        created_at: item.createdAt,
+        schema_version: item.schemaVersion,
+        staged_at: item.verification.verified_at,
+        expires_at: new Date(item.expiresAtMs).toISOString(),
+        encrypted_bytes: item.encryptedBytes,
+        payload_sha256: item.payloadSha256,
+        verification: item.verification,
+        diff: buildBackupImportDiff(this.state, item.state),
+        required_confirmation_phrase: 'CONFIRM RESTORE LIVE STATE',
+      };
+      this.stagedEncryptedImports.set(item.stageId, {
+        stageId: item.stageId,
+        backupId: item.backupId,
+        stagedDir: path.join(this.importStagingDir, item.stageName),
+        stagedFilePath: path.join(this.importStagingDir, item.stageName, 'decrypted-state.json'),
+        stageName: item.stageName,
+        stageEntry: item.stageEntry,
+        payloadSha256: item.payloadSha256,
+        expiresAtMs: item.expiresAtMs,
+        preview,
+        preserveForRecovery: true,
+      });
+    }
+    // Invalid or unauthenticated stage directories remain untouched as evidence.
+    // They are deliberately not converted into trusted in-memory restore sessions.
+    if (recovered.errors.length > 0) {
+      this.lastPersistError = `One or more staged imports require Owner recovery review: ${recovered.errors.join(' | ')}`;
+    }
+  }
+
+  private removeStagedImportDirectory(
+    stagedDir: string,
+    stageName?: string,
+    stageEntry?: NativeReceiptEntryMetadata,
+  ): void {
     if (!this.nativeStoreDirectory) {
       // Non-native development/test mode only. Production native mode never falls back to recursive pathname deletion.
       fs.rmSync(stagedDir, { recursive: true, force: true });
       return;
     }
-    const root = this.getNativeImportStagingDirectory();
-    removePinnedDirectoryTree(root, path.basename(stagedDir));
+    if (!stageName || !stageEntry) throw new Error('Native staged-import cleanup requires the exact retained directory identity.');
+    removeNativeEncryptedImportStage(this.getNativeImportStagingDirectory(), stageName, stageEntry);
   }
 
   private pruneExpiredStagedImports(): void {
