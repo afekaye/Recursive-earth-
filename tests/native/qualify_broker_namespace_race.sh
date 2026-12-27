@@ -20,7 +20,7 @@ log="/tmp/native_dirfd_broker_race_${suffix}.log"
 cleanup() {
   if [[ -n "$broker_pid" ]]; then
     kill "$broker_pid" >/dev/null 2>&1 || true
-    wait "$broker_pid" >/dev/null 2>&1 || true
+    if ! wait "$broker_pid"; then cat "$log" >&2; exit 1; fi >/dev/null 2>&1 || true
   fi
   if [[ "$service_created" == "1" ]]; then sudo userdel "$service_user" >/dev/null 2>&1 || true; fi
   if [[ "$app_created" == "1" ]]; then sudo userdel "$app_user" >/dev/null 2>&1 || true; fi
