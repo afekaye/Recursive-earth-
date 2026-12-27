@@ -1983,6 +1983,8 @@ async function startServer() {
     if (!out.ok || !out.result) {
       res.status(out.persistenceFailed ? 409 : 400).json({
         error: out.error || 'Encrypted backup restoration failed.',
+        proof_status: ledger.status(capability.payload.authorizationId),
+        proof_replay_allowed: false,
         status: store.getBackupStatusSnapshot(),
       });
       return;
