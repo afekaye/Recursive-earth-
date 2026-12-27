@@ -436,3 +436,37 @@ test('consistent multi-participant reader gate prevents a mixed-generation snaps
     f.cleanup();
   }
 });
+
+
+test('global coordinator lock remains poisoned after durable intent roll-forward failure', () => {
+  const f = fixture();
+  const coordinatorDirectory = addon.openTrusted(f.coordinatorRoot);
+  const globalDirectory = addon.openTrusted(f.globalRoot);
+  const globalStore = new NativeParticipantJournalStore(globalDirectory, coordinatorDirectory);
+  const stores = new Map<string, NativeParticipantJournalStore>();
+  const policies = new Map<string, string>();
+  const directories = f.participants.map(item => addon.openTrusted(item.root));
+  try {
+    f.participants.forEach((item, index) => {
+      stores.set(item.participantId, new NativeParticipantJournalStore(directories[index], coordinatorDirectory));
+      policies.set(item.participantId, item.policy);
+    });
+    const coordinator = new NativeGlobalTransactionCoordinator(
+      globalStore, stores, policies,
+      phase => { if (phase === 'after_global_intent_durable') throw new Error('injected_post_intent_failure'); },
+    );
+    const { intent_sha256: _intentDigest, ...intentBody } = f.intent;
+    assert.throws(() => coordinator.execute(intentBody), /injected_post_intent_failure/);
+    assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
+      `re-global-intent-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), true,
+      'the durable intent must remain available for fresh-process recovery');
+    assert.throws(() => globalStore.runWithCoordinatorLock(() => undefined),
+      /native_shared_writer_coordinator_poisoned/,
+      'the same process must not admit another writer after durable uncertainty');
+  } finally {
+    for (const directory of directories) directory.close();
+    globalDirectory.close();
+    coordinatorDirectory.close();
+    f.cleanup();
+  }
+});
