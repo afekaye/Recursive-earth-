@@ -743,6 +743,7 @@ export function verifyBackupRestorability(
   backupDir: string,
   nativeDirectory?: NativeReceiptDirectoryCapability,
   nativeTransactions?: NativeStoreTransactionCoordinator,
+  skipManifestUpdate = false,
 ): BackupVerificationReport {
   const verifiedAt = new Date().toISOString();
   const checks: BackupVerificationCheck[] = [];
@@ -779,6 +780,40 @@ export function verifyBackupRestorability(
       checks: [{ name: 'backup_id', passed: false, detail: 'Rejected unsafe backup identifier.' }],
       errors,
     };
+  }
+
+  if (nativeTransactions && !skipManifestUpdate) {
+    if (!nativeDirectory) {
+      throw new Error('Native backup verification requires its retained directory capability.');
+    }
+    // The manifest and archive must be read from one cross-domain snapshot.
+    // Persist verification metadata only after releasing that read fence, using
+    // a compare-and-swap against the exact manifest bytes observed afterward.
+    const report = nativeTransactions.runWithConsistentReadSnapshot(() =>
+      verifyBackupRestorability(backupId, backupDir, nativeDirectory, undefined, true),
+    );
+    const manifestName = `${backupId}.manifest.json`;
+    const currentBytes = nativeTransactions.runWithConsistentReadSnapshot(() =>
+      nativeDirectory.list().includes(manifestName)
+        ? readNativeBackupFile(nativeDirectory, manifestName, 1024 * 1024)
+        : null,
+    );
+    if (currentBytes) {
+      const currentManifest = JSON.parse(currentBytes.toString('utf8')) as BackupManifest;
+      if (currentManifest.id === backupId) {
+        const updatedManifest: BackupManifest = {
+          ...currentManifest,
+          last_verified_at: report.verified_at,
+          last_verification: report,
+        };
+        nativeTransactions.commit([{
+          name: manifestName,
+          bytes: Buffer.from(JSON.stringify(updatedManifest, null, 2)),
+          expectedCurrentSha256: sha256Hex(currentBytes),
+        }]);
+      }
+    }
+    return report;
   }
 
   const manifestName = `${backupId}.manifest.json`;
@@ -1036,7 +1071,7 @@ export function verifyBackupRestorability(
       ? nativeDirectory.list().includes(manifestName)
       : fs.existsSync(manifestPath)
   );
-  if (manifest && manifestEntryExists) {
+  if (manifest && manifestEntryExists && !skipManifestUpdate) {
     const updatedManifest: BackupManifest = {
       ...manifest,
       last_verified_at: verifiedAt,
@@ -1068,24 +1103,33 @@ export function readVerifiedBackupState<T>(
 ): { state: T; report: BackupVerificationReport } | null {
   const report = verifyBackupRestorability(backupId, backupDir, nativeDirectory, nativeTransactions);
   if (!report.valid_and_recoverable) return null;
-  const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
-  const manifest = JSON.parse(nativeDirectory ? readNativeBackupFile(nativeDirectory, `${backupId}.manifest.json`, 1024 * 1024).toString('utf-8') : fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
-  if (path.basename(manifest.archive_filename) !== manifest.archive_filename) return null;
-  let archiveBytes: Buffer;
-  try {
-    archiveBytes = nativeDirectory ? readNativeBackupFile(nativeDirectory, manifest.archive_filename, MAX_BACKUP_COMPRESSED_BYTES) : readRegularFileNoFollow(path.join(backupDir, manifest.archive_filename));
-  } catch {
-    return null;
-  }
-  // Verification and consumption are separate opens. Re-check the digest on
-  // the bytes from the consumption descriptor so a pathname swap between
-  // those operations cannot substitute an unverified payload.
-  if (sha256Hex(archiveBytes) !== manifest.archive_sha256) return null;
-  const rawBuf = zlib.gunzipSync(archiveBytes, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES });
-  if (rawBuf.length !== manifest.raw_bytes || sha256Hex(rawBuf) !== manifest.state_sha256) return null;
-  const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
-  if (!validateState(parsed)) return null;
-  return { state: parsed, report };
+  const consumePinnedGeneration = (): { state: T; report: BackupVerificationReport } | null => {
+    const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
+    const manifest = JSON.parse(nativeDirectory
+      ? readNativeBackupFile(nativeDirectory, `${backupId}.manifest.json`, 1024 * 1024).toString('utf-8')
+      : fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
+    if (path.basename(manifest.archive_filename) !== manifest.archive_filename) return null;
+    let archiveBytes: Buffer;
+    try {
+      archiveBytes = nativeDirectory
+        ? readNativeBackupFile(nativeDirectory, manifest.archive_filename, MAX_BACKUP_COMPRESSED_BYTES)
+        : readRegularFileNoFollow(path.join(backupDir, manifest.archive_filename));
+    } catch {
+      return null;
+    }
+    // Verification and consumption are separate opens. Re-check the digest on
+    // the bytes from the consumption descriptor so a pathname swap between
+    // those operations cannot substitute an unverified payload.
+    if (sha256Hex(archiveBytes) !== manifest.archive_sha256) return null;
+    const rawBuf = zlib.gunzipSync(archiveBytes, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES });
+    if (rawBuf.length !== manifest.raw_bytes || sha256Hex(rawBuf) !== manifest.state_sha256) return null;
+    const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
+    if (!validateState(parsed)) return null;
+    return { state: parsed, report };
+  };
+  return nativeTransactions
+    ? nativeTransactions.runWithConsistentReadSnapshot(consumePinnedGeneration)
+    : consumePinnedGeneration();
 }
 
 export function recoverStateFromBackups<T>(params: {
