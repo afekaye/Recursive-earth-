@@ -9,6 +9,7 @@ import test from 'node:test';
 import { loadNativeReceiptDescriptorAddon, openNativeReceiptStoreDirectory } from '../server/receiptArchive/nativeAddonLoader.ts';
 import { NativeOwnerProofLedger, type OwnerProofSigner } from '../server/receiptArchive/ownerProofLifecycle.ts';
 import { assertCanonicalOwnerProofTargetSetUnchanged, canonicalizeOwnerProofTargetSet } from '../server/receiptArchive/ownerProofTargetSet.ts';
+import { commitOwnerProofTargetSetV3, issueOwnerProofTargetSetCapabilityV3 } from '../server/receiptArchive/ownerProofTargetSetV3.ts';
 import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
 import type { OwnerSessionAuthorization } from '../server/receiptArchive/ownerSessionAdapter.ts';
 
@@ -752,5 +753,64 @@ test('multi-target Owner proof scope reserves every coordinator journal namespac
     assert.throws(() => canonicalizeOwnerProofTargetSet([
       { name, expectedCurrentSha256: null, bytes },
     ]), /owner_proof_target_set_entry_invalid/);
+  }
+});
+
+
+test('v3 Owner proof binds the complete target and predecessor sets and atomically receipts all targets', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-v3-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const auth = authorization({ authorizationId: 'authz-v3-atomic', nonce: 'nonce-v3-atomic' });
+    const canonical = canonicalizeOwnerProofTargetSet([
+      { name: 'beta.json', expectedCurrentSha256: null, bytes: Buffer.from('beta-v3') },
+      { name: 'alpha.json', expectedCurrentSha256: null, bytes: Buffer.from('alpha-v3') },
+    ]);
+    const capability = await issueOwnerProofTargetSetCapabilityV3(signer, auth, 3, canonical);
+    assert.equal(capability.payload.formatVersion, 3);
+    assert.equal(capability.payload.targetSetIdentitySha256, canonical.targetSetIdentitySha256);
+    assert.equal(capability.payload.predecessorSetSha256, canonical.predecessorSetSha256);
+    assert.equal(capability.payload.resultSetSha256, canonical.resultSetSha256);
+    assert.equal(capability.payload.targetCount, 2);
+
+    const readRecord = (name: string): Buffer | null => {
+      const metadata = directory.listEntries().find((entry) => entry.name === name);
+      if (!metadata) return null;
+      assert.equal(metadata.type, 'file');
+      const file = directory.openReadArchive(name, metadata);
+      try {
+        const chunks: Buffer[] = [];
+        for (;;) {
+          const chunk = file.read(16 * 1024);
+          if (chunk.length === 0) break;
+          chunks.push(chunk);
+        }
+        directory.assertArchiveEntryIdentity(name, file);
+        file.assertUnchanged();
+        return Buffer.concat(chunks);
+      } finally { file.close(); }
+    };
+    const now = () => auth.issuedAtMs + 1;
+    const input = {
+      signer, coordinator, capability, authorization: auth, canonical,
+      effectId: 'restore-v3-multi-target',
+      assertConsumed: (payloadSha256: string) => {
+        assert.equal(payloadSha256, capability.payloadSha256);
+      },
+      readRecord, now,
+    };
+    assert.equal(await commitOwnerProofTargetSetV3(input), 'recorded');
+    assert.equal(readRecord('alpha.json')?.toString(), 'alpha-v3');
+    assert.equal(readRecord('beta.json')?.toString(), 'beta-v3');
+    const receiptName = `.owner-proof-${createHash('sha256').update(auth.authorizationId).digest('hex')}.receipt`;
+    const receipt = JSON.parse(readRecord(receiptName)!.toString('utf8')) as { atomicCommit?: boolean; targetCount?: number };
+    assert.equal(receipt.atomicCommit, true);
+    assert.equal(receipt.targetCount, 2);
+    assert.equal(await commitOwnerProofTargetSetV3(input), 'already_recorded');
+  } finally {
+    directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
