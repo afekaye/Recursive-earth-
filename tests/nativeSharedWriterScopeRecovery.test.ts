@@ -70,7 +70,7 @@ test('a successful shared writer scope releases the fence for its successor', ()
   try {
     const scoped = new NativeStoreTransactionCoordinator(backupDirectory, undefined, globalDirectory);
     scoped.runWithSharedWriterScope(() => {
-      backupDirectory.createExclusive('scope-proof', 0o600).close();
+      scoped.commit([{ name: 'scope-proof.json', bytes: Buffer.from('scoped') }]);
     });
     // A distinct capability and coordinator must acquire the same inode lock;
     // this detects a lock accidentally retained after a successful scope.
