@@ -2073,6 +2073,14 @@ export class RecursiveEarthStore {
     return this.nativeStoreTransactions.runWithConsistentReadSnapshot(read);
   }
 
+  /** Legacy stores without native descriptor capabilities retain their existing read behavior. */
+  private withPersistenceReadSnapshot<T>(read: () => T): T {
+    if (this.lifecycleClosed) throw new Error('RecursiveEarthStore is closed.');
+    return this.nativeStoreTransactions
+      ? this.nativeStoreTransactions.runWithConsistentReadSnapshot(read)
+      : read();
+  }
+
   /**
    * Read the canonical innovation-engine journal from the retained store root.
    * This is deliberately descriptor-relative and shares the same coordinator
@@ -5822,13 +5830,13 @@ export class RecursiveEarthStore {
   }
 
   public getAuditArchiveStatus(): AuditArchiveStatus {
-    return readAuditArchiveSummary(
+    return this.withPersistenceReadSnapshot(() => readAuditArchiveSummary(
       this.auditArchiveDir,
       this.state.audit_logs.length,
       this.lastAuditArchiveError,
       undefined,
       this.nativeAuditDirectory ?? undefined,
-    );
+    ));
   }
 
   public listArchivedAuditLogs(
@@ -5844,13 +5852,15 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may inspect archived audit logs.' };
     }
-    const readRes = readArchivedAuditEntries(this.auditArchiveDir, limit, this.nativeAuditDirectory ?? undefined);
-    return {
-      ok: true,
-      entries: readRes.entries,
-      errors: readRes.errors,
-      status: this.getAuditArchiveStatus(),
-    };
+    return this.withPersistenceReadSnapshot(() => {
+      const readRes = readArchivedAuditEntries(this.auditArchiveDir, limit, this.nativeAuditDirectory ?? undefined);
+      return {
+        ok: true,
+        entries: readRes.entries,
+        errors: readRes.errors,
+        status: this.getAuditArchiveStatus(),
+      };
+    });
   }
 
   public listHydrationConflicts(owner: EcosystemUser): HydrationConflictRecord[] {
@@ -10250,6 +10260,10 @@ export class RecursiveEarthStore {
   }
 
   public getBackupStatusSnapshot(): BackupSystemStatus {
+    return this.withPersistenceReadSnapshot(() => this.getBackupStatusSnapshotUnderSnapshot());
+  }
+
+  private getBackupStatusSnapshotUnderSnapshot(): BackupSystemStatus {
     const dataFileExists = fs.existsSync(this.dataFile);
     const lastGoodExists = fs.existsSync(this.lastGoodFile);
     let dataFileBytes = 0;
