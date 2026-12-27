@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import test from 'node:test';
 import {
   createGlobalIntent,
@@ -25,6 +25,11 @@ const childProgram = `
   import { createParticipantJournal, createParticipantReceipt } from './server/globalTransactionProtocol.ts';
   import { createHash } from 'node:crypto';
   const args = JSON.parse(process.argv[1]);
+  if (args.startFile) {
+    fs.writeFileSync(args.readyFile, 'ready');
+    const pause = new Int32Array(new SharedArrayBuffer(4));
+    while (!fs.existsSync(args.startFile)) Atomics.wait(pause, 0, 0, 5);
+  }
   const digest = value => createHash('sha256').update(value).digest('hex');
   const native = loadNativeReceiptDescriptorAddon();
   const coordinatorDirectory = native.openTrusted(args.coordinatorRoot);
@@ -168,6 +173,37 @@ function runChild(args: Record<string, unknown>) {
   });
 }
 
+
+async function runChildrenTogether(leftArgs: Record<string, unknown>, rightArgs: Record<string, unknown>) {
+  const startRoot = String(leftArgs.coordinatorRoot);
+  const startFile = path.join(startRoot, `.race-start-${randomUUID()}`);
+  const children = [leftArgs, rightArgs].map((args, index) => {
+    const readyFile = `${startFile}.${index}.ready`;
+    const childArgs = { ...args, startFile, readyFile };
+    const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', childProgram, JSON.stringify(childArgs)], {
+      cwd: process.cwd(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('simultaneous writer child timed out')); }, 45_000);
+      child.once('error', error => { clearTimeout(timer); reject(error); });
+      child.once('close', (code, signal) => { clearTimeout(timer); resolve({ code, signal, stdout, stderr }); });
+    });
+    return { readyFile, done };
+  });
+  const deadline = Date.now() + 15_000;
+  while (!children.every(child => fs.existsSync(child.readyFile))) {
+    if (Date.now() > deadline) throw new Error('simultaneous writer children did not reach barrier');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  fs.writeFileSync(startFile, 'go');
+  const [left, right] = await Promise.all(children.map(child => child.done));
+  return [left, right] as const;
+}
+
 function recover(f: ReturnType<typeof fixture>) {
   const coordinatorDirectory = addon.openTrusted(f.coordinatorRoot);
   const globalDirectory = addon.openTrusted(f.globalRoot);
@@ -221,6 +257,40 @@ for (const crashAt of crashBoundaries) {
     }
   });
 }
+
+test('simultaneous global/local writers serialize on the participant directory under process contention', async () => {
+  for (let iteration = 0; iteration < 12; iteration += 1) {
+    const f = fixture();
+    try {
+      const localArgs = {
+        mode: 'local', coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+        participants: [{ ...f.participants[0], localPayload: Buffer.from(`local-race-${iteration}`).toString('base64') }],
+        localEpoch: f.localEpoch, localTransaction: f.localTransaction,
+      };
+      const globalArgs = {
+        mode: 'global', coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+        participants: f.participants, intent: f.intent,
+      };
+      const [local, global] = await runChildrenTogether(localArgs, globalArgs);
+      assert.equal(local.signal, null, local.stderr);
+      assert.equal(global.signal, null, global.stderr);
+      assert.notEqual(local.code === 0, global.code === 0,
+        `exactly one competing writer must commit (iteration ${iteration}); local=${local.stderr}; global=${global.stderr}`);
+      const globalReceipt = fs.existsSync(path.join(f.coordinatorRoot,
+        `re-global-receipt-${f.intent.epoch_id}-${f.intent.transaction_id}.json`));
+      const actual = fs.readFileSync(path.join(f.participants[0].root, f.participants[0].targetName), 'utf8');
+      if (global.code === 0) {
+        assert.equal(globalReceipt, true, 'global winner must publish its terminal receipt');
+        assert.equal(actual, Buffer.from(f.participants[0].globalPayload, 'base64').toString('utf8'));
+      } else {
+        assert.equal(globalReceipt, false, 'losing global writer must not publish a terminal receipt');
+        assert.equal(actual, Buffer.from(localArgs.participants[0].localPayload, 'base64').toString('utf8'));
+      }
+    } finally {
+      f.cleanup();
+    }
+  }
+});
 
 test('global and local writers fail closed in either serialization order', () => {
   for (const winner of ['local', 'global'] as const) {
