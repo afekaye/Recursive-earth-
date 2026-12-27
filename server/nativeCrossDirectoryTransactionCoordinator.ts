@@ -2,7 +2,6 @@ import crypto from 'node:crypto';
 import type {
   NativeReceiptDirectoryCapability,
   NativeReceiptEntryMetadata,
-  NativeReceiptFileCapability,
 } from './receiptArchive/nativeCapability.ts';
 
 const JOURNAL_NAME = '.re-cross-dir-journal.json';
