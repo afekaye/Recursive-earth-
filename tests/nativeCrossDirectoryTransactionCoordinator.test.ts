@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { NativeCrossDirectoryTransactionCoordinator } from '../server/nativeCrossDirectoryTransactionCoordinator.ts';
+import { requireNativeMountIdentityV4 } from '../server/receiptArchive/nativeCapability.ts';
 import {
   loadNativeReceiptDescriptorAddon,
   openNativeReceiptStoreDirectory,
@@ -24,7 +25,7 @@ const childProgram = `
     const mode = process.env.RE_CROSS_MODE;
     const coordinator = new NativeCrossDirectoryTransactionCoordinator(root, phase => {
       if (process.env.RE_CROSS_CRASH_AT === phase) process.exit(86);
-    });
+    }, process.env.RE_MOUNT_IDENTITY_EPOCH ?? '');
     if (mode === 'commit' || mode === 'commit-twice') {
       coordinator.commit([
         { stageParticipant: 'staging', targetParticipant: 'primary', targetName: 'state.json',
@@ -99,12 +100,16 @@ function fixture(): string {
   return rootPathValue;
 }
 
-function child(root: string, mode: 'commit' | 'commit-twice' | 'recover' | 'read', crashAt?: string) {
+const MOUNT_EPOCH = '11111111-1111-4111-8111-111111111111';
+
+function child(root: string, mode: 'commit' | 'commit-twice' | 'recover' | 'read', crashAt?: string,
+               mountEpoch = MOUNT_EPOCH) {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     RE_NATIVE_DIRFD_ADDON: addonPath!,
     RE_CROSS_ROOT: root,
     RE_CROSS_MODE: mode,
+    RE_MOUNT_IDENTITY_EPOCH: mountEpoch,
   };
   if (crashAt?.startsWith('native:')) {
     env.RE_NATIVE_FAILPOINT = crashAt.slice('native:'.length);
@@ -139,6 +144,22 @@ test('cross-directory transaction publishes multiple participants and retains re
     assert.equal(gatedRead.status, 0, gatedRead.stderr);
     assert.equal(gatedRead.stdout, 'new-state-generation');
     assertRecovered(root);
+    const receiptName = fs.readdirSync(root).find(name => name.startsWith('.re-cross-dir-receipt-'));
+    assert.ok(receiptName, 'completion receipt is durable');
+    const receipt = JSON.parse(fs.readFileSync(path.join(root, receiptName), 'utf8')) as {
+      format_version: number; mount_epoch: string; root_mount_id_unique: string;
+      participants: Array<{ identity: { identity_version: number; mnt_id_unique: string } }>;
+    };
+    assert.equal(receipt.format_version, 2, 'receipt uses mount-bound schema v2');
+    assert.equal(receipt.mount_epoch, MOUNT_EPOCH, 'receipt binds the trusted restart epoch');
+    assert.match(receipt.root_mount_id_unique, /^(0|[1-9][0-9]*)$/, 'receipt binds the root journal authority mount');
+    const rootCapability = loadNativeReceiptDescriptorAddon().openTrusted(root);
+    try {
+      assert.equal(receipt.root_mount_id_unique, requireNativeMountIdentityV4(rootCapability).mntIdUnique.toString(),
+        'receipt root mount identity matches the retained root descriptor');
+    } finally { rootCapability.close(); }
+    assert.ok(receipt.participants.every(participant => participant.identity.identity_version === 4 &&
+      typeof participant.identity.mnt_id_unique === 'string'), 'every participant receipt binds a unique mount ID');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -203,7 +224,7 @@ test('stale expected predecessor is rejected before root intent publication', { 
     const expected = primary.listEntries().find(item => item.name === 'state.json');
     assert.ok(expected);
     fs.writeFileSync(path.join(rootPathValue, 'primary', 'state.json'), 'changed-before-intent');
-    const coordinator = new NativeCrossDirectoryTransactionCoordinator(root);
+    const coordinator = new NativeCrossDirectoryTransactionCoordinator(root, undefined, MOUNT_EPOCH);
     assert.throws(() => coordinator.commit([{
       stageParticipant: 'staging', targetParticipant: 'primary', targetName: 'state.json',
       bytes: Buffer.from('new-state-generation'), expectedPredecessor: expected,
@@ -216,6 +237,48 @@ test('stale expected predecessor is rejected before root intent publication', { 
     root.close();
     fs.rmSync(rootPathValue, { recursive: true, force: true });
   }
+});
+
+test('bind mounts of the same filesystem have distinct unique mount identities when provisioned', {
+  skip: !addonPath || !process.env.RE_BIND_MOUNT_IDENTITY_ROOT,
+}, () => {
+  const root = process.env.RE_BIND_MOUNT_IDENTITY_ROOT!;
+  const sourcePath = path.join(root, 'source');
+  const bindPath = path.join(root, 'bind');
+  const sourceStat = fs.statSync(sourcePath);
+  const bindStat = fs.statSync(bindPath);
+  assert.equal(sourceStat.dev, bindStat.dev, 'bind pair must resolve to the same filesystem device');
+  const addon = loadNativeReceiptDescriptorAddon();
+  const source = addon.openTrusted(sourcePath);
+  const bind = addon.openTrusted(bindPath);
+  try {
+    const sourceMount = requireNativeMountIdentityV4(source);
+    const bindMount = requireNativeMountIdentityV4(bind);
+    assert.equal(sourceMount.identityAbiVersion, 4);
+    assert.equal(bindMount.identityAbiVersion, 4);
+    assert.equal(sourceMount.mntIdUniqueValid, true);
+    assert.equal(bindMount.mntIdUniqueValid, true);
+    assert.notEqual(sourceMount.mntIdUnique, bindMount.mntIdUnique,
+      'distinct bind mounts must not collapse to the same unique mount identity');
+  } finally {
+    source.close();
+    bind.close();
+  }
+});
+
+test('a changed boot/mount epoch blocks recovery and preserves the durable journal', { skip: !addonPath }, () => {
+  const root = fixture();
+  try {
+    const crashed = child(root, 'commit', 'after_intent_durable');
+    assert.equal(crashed.status, 86, crashed.stderr);
+    const changedEpoch = '22222222-2222-4222-8222-222222222222';
+    const recovery = child(root, 'recover', undefined, changedEpoch);
+    assert.equal(recovery.status, 23, recovery.stderr);
+    assert.equal(recovery.stderr.trim(), 'UNCERTAIN', 'epoch mismatch is reported as an uncertain, fail-closed recovery result');
+    assert.equal(fs.readFileSync(path.join(root, 'primary', 'state.json'), 'utf8'), 'old-state-generation');
+    assert.equal(fs.existsSync(path.join(root, '.re-cross-dir-journal.json')), true,
+      'journal remains available for explicit reconciliation');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('foreign target replacement after durable intent fails closed and preserves evidence', { skip: !addonPath }, () => {

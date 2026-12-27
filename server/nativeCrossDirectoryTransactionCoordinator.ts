@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { requireNativeMountIdentityV4 } from './receiptArchive/nativeCapability.ts';
 import type {
   NativeReceiptDirectoryCapability,
   NativeReceiptEntryMetadata,
@@ -35,10 +36,11 @@ export interface CrossDirectoryWrite {
 }
 
 interface ParticipantIdentity {
-  identity_version: 3;
+  identity_version: 4;
   type: 'directory';
   dev64: string;
   ino64: string;
+  mnt_id_unique: string;
   mode: number;
 }
 
@@ -73,7 +75,11 @@ interface OperationRecord {
 }
 
 interface JournalBody {
-  format_version: 1;
+  format_version: 2;
+  /** Trusted boot/mount-namespace epoch supplied by the service launcher; stable across process restarts, changes across reboot. */
+  mount_epoch: string;
+  /** Unique mount identity of the root journal authority itself. */
+  root_mount_id_unique: string;
   generation: number;
   transaction_id: string;
   created_at: string;
@@ -143,14 +149,20 @@ function assertTargetComponent(name: string): void {
   }
 }
 
-function participantIdentity(entry: NativeReceiptEntryMetadata): ParticipantIdentity {
+function participantIdentity(entry: NativeReceiptEntryMetadata, directory: NativeReceiptDirectoryCapability): ParticipantIdentity {
   if (entry.identityVersion !== 3 || entry.type !== 'directory' ||
       typeof entry.dev64 !== 'bigint' || typeof entry.ino64 !== 'bigint' ||
       !Number.isInteger(entry.mode)) {
-    throw new NativeCrossDirectoryTransactionError('Participant lacks exact native directory identity v3', 'CORRUPT');
+    throw new NativeCrossDirectoryTransactionError('Participant lacks exact native directory entry identity', 'CORRUPT');
   }
-  return { identity_version: 3, type: 'directory',
-    dev64: entry.dev64.toString(), ino64: entry.ino64.toString(), mode: entry.mode };
+  let mountIdentity: ReturnType<typeof requireNativeMountIdentityV4>;
+  try { mountIdentity = requireNativeMountIdentityV4(directory); }
+  catch (error) {
+    throw new NativeCrossDirectoryTransactionError(`Participant lacks required STATX_MNT_ID_UNIQUE ABI v4 identity: ${String(error)}`, 'UNCERTAIN');
+  }
+  return { identity_version: 4, type: 'directory',
+    dev64: entry.dev64.toString(), ino64: entry.ino64.toString(),
+    mnt_id_unique: mountIdentity.mntIdUnique.toString(), mode: entry.mode };
 }
 
 function sameParticipant(actual: NativeReceiptEntryMetadata, expected: ParticipantIdentity): boolean {
@@ -249,8 +261,11 @@ function validateJournal(value: unknown): Journal {
   }
   const item = value as Record<string, unknown>;
   const fields = ['format_version', 'generation', 'transaction_id', 'created_at', 'participants', 'operations', 'journal_sha256'];
-  if (Object.keys(item).sort().join('|') !== fields.sort().join('|') ||
-      item.format_version !== 1 || !Number.isSafeInteger(item.generation) || (item.generation as number) < 1 ||
+  if (Object.keys(item).sort().join('|') !== fields.concat('mount_epoch', 'root_mount_id_unique').sort().join('|') ||
+      item.format_version !== 2 || typeof item.mount_epoch !== 'string' ||
+      !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(item.mount_epoch) ||
+      typeof item.root_mount_id_unique !== 'string' || !/^(0|[1-9][0-9]*)$/.test(item.root_mount_id_unique) ||
+      !Number.isSafeInteger(item.generation) || (item.generation as number) < 1 ||
       typeof item.transaction_id !== 'string' ||
       !/^[a-f0-9-]{36}$/.test(item.transaction_id) || typeof item.created_at !== 'string' ||
       !Array.isArray(item.participants) || !Array.isArray(item.operations) ||
@@ -272,10 +287,11 @@ function validateJournal(value: unknown): Journal {
     }
     component(p.name);
     const id = p.identity as Record<string, unknown>;
-    if (Object.keys(id).sort().join('|') !== 'dev64|identity_version|ino64|mode|type' ||
-        id.identity_version !== 3 || id.type !== 'directory' ||
+    if (Object.keys(id).sort().join('|') !== 'dev64|identity_version|ino64|mnt_id_unique|mode|type' ||
+        id.identity_version !== 4 || id.type !== 'directory' ||
         typeof id.dev64 !== 'string' || !/^(0|[1-9][0-9]*)$/.test(id.dev64) ||
         typeof id.ino64 !== 'string' || !/^(0|[1-9][0-9]*)$/.test(id.ino64) ||
+        typeof id.mnt_id_unique !== 'string' || !/^(0|[1-9][0-9]*)$/.test(id.mnt_id_unique) ||
         !Number.isInteger(id.mode) || (id.mode as number) < 0) {
       throw new NativeCrossDirectoryTransactionError('Cross-directory participant identity is invalid', 'CORRUPT');
     }
@@ -311,8 +327,8 @@ function validateJournal(value: unknown): Journal {
     assertTargetComponent(op.target_name); component(op.stage_name); component(op.tombstone_name);
     const stageIdentity = participants.find(p => p.name === op.stage_participant)!.identity;
     const targetIdentity = participants.find(p => p.name === op.target_participant)!.identity;
-    if (stageIdentity.dev64 !== targetIdentity.dev64) {
-      throw new NativeCrossDirectoryTransactionError('Stage and target participants are on different devices; cross-filesystem rename is forbidden', 'CORRUPT');
+    if (stageIdentity.dev64 !== targetIdentity.dev64 || stageIdentity.mnt_id_unique !== targetIdentity.mnt_id_unique) {
+      throw new NativeCrossDirectoryTransactionError('Stage and target participants are on different devices or unique mounts; cross-mount rename is forbidden', 'CORRUPT');
     }
     const targetKey = op.target_participant + '/' + op.target_name;
     if (targets.has(targetKey)) throw new NativeCrossDirectoryTransactionError('Duplicate transaction target', 'CORRUPT');
@@ -320,7 +336,9 @@ function validateJournal(value: unknown): Journal {
     operations.push(op as unknown as OperationRecord);
   }
   const body: JournalBody = {
-    format_version: 1, generation: item.generation as number,
+    format_version: 2, mount_epoch: item.mount_epoch as string,
+    root_mount_id_unique: item.root_mount_id_unique as string,
+    generation: item.generation as number,
     transaction_id: item.transaction_id, created_at: item.created_at,
     participants, operations,
   };
@@ -354,8 +372,13 @@ export class NativeCrossDirectoryTransactionCoordinator {
 
   constructor(
     private readonly root: NativeReceiptDirectoryCapability,
-    private readonly onPhase?: (phase: CrossDirectoryTransactionPhase, operationIndex?: number) => void,
-  ) {}
+    private readonly onPhase: ((phase: CrossDirectoryTransactionPhase, operationIndex?: number) => void) | undefined,
+    private readonly mountEpoch: string,
+  ) {
+    if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(mountEpoch)) {
+      throw new NativeCrossDirectoryTransactionError('A trusted boot/mount-namespace epoch is required for v4 recovery', 'INVALID');
+    }
+  }
 
   commit(writes: CrossDirectoryWrite[]): string {
     this.acquire();
@@ -376,9 +399,9 @@ export class NativeCrossDirectoryTransactionCoordinator {
         if (!metadata || metadata.type !== 'directory') {
           throw new NativeCrossDirectoryTransactionError(`Participant directory ${name} is absent or unsafe`, 'INVALID');
         }
-        const identity = participantIdentity(metadata);
         const directory = this.root.openChild(name);
         this.root.assertChildIdentity(name, directory);
+        const identity = participantIdentity(metadata, directory);
         directory.assertPrivate();
         this.opened.set(name, directory);
         directory.lockExclusive();
@@ -419,8 +442,8 @@ export class NativeCrossDirectoryTransactionCoordinator {
         component(stageName); component(tombstoneName);
         const stageIdentity = participantByName.get(write.stageParticipant)!;
         const targetIdentity = participantByName.get(write.targetParticipant)!;
-        if (stageIdentity.dev64 !== targetIdentity.dev64) {
-          throw new NativeCrossDirectoryTransactionError('Stage and target participants are on different devices; cross-filesystem rename is forbidden', 'INVALID');
+        if (stageIdentity.dev64 !== targetIdentity.dev64 || stageIdentity.mnt_id_unique !== targetIdentity.mnt_id_unique) {
+          throw new NativeCrossDirectoryTransactionError('Stage and target participants are on different devices or unique mounts; cross-mount rename is forbidden', 'INVALID');
         }
         const sourceDir = this.participant(write.stageParticipant);
         const staged = sourceDir.createExclusive(stageName, 0o600);
@@ -445,7 +468,9 @@ export class NativeCrossDirectoryTransactionCoordinator {
       }
       this.onPhase?.('after_stages_synced');
       const body: JournalBody = {
-        format_version: 1, generation: this.currentGeneration + 1,
+        format_version: 2, mount_epoch: this.mountEpoch,
+        root_mount_id_unique: requireNativeMountIdentityV4(this.root).mntIdUnique.toString(),
+        generation: this.currentGeneration + 1,
         transaction_id: transactionId, created_at: new Date().toISOString(),
         participants, operations,
       };
@@ -520,6 +545,17 @@ export class NativeCrossDirectoryTransactionCoordinator {
   }
 
   private openJournalParticipants(journal: Journal): void {
+    if (journal.mount_epoch !== this.mountEpoch) {
+      throw new NativeCrossDirectoryTransactionError('Journal mount epoch differs from the trusted current boot epoch; recovery is blocked and evidence is preserved', 'UNCERTAIN');
+    }
+    let currentRootMountIdentity: ReturnType<typeof requireNativeMountIdentityV4>;
+    try { currentRootMountIdentity = requireNativeMountIdentityV4(this.root); }
+    catch (error) {
+      throw new NativeCrossDirectoryTransactionError(`Root journal authority lacks required mount identity v4: ${String(error)}`, 'UNCERTAIN');
+    }
+    if (currentRootMountIdentity.mntIdUnique.toString() !== journal.root_mount_id_unique) {
+      throw new NativeCrossDirectoryTransactionError('Root journal authority mount identity changed; recovery evidence was preserved', 'UNCERTAIN');
+    }
     for (const participant of journal.participants) {
       const metadata = entry(this.root, participant.name);
       if (!metadata || !sameParticipant(metadata, participant.identity)) {
@@ -530,6 +566,16 @@ export class NativeCrossDirectoryTransactionCoordinator {
         const directory = this.root.openChild(participant.name);
         this.root.assertChildIdentity(participant.name, directory);
         directory.assertPrivate();
+        let actualMountIdentity: ReturnType<typeof requireNativeMountIdentityV4>;
+        try { actualMountIdentity = requireNativeMountIdentityV4(directory); }
+        catch (error) {
+          try { directory.close(); } catch { /* preserve fail-closed identity error */ }
+          throw new NativeCrossDirectoryTransactionError(`Participant ${participant.name} lacks required mount identity v4: ${String(error)}`, 'UNCERTAIN');
+        }
+        if (actualMountIdentity.mntIdUnique.toString() !== participant.identity.mnt_id_unique) {
+          try { directory.close(); } catch { /* preserve fail-closed identity error */ }
+          throw new NativeCrossDirectoryTransactionError(`Participant ${participant.name} mount identity changed; recovery evidence was preserved`, 'UNCERTAIN');
+        }
         this.opened.set(participant.name, directory);
         directory.lockExclusive();
         this.lockedParticipants.add(participant.name);
