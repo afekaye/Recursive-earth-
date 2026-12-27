@@ -76,10 +76,10 @@ if sudo -u "$app_user" -- mv "$attacker_dir/replacement.dat" "$archive_dir/candi
   echo "FAIL: distinct-UID adversary replaced the broker-owned target." >&2
   exit 1
 fi
-[[ -f "$attacker_dir/replacement.dat" ]] || {
+sudo -u "$app_user" -- test -f "$attacker_dir/replacement.dat" || {
   echo "FAIL: attacker source unexpectedly disappeared." >&2; exit 1;
 }
-[[ "$(cat "$archive_dir/candidate.dat")" == "broker-owned-original-inode" ]] || {
+[[ "$(sudo cat "$archive_dir/candidate.dat")" == "broker-owned-original-inode" ]] || {
   echo "FAIL: protected predecessor changed while broker was paused." >&2; exit 1;
 }
 
@@ -87,8 +87,8 @@ timeout 30 bash -c 'printf "release\\n" > "$1"' _ "$release_fifo"
 wait "$broker_pid"
 broker_pid=""
 grep -q "PASS: distinct-UID writer was excluded" "$log"
-[[ ! -e "$archive_dir/candidate.dat" ]]
-[[ "$(cat "$archive_dir/candidate.cas-tombstone")" == "broker-owned-original-inode" ]]
-[[ "$(cat "$attacker_dir/replacement.dat")" == "foreign-replacement-must-not-enter" ]]
+sudo -u "$service_user" -- test ! -e "$archive_dir/candidate.dat"
+[[ "$(sudo cat "$archive_dir/candidate.cas-tombstone")" == "broker-owned-original-inode" ]]
+[[ "$(sudo cat "$attacker_dir/replacement.dat")" == "foreign-replacement-must-not-enter" ]]
 
 echo "PASS: deterministic two-process pre-rename barrier; distinct-UID namespace write denied; original predecessor moved intact to retained tombstone."
