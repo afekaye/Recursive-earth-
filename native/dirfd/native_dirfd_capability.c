@@ -194,6 +194,31 @@ int re_dir_get_mount_identity_v4(re_dir *dir, re_mount_identity_v4 *out) {
 }
 
 
+
+int re_dir_get_directory_identity_v5(re_dir *dir, re_directory_identity_v5 *out) {
+  if (!out) return EINVAL;
+  memset(out, 0, sizeof(*out));
+  int fd = -1;
+  int rc = dir_acquire(dir, &fd);
+  if (rc) return rc;
+  struct stat metadata;
+  if (fstat(fd, &metadata) != 0) {
+    rc = errno;
+  } else if (!S_ISDIR(metadata.st_mode)) {
+    rc = ENOTDIR;
+  } else {
+    out->identity_abi_version = RE_DIRECTORY_IDENTITY_ABI_V5;
+    out->flags = RE_DIRECTORY_IDENTITY_VALID;
+    out->dev = (uint64_t)metadata.st_dev;
+    out->ino = (uint64_t)metadata.st_ino;
+    out->mode = (uint32_t)metadata.st_mode;
+    out->uid = (uint32_t)metadata.st_uid;
+    out->gid = (uint32_t)metadata.st_gid;
+  }
+  dir_release(dir);
+  return rc;
+}
+
 int re_dir_lock_exclusive(re_dir *dir) {
   if (!dir) return EINVAL;
   int rc = pthread_mutex_lock(&dir->mutex);
