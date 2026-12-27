@@ -284,3 +284,65 @@ test('recovery accepts a completed historical global intent after participant jo
   );
   assert.deepEqual(recovery.recoverAll().map(receipt => receipt.receipt_sha256), [terminal.receipt_sha256]);
 });
+
+test('execute does not publish a successor while an earlier global intent is unresolved', () => {
+  const participantDir = memoryDirectory();
+  const coordinatorDir = memoryDirectory();
+  const globalParticipantDir = memoryDirectory();
+  const policy = sha('pending-policy');
+  const participantStore = new NativeParticipantJournalStore(participantDir.capability, coordinatorDir.capability);
+  const globalStore = new NativeParticipantJournalStore(globalParticipantDir.capability, coordinatorDir.capability);
+  const record = createParticipantRecord({
+    trusted_root: '/srv/recursive-earth/pending-participant',
+    directory_identity: { dev64: '55', ino64: '77', mode: 0o40700, uid: 1000, gid: 1000 },
+    policy_sha256: policy,
+  });
+  participantStore.registerParticipant(record, policy);
+
+  const firstEpoch = randomUUID();
+  const firstTransaction = randomUUID();
+  const firstPrepared = createParticipantJournal({
+    format_version: 1, participant_id: record.participant_id, epoch_id: firstEpoch,
+    transaction_id: firstTransaction, sequence: 1, previous_journal_sha256: null,
+    operations: [{ name: 'state.json', staged_name: `re-op-${firstTransaction}-0-${sha('first')}.bin`,
+      predecessor_sha256: null, result_sha256: sha('first'), byte_length: 5 }],
+    phase: 'prepared', created_at: new Date().toISOString(),
+  });
+  const firstIntent = {
+    format_version: 1 as const, epoch_id: firstEpoch, transaction_id: firstTransaction,
+    participants: [{
+      participant_id: record.participant_id, participant_record_sha256: record.record_sha256,
+      expected_journal_sha256: null, prepared_journal_sha256: firstPrepared.journal_sha256,
+      next_journal_sha256: deriveAppliedParticipantJournal(firstPrepared).journal_sha256,
+    }],
+    created_at: firstPrepared.created_at,
+  };
+  globalStore.writeGlobalIntent(firstIntent);
+
+  const secondEpoch = randomUUID();
+  const secondTransaction = randomUUID();
+  const secondPrepared = createParticipantJournal({
+    format_version: 1, participant_id: record.participant_id, epoch_id: secondEpoch,
+    transaction_id: secondTransaction, sequence: 1, previous_journal_sha256: null,
+    operations: [{ name: 'state.json', staged_name: `re-op-${secondTransaction}-0-${sha('second')}.bin`,
+      predecessor_sha256: null, result_sha256: sha('second'), byte_length: 6 }],
+    phase: 'prepared', created_at: new Date().toISOString(),
+  });
+  const secondIntent = {
+    format_version: 1 as const, epoch_id: secondEpoch, transaction_id: secondTransaction,
+    participants: [{
+      participant_id: record.participant_id, participant_record_sha256: record.record_sha256,
+      expected_journal_sha256: null, prepared_journal_sha256: secondPrepared.journal_sha256,
+      next_journal_sha256: deriveAppliedParticipantJournal(secondPrepared).journal_sha256,
+    }],
+    created_at: secondPrepared.created_at,
+  };
+  const coordinator = new NativeGlobalTransactionCoordinator(
+    globalStore,
+    new Map([[record.participant_id, participantStore]]),
+    new Map([[record.participant_id, policy]]),
+  );
+
+  assert.throws(() => coordinator.execute(secondIntent), /global_transaction_prepared_journal_missing/);
+  assert.equal(globalStore.readGlobalIntents().length, 1);
+});
