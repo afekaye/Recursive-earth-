@@ -15,7 +15,7 @@ This commit is the canonical record and state-gate foundation only. It does not 
 
 The next implementation steps are mandatory before any cross-directory protected operation can be enabled:
 
-1. Add descriptor-relative durable participant registry and journal IO with bounded canonical readback, exclusive staging, file sync, atomic publication and parent-directory sync.
+1. Extend the operation manifest with immutable staged-payload names and add descriptor-relative staged-payload verification and readback; retain the current no-replace immutable participant record/journal publication.
 2. Implement restart epoch creation and participant reopening through an allowlisted trusted-root resolver; compare participant UUID, ABI v5 identity and policy digest, then capture ABI v4 mount identity anew for that epoch.
 3. Implement deterministic all-participant lock acquisition and a single global-intent protocol. Persist global intent before participant mutation; require each participant journal to CAS from its exact prior digest.
 4. Roll forward only. Treat exact result state as idempotent success, exact predecessor as eligible for apply, and any other state as conflict/uncertain. Preserve all evidence on missing, replaced or ambiguous participants.
