@@ -2059,7 +2059,7 @@ export class RecursiveEarthStore {
    * This is deliberately descriptor-relative and shares the same coordinator
    * instance and writer lock as primary/.last-good state commits.
    */
-  public readCanonicalInnovationJournalBytes(): Buffer | null {
+  public readCanonicalJournalBytes(): Buffer | null {
     if (this.lifecycleClosed) throw new Error('RecursiveEarthStore is closed.');
     if (!this.nativeStoreDirectory || !this.nativeStoreTransactions) {
       throw new Error('Canonical innovation journal requires the native shared store transaction coordinator.');
@@ -2073,7 +2073,7 @@ export class RecursiveEarthStore {
    * No alternate path-based writer is permitted. Unknown post-intent outcomes
    * poison this store instance and require close plus fresh-process recovery.
    */
-  public commitCanonicalInnovationJournalBytes(bytes: Buffer, expectedCurrentSha256: string | null): void {
+  public commitCanonicalJournalBytes(bytes: Buffer, expectedCurrentSha256: string | null): void {
     if (this.lifecycleClosed) throw new Error('RecursiveEarthStore is closed.');
     if (this.persistenceBlockedOnCorruption) {
       throw new Error('Store persistence is blocked pending fresh-process reconciliation.');
