@@ -1,5 +1,5 @@
 import { createHash, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
-import type { NativeStoreTransactionCoordinator } from '../nativeStoreTransactionCoordinator.ts';
+import type { NativeStoreTransactionCoordinator, NativeStoreTransactionEntry } from '../nativeStoreTransactionCoordinator.ts';
 import type { OwnerSessionAuthorization } from './ownerSessionAdapter.ts';
 import type { OwnerProofSigner } from './ownerProofLifecycle.ts';
 import {
@@ -228,7 +228,7 @@ export async function commitOwnerProofTargetSetV3(input: {
     return 'already_recorded';
   }
 
-  const coordinatorEntries = input.canonical.entries.map((entry) => {
+  const coordinatorEntries: NativeStoreTransactionEntry[] = input.canonical.entries.map((entry) => {
     const current = input.readRecord(entry.name);
     if (current?.equals(entry.bytes)) {
       throw new Error('owner_proof_v3_effect_pending_unknown');
