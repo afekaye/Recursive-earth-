@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  createParticipantJournal,
+  createParticipantRecord,
+} from '../server/globalTransactionProtocol.ts';
+import { NativeParticipantJournalStore } from '../server/receiptArchive/nativeParticipantJournalStore.ts';
+
+function sha(value: string): string { return createHash('sha256').update(value).digest('hex'); }
+
+function memoryDirectory() {
+  const files = new Map<string, Buffer>();
+  let locked = false;
+  const capability = {
+    assertPrivate() {},
+    getDirectoryIdentity() {
+      return { identityAbiVersion: 5, dev64: 55n, ino64: 77n, mode: 0o40700, uid: 1000, gid: 1000, identityValid: true as const };
+    },
+    lockExclusive() { if (locked) throw new Error('already locked'); locked = true; },
+    assertLocked() { if (!locked) throw new Error('not locked'); },
+    unlock() { if (!locked) throw new Error('not locked'); locked = false; },
+    list() { return [...files.keys()].sort(); },
+    sync() {},
+    createExclusive(name: string) {
+      if (files.has(name)) throw new Error('EEXIST');
+      let bytes = Buffer.alloc(0);
+      let closed = false;
+      return {
+        write(chunk: Buffer) { if (closed) throw new Error('closed'); bytes = Buffer.concat([bytes, chunk]); return chunk.length; },
+        sync() {},
+        close() { if (closed) throw new Error('closed'); closed = true; files.set(name, Buffer.from(bytes)); },
+      };
+    },
+    openRead(name: string) {
+      const bytes = files.get(name);
+      if (!bytes) {
+        const error = new Error('ENOENT') as NodeJS.ErrnoException;
+        error.code = 'ENOENT';
+        throw error;
+      }
+      let closed = false;
+      return {
+        read(maxBytes: number) { if (closed) throw new Error('closed'); return Buffer.from(bytes.subarray(0, maxBytes)); },
+        assertUnchanged() {},
+        close() { closed = true; },
+      };
+    },
+    publish(stage: string, destination: string, noReplace: boolean) {
+      const bytes = files.get(stage);
+      if (!bytes) throw new Error('ENOENT stage');
+      if (noReplace && files.has(destination)) throw new Error('EEXIST destination');
+      files.set(destination, bytes);
+      files.delete(stage);
+    },
+  };
+  return { capability: capability as never, files };
+}
+
+test('participant identity and append-only journal survive a fresh store instance', () => {
+  const participantDir = memoryDirectory();
+  const coordinatorDir = memoryDirectory();
+  const policy = sha('trusted policy');
+  const store = new NativeParticipantJournalStore(participantDir.capability, coordinatorDir.capability);
+  const record = createParticipantRecord({
+    trusted_root: '/srv/recursive-earth/participant-a',
+    directory_identity: { dev64: '55', ino64: '77', mode: 0o40700, uid: 1000, gid: 1000 },
+    policy_sha256: policy,
+  });
+  assert.equal(store.registerParticipant(record, policy).record_sha256, record.record_sha256);
+
+  const epoch = randomUUID();
+  const transaction = randomUUID();
+  const first = createParticipantJournal({
+    format_version: 1, participant_id: record.participant_id, epoch_id: epoch, transaction_id: transaction,
+    sequence: 1, previous_journal_sha256: null,
+    operations: [{ name: 'state.json', predecessor_sha256: sha('before'), result_sha256: sha('after'), byte_length: 5 }],
+    phase: 'applied', created_at: new Date().toISOString(),
+  });
+  assert.equal(store.appendJournal(null, first).journal_sha256, first.journal_sha256);
+
+  // New object over the same persistent directory models a new process reopening
+  // the descriptor after restart; it must not silently adopt another inode/policy.
+  const restarted = new NativeParticipantJournalStore(participantDir.capability, coordinatorDir.capability);
+  assert.equal(restarted.readParticipant(policy)?.record_sha256, record.record_sha256);
+  assert.equal(restarted.readLatestJournal(record.participant_id)?.journal_sha256, first.journal_sha256);
+  assert.throws(() => restarted.readParticipant(sha('different policy')), /participant_identity_or_policy_changed/);
+});
+
+test('participant journal storage rejects stale predecessor CAS and preserves the committed chain', () => {
+  const participantDir = memoryDirectory();
+  const coordinatorDir = memoryDirectory();
+  const policy = sha('policy');
+  const store = new NativeParticipantJournalStore(participantDir.capability, coordinatorDir.capability);
+  const record = createParticipantRecord({
+    trusted_root: '/srv/recursive-earth/participant-b',
+    directory_identity: { dev64: '55', ino64: '77', mode: 0o40700, uid: 1000, gid: 1000 },
+    policy_sha256: policy,
+  });
+  store.registerParticipant(record, policy);
+  const epoch = randomUUID(), transaction = randomUUID();
+  const first = createParticipantJournal({
+    format_version: 1, participant_id: record.participant_id, epoch_id: epoch, transaction_id: transaction,
+    sequence: 1, previous_journal_sha256: null,
+    operations: [{ name: 'ledger.json', predecessor_sha256: null, result_sha256: sha('v1'), byte_length: 2 }],
+    phase: 'applied', created_at: new Date().toISOString(),
+  });
+  store.appendJournal(null, first);
+  const second = createParticipantJournal({
+    format_version: 1, participant_id: record.participant_id, epoch_id: epoch, transaction_id: transaction,
+    sequence: 2, previous_journal_sha256: first.journal_sha256,
+    operations: [{ name: 'ledger.json', predecessor_sha256: sha('v1'), result_sha256: sha('v2'), byte_length: 2 }],
+    phase: 'applied', created_at: new Date().toISOString(),
+  });
+  store.appendJournal(first, second);
+  assert.throws(() => store.appendJournal(first, second), /native_participant_journal_predecessor_cas_conflict/);
+  assert.equal(store.readLatestJournal(record.participant_id)?.journal_sha256, second.journal_sha256);
+});
