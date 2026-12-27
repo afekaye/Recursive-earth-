@@ -91,7 +91,7 @@ function child(root: string, mode: 'commit' | 'recover' | 'read', crashAt?: stri
     RE_CROSS_MODE: mode,
   };
   if (crashAt?.startsWith('native:')) {
-    env.RE_NATIVE_CRASH_AT = crashAt.slice('native:'.length);
+    env.RE_NATIVE_FAILPOINT = crashAt.slice('native:'.length);
     delete env.RE_CROSS_CRASH_AT;
   } else {
     delete env.RE_NATIVE_CRASH_AT;
@@ -136,7 +136,7 @@ for (const phase of [
     const root = fixture();
     try {
       const crashed = child(root, 'commit', phase);
-      assert.equal(crashed.status, 197, crashed.stderr);
+      assert.equal(crashed.status, 86, crashed.stderr);
       const recovery = child(root, 'recover');
       assert.equal(recovery.status, 0, recovery.stderr);
       assertRecovered(root);
@@ -145,8 +145,8 @@ for (const phase of [
 }
 
 for (const phase of [
-  'after_tombstone_rename_before_parent_fsync',
-  'after_tombstone_rename_after_parent_fsync',
+  'file_tombstone_after_rename_before_parent_fsync',
+  'file_tombstone_after_parent_fsync',
 ]) {
   test('native C fresh-process recovery at ' + phase, { skip: !addonPath }, () => {
     const root = fixture();
