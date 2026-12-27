@@ -19,6 +19,12 @@ export interface NativeReceiptEntryMetadata {
   ctimeSec64: bigint;
 }
 
+export interface NativeMountIdentityV4 {
+  identityAbiVersion: 4;
+  mntIdUnique: bigint;
+  mntIdUniqueValid: true;
+}
+
 export interface NativeReceiptFileCapability {
   assertIdentity(expected: NativeReceiptEntryMetadata): void;
   read(maxBytes: number): Buffer;
@@ -36,6 +42,8 @@ export type NativePinnedRemovalOutcome = 'removed' | 'stale' | 'absent' | 'uncer
 export type NativePinnedMoveOutcome = 'moved' | 'stale' | 'absent' | 'uncertain';
 
 export interface NativeReceiptDirectoryCapability {
+  /** Optional on legacy v3 adapters; required before enabling mount-identity-dependent transactions. */
+  getMountIdentity?(): NativeMountIdentityV4;
   assertPrivate(): void;
   lockExclusive(): void;
   assertLocked(): void;
