@@ -25,13 +25,20 @@ const childProgram = `
     const coordinator = new NativeCrossDirectoryTransactionCoordinator(root, phase => {
       if (process.env.RE_CROSS_CRASH_AT === phase) process.exit(86);
     });
-    if (mode === 'commit') {
+    if (mode === 'commit' || mode === 'commit-twice') {
       coordinator.commit([
         { stageParticipant: 'staging', targetParticipant: 'primary', targetName: 'state.json',
           bytes: Buffer.from('new-state-generation'), expectedPredecessor: expected },
         { stageParticipant: 'staging', targetParticipant: 'backup', targetName: 'manifest.json',
           bytes: Buffer.from('new-manifest-generation'), expectedPredecessor: null },
       ]);
+      if (mode === 'commit-twice') {
+        const nextExpected = primary.listEntries().find(entry => entry.name === 'state.json') ?? null;
+        coordinator.commit([{
+          stageParticipant: 'staging', targetParticipant: 'primary', targetName: 'state.json',
+          bytes: Buffer.from('third-state-generation'), expectedPredecessor: nextExpected,
+        }]);
+      }
     } else if (mode === 'read') {
       const value = coordinator.withConsistentRead(() => {
         const participant = root.openChild('primary');
@@ -132,6 +139,22 @@ test('cross-directory transaction publishes multiple participants and retains re
     assert.equal(gatedRead.status, 0, gatedRead.stderr);
     assert.equal(gatedRead.stdout, 'new-state-generation');
     assertRecovered(root);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('successive root generations preserve historical receipts while verifying latest targets', { skip: !addonPath }, () => {
+  const root = fixture();
+  try {
+    const result = child(root, 'commit-twice');
+    assert.equal(result.status, 0, result.stderr);
+    const recovered = child(root, 'recover');
+    assert.equal(recovered.status, 0, recovered.stderr);
+    assert.equal(fs.readFileSync(path.join(root, 'primary', 'state.json'), 'utf8'), 'third-state-generation');
+    assert.equal(fs.readFileSync(path.join(root, 'backup', 'manifest.json'), 'utf8'), 'new-manifest-generation');
+    const tombstones = fs.readdirSync(path.join(root, 'primary')).filter(name => name.startsWith('.re-cross-dir-tomb-'));
+    assert.equal(tombstones.length, 2);
+    assert.deepEqual(tombstones.map(name => fs.readFileSync(path.join(root, 'primary', name), 'utf8')).sort(),
+      ['new-state-generation', 'old-state-generation']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
