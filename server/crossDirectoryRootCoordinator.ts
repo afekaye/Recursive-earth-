@@ -65,11 +65,15 @@ export class CrossDirectoryRootCoordinator{
  recover(){this.locked(()=>this.recoverLocked());}
  transact(id:string,expectedGeneration:number,writes:ParticipantWrite[]):RootReceipt{
   if(!TX_ID.test(id))throw new TypeError('Invalid transaction ID');if(!Number.isSafeInteger(expectedGeneration)||expectedGeneration<0)throw new TypeError('Invalid generation');if(!Array.isArray(writes)||writes.length<2||writes.length>this.roots.length)throw new TypeError('At least two roots required');
-  return this.locked(()=>{this.recoverLocked();const old=this.journals().find(j=>j.transactionId===id);if(old?.state==='COMMITTED'&&old.receipt)return old.receipt;if(old)throw new RootTransactionConflict('Transaction ID already used');
-   if(this.generation().generation!==expectedGeneration)throw new RootTransactionConflict('Root-generation CAS failed');
-   const ps=writes.map(w=>{const ix=this.roots.indexOf(fs.realpathSync(w.root));if(ix<0||!safe(w.target))throw new TypeError('Unregistered root or unsafe target');const actual=readFile(this.roots[ix],w.target);if(!same(actual?.identity??null,w.expected))throw new RootTransactionConflict('Predecessor identity-and-digest CAS failed');return{rootIndex:ix,target:w.target,stage:'.re-stage-'+id+'-'+ix,digest:hash(w.bytes),expected:w.expected};});
+  return this.locked(()=>{this.recoverLocked();
+   const ps=writes.map(w=>{const ix=this.roots.indexOf(fs.realpathSync(w.root));if(ix<0||!safe(w.target))throw new TypeError('Unregistered root or unsafe target');return{rootIndex:ix,target:w.target,stage:'.re-stage-'+id+'-'+ix,digest:hash(w.bytes),expected:w.expected};});
    if(new Set(ps.map(p=>p.rootIndex)).size!==ps.length||new Set(ps.map(p=>p.rootIndex+':'+p.target)).size!==ps.length)throw new TypeError('Participant roots/targets must be unique');
    const intentHash=hash(json({transactionId:id,expectedGeneration,participants:ps.map(p=>({rootIndex:p.rootIndex,target:p.target,digest:p.digest,expected:p.expected}))}));
+   const old=this.journals().find(j=>j.transactionId===id);
+   if(old?.state==='COMMITTED'&&old.receipt&&old.intentHash===intentHash)return old.receipt;
+   if(old)throw new RootTransactionConflict('Transaction ID already used for a different or incomplete intent');
+   if(this.generation().generation!==expectedGeneration)throw new RootTransactionConflict('Root-generation CAS failed');
+   for(const p of ps){const actual=readFile(this.roots[p.rootIndex],p.target);if(!same(actual?.identity??null,p.expected))throw new RootTransactionConflict('Predecessor identity-and-digest CAS failed');}
    const j:Journal={version:1,transactionId:id,state:'PREPARED',expectedGeneration,generation:expectedGeneration+1,intentHash,participants:ps};
    writes.forEach((w,i)=>this.api.atomicWriteAt(this.roots[ps[i].rootIndex],ps[i].stage,w.bytes));this.save(j);j.state='COMMIT_DECIDED';this.save(j);return this.finish(j);
   });
