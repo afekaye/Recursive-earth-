@@ -87,6 +87,37 @@ test('participant identity and append-only journal survive a fresh store instanc
   assert.throws(() => restarted.readParticipant(sha('different policy')), /participant_identity_or_policy_changed/);
 });
 
+
+test('prepared participant manifest is durable only when every staged payload hash and length match', () => {
+  const participantDir = memoryDirectory();
+  const coordinatorDir = memoryDirectory();
+  const policy = sha('policy');
+  const store = new NativeParticipantJournalStore(participantDir.capability, coordinatorDir.capability);
+  const record = createParticipantRecord({
+    trusted_root: '/srv/recursive-earth/participant-c',
+    directory_identity: { dev64: '55', ino64: '77', mode: 0o40700, uid: 1000, gid: 1000 },
+    policy_sha256: policy,
+  });
+  store.registerParticipant(record, policy);
+  const epoch = randomUUID(), transaction = randomUUID();
+  const payload = Buffer.from('durable next generation');
+  const payloadSha = createHash('sha256').update(payload).digest('hex');
+  const stagedName = store.stageOperationPayload(transaction, 0, payload);
+  const prepared = createParticipantJournal({
+    format_version: 1, participant_id: record.participant_id, epoch_id: epoch, transaction_id: transaction,
+    sequence: 1, previous_journal_sha256: null,
+    operations: [{ name: 'state.json', staged_name: stagedName, predecessor_sha256: null,
+      result_sha256: payloadSha, byte_length: payload.byteLength }],
+    phase: 'prepared', created_at: new Date().toISOString(),
+  });
+  assert.equal(store.stagePreparedJournal(null, prepared).journal_sha256, prepared.journal_sha256);
+  const restarted = new NativeParticipantJournalStore(participantDir.capability, coordinatorDir.capability);
+  assert.equal(restarted.readPreparedJournal(record.participant_id, epoch, transaction, prepared.journal_sha256)?.journal_sha256,
+    prepared.journal_sha256);
+  participantDir.files.set(stagedName, Buffer.from('tampered'));
+  assert.throws(() => restarted.stagePreparedJournal(null, prepared), /native_participant_staged_payload_missing_or_corrupt/);
+});
+
 test('participant journal storage rejects stale predecessor CAS and preserves the committed chain', () => {
   const participantDir = memoryDirectory();
   const coordinatorDir = memoryDirectory();
