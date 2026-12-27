@@ -319,10 +319,20 @@ export class NativeOwnerProofKeyRegistry {
     let value: OwnerProofActiveKeyHead;
     try { value = JSON.parse(bytes.toString('utf8')) as OwnerProofActiveKeyHead; }
     catch { throw new Error('owner_proof_active_key_head_corrupt'); }
-    if (value.formatVersion !== 1 || !Number.isSafeInteger(value.generation) ||
+    if (value.formatVersion !== 1 || !Number.isSafeInteger(value.generation) || (value.generation as number) < 1 ||
         (value.keyId !== null && (typeof value.keyId !== 'string' || !SAFE_KEY_ID.test(value.keyId))) ||
-        !Number.isSafeInteger(value.keyGeneration)) throw new Error('owner_proof_active_key_head_corrupt');
-    return value.keyId ?? null;
+        !Number.isSafeInteger(value.keyGeneration) || (value.keyGeneration as number) < 0) {
+      throw new Error('owner_proof_active_key_head_corrupt');
+    }
+    if (value.keyId === null) {
+      if (value.keyGeneration !== 0) throw new Error('owner_proof_active_key_head_mismatch');
+      return null;
+    }
+    const activeRecord = this.get(value.keyId);
+    if (!activeRecord || activeRecord.state !== 'active' || activeRecord.generation !== value.keyGeneration) {
+      throw new Error('owner_proof_active_key_head_mismatch');
+    }
+    return value.keyId;
   }
 
   /** Snapshot the singleton active-key head digest for Owner authorization scope binding. */
@@ -349,12 +359,17 @@ export class NativeOwnerProofKeyRegistry {
   }
 
   assertCanSign(keyId: string): void {
-    if (this.state(keyId) !== 'active') throw new Error('owner_proof_signing_key_not_active');
+    if (this.state(keyId) !== 'active' || this.activeKeyId() !== keyId) {
+      throw new Error('owner_proof_signing_key_not_active');
+    }
   }
 
   assertCanVerify(keyId: string): void {
     const state = this.state(keyId);
     if (state !== 'active' && state !== 'retired') {
+      throw new Error('owner_proof_verification_key_not_trusted');
+    }
+    if (state === 'active' && this.activeKeyId() !== keyId) {
       throw new Error('owner_proof_verification_key_not_trusted');
     }
   }
