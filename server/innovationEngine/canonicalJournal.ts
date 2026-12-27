@@ -202,7 +202,7 @@ function validateSnapshot(value: unknown): CanonicalJournalSnapshot {
     previousHash = event.event_hash;
   }
   if (value.head_hash !== previousHash) fail("canonical_journal_head_mismatch", "CORRUPT");
-  return value as CanonicalJournalSnapshot;
+  return value as unknown as CanonicalJournalSnapshot;
 }
 
 function decodeSnapshot(bytes: Buffer | null): CanonicalJournalSnapshot {
