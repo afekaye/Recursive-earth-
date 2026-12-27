@@ -159,6 +159,31 @@ for (const phase of [
   });
 }
 
+test('stale expected predecessor is rejected before root intent publication', { skip: !addonPath }, () => {
+  const rootPathValue = fixture();
+  const addon = loadNativeReceiptDescriptorAddon();
+  const root = openNativeReceiptStoreDirectory(addon, rootPathValue);
+  const primary = root.openChild('primary');
+  const staging = root.openChild('staging');
+  try {
+    const expected = primary.listEntries().find(item => item.name === 'state.json');
+    assert.ok(expected);
+    fs.writeFileSync(path.join(rootPathValue, 'primary', 'state.json'), 'changed-before-intent');
+    const coordinator = new (requireCrossCoordinator())(root);
+    assert.throws(() => coordinator.commit([{
+      stageParticipant: 'staging', targetParticipant: 'primary', targetName: 'state.json',
+      bytes: Buffer.from('new-state-generation'), expectedPredecessor: expected,
+    }]), { code: 'CONFLICT' });
+    assert.equal(fs.readFileSync(path.join(rootPathValue, 'primary', 'state.json'), 'utf8'), 'changed-before-intent');
+    assert.equal(fs.existsSync(path.join(rootPathValue, '.re-cross-dir-journal.json')), false);
+  } finally {
+    primary.close();
+    staging.close();
+    root.close();
+    fs.rmSync(rootPathValue, { recursive: true, force: true });
+  }
+});
+
 test('foreign target replacement after durable intent fails closed and preserves evidence', { skip: !addonPath }, () => {
   const root = fixture();
   try {
