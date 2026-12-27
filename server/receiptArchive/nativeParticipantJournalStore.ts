@@ -298,7 +298,10 @@ export class NativeParticipantJournalStore {
   }
 
   applyPreparedJournal(previous: ParticipantJournal | null, prepared: ParticipantJournal): ParticipantJournal {
-    return this.withCoordinatorLock(() => {
+    // Local commits must acquire the participant lock too. The wrapper takes
+    // the shared global fence first, then the participant flock; during global
+    // roll-forward both scopes are already owned and are safely re-entered.
+    return this.withParticipantLock(() => this.withCoordinatorLock(() => {
       const checked = validateParticipantJournal(prepared);
       if (checked.phase !== 'prepared') throw new Error('native_participant_prepared_phase_required');
       assertParticipantJournalExtends(previous, checked);
@@ -348,7 +351,7 @@ export class NativeParticipantJournalStore {
         if (coordinator.hasRetainedLock()) this.poisonCoordinatorLock();
         throw error;
       }
-    });
+    }));
   }
 
   appendJournal(
