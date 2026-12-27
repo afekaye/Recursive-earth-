@@ -23,7 +23,7 @@ test("production boundary accepts the complete injected service port set without
 });
 
 test("production boundary fails closed when a required service port is absent", () => {
-  const ports = validPorts() as Record<string, unknown>;
+  const ports = validPorts() as unknown as Record<string, unknown>;
   delete ports.peerTransport;
   assert.throws(
     () => createProductionInnovationEngineBoundary(ports as never),
