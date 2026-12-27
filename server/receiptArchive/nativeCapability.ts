@@ -86,6 +86,18 @@ export interface NativeReceiptDirectoryCapability {
   closeAsync(): Promise<void>;
 }
 
+export function requireNativeMountIdentityV4(
+  directory: NativeReceiptDirectoryCapability,
+): NativeMountIdentityV4 {
+  const identity = directory.getMountIdentity?.();
+  if (!identity || identity.identityAbiVersion !== 4 ||
+      identity.mntIdUniqueValid !== true || typeof identity.mntIdUnique !== "bigint" ||
+      identity.mntIdUnique < 0n) {
+    throw new Error("Native participant lacks a valid STATX_MNT_ID_UNIQUE ABI v4 identity.");
+  }
+  return identity;
+}
+
 export interface NativeReceiptDescriptorAddon {
   openTrusted(absoluteTrustedRoot: string): NativeReceiptDirectoryCapability;
   openTrustedAsync(absoluteTrustedRoot: string): Promise<NativeReceiptDirectoryCapability>;
