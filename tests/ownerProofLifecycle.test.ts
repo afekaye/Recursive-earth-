@@ -425,3 +425,61 @@ test('Owner proof reservation, issue and consume transitions recover through the
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('uncertain commit after receipt publication is not reported complete before recovery', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-receipt-publish-crash-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  let directory = openNativeReceiptStoreDirectory(addon, root);
+  let reopened: ReturnType<typeof openNativeReceiptStoreDirectory> | undefined;
+  try {
+    const oldBytes = Buffer.from('before-receipt-publication-crash');
+    const nextBytes = Buffer.from('after-receipt-publication-crash');
+    fs.writeFileSync(path.join(root, 'protected-state.json'), oldBytes);
+    const expected = createHash('sha256').update(oldBytes).digest('hex');
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const ledger = new NativeOwnerProofLedger(directory, signer, Date.now, coordinator);
+    const auth = authorization({
+      authorizationId: 'authz-receipt-publish-crash',
+      nonce: 'nonce-receipt-publish-crash',
+      targetIdentity: 'protected-state.json',
+      expectedPredecessorSha256: expected,
+      expiresAtMs: Date.now() + 5 * 60_000,
+    });
+    const capability = await ledger.reserveAndIssue(auth, 10);
+    assert.equal(await ledger.consume(capability, auth), 'consumed');
+
+    // The coordinator invokes this after publishing entry 1, the immutable
+    // receipt. The journal is still present, so the call must remain uncertain.
+    const crashingCoordinator = new NativeStoreTransactionCoordinator(directory, (phase, index) => {
+      if (phase === 'after_target_published' && index === 1) {
+        throw new Error('simulated process termination after receipt publication');
+      }
+    });
+    const crashingLedger = new NativeOwnerProofLedger(directory, signer, Date.now, crashingCoordinator);
+    assert.throws(() => crashingLedger.commitLocalEffectWithReceipt(auth.authorizationId, {
+      effectId: 'effect-receipt-publish-crash',
+      targetName: 'protected-state.json',
+      expectedCurrentSha256: expected,
+      bytes: nextBytes,
+    }), /simulated process termination after receipt publication/);
+    directory.close();
+
+    reopened = openNativeReceiptStoreDirectory(addon, root);
+    const recoveryCoordinator = new NativeStoreTransactionCoordinator(reopened);
+    recoveryCoordinator.recover();
+    const recoveredLedger = new NativeOwnerProofLedger(reopened, signer, Date.now, recoveryCoordinator);
+    assert.deepEqual(fs.readFileSync(path.join(root, 'protected-state.json')), nextBytes);
+    assert.equal(recoveredLedger.status(auth.authorizationId).state, 'completed');
+    assert.equal(recoveredLedger.commitLocalEffectWithReceipt(auth.authorizationId, {
+      effectId: 'effect-receipt-publish-crash',
+      targetName: 'protected-state.json',
+      expectedCurrentSha256: expected,
+      bytes: nextBytes,
+    }), 'already_recorded');
+  } finally {
+    try { directory.close(); } catch {}
+    try { reopened?.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
