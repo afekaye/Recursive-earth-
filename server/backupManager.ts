@@ -2496,7 +2496,8 @@ export function archiveOverflowAuditEntries(
   error?: string;
 } {
   if (!Array.isArray(overflowEntries) || overflowEntries.length === 0) {
-    const summary = readAuditArchiveSummary(auditArchiveDir, 0, null, 500, nativeDirectory);
+    const readSummary = () => readAuditArchiveSummary(auditArchiveDir, 0, null, 500, nativeDirectory);
+    const summary = nativeTransactions ? nativeTransactions.runWithConsistentReadSnapshot(readSummary) : readSummary();
     return {
       ok: true,
       newArchivedCount: 0,
