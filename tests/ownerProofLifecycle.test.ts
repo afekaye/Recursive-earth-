@@ -184,15 +184,7 @@ test('Owner effect receipt retry preserves the first durable completion record',
     });
     const capability = await ledger.reserveAndIssue(auth, 5);
     assert.equal(await ledger.consume(capability, auth), 'consumed');
-    assert.equal(await ledger.consume(capability, auth), 'already_consumed');
-    assert.doesNotThrow(() => ledger.assertConsumed(capability.payloadSha256, auth.authorizationId));
-    const nonceReplayAuth = authorization({ authorizationId: 'authz-v3-replayed-nonce', nonce: auth.nonce });
-    const nonceReplayCapability = await issueOwnerProofTargetSetCapabilityV3(
-      signer, nonceReplayAuth, 3, canonical, keyRegistry,
-    );
-    await assert.rejects(ledger.reserveAndIssue(nonceReplayCapability), (error: unknown) =>
-      (error as { code?: unknown }).code === 'CONFLICT',
-      'a nonce reservation cannot be rebound to a second authorization/payload');
+
     const receipt = {
       effectId: 'restore-effect-retry',
       targetIdentity: 'store-generation-12',
@@ -786,6 +778,15 @@ test('v3 Owner proof binds the complete target and predecessor sets and atomical
     const ledger = new NativeOwnerProofTargetSetV3Ledger(directory, coordinator, signer, keyRegistry, now);
     assert.equal(await ledger.reserveAndIssue(capability), 'recorded');
     assert.equal(await ledger.consume(capability, auth), 'consumed');
+    assert.equal(await ledger.consume(capability, auth), 'already_consumed');
+    assert.doesNotThrow(() => ledger.assertConsumed(capability.payloadSha256, auth.authorizationId));
+    const nonceReplayAuth = authorization({ authorizationId: 'authz-v3-replayed-nonce', nonce: auth.nonce });
+    const nonceReplayCapability = await issueOwnerProofTargetSetCapabilityV3(
+      signer, nonceReplayAuth, 3, canonical, keyRegistry,
+    );
+    await assert.rejects(ledger.reserveAndIssue(nonceReplayCapability), (error: unknown) =>
+      (error as { code?: unknown }).code === 'CONFLICT',
+      'a nonce reservation cannot be rebound to a second authorization/payload');
     assert.equal(capability.payload.formatVersion, 3);
     assert.equal(capability.payload.targetSetIdentitySha256, canonical.targetSetIdentitySha256);
     assert.equal(capability.payload.predecessorSetSha256, canonical.predecessorSetSha256);
