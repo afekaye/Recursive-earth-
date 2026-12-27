@@ -1878,30 +1878,11 @@ async function startServer() {
     }
   );
 
-  app.post('/api/owner/backups/import/:stageId/confirm', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
-    const owner = req.authUser!;
-    const stageId = Array.isArray(req.params.stageId) ? req.params.stageId[0] : req.params.stageId;
-    const confirmPhrase =
-      typeof req.body?.confirm_phrase === 'string' ? req.body.confirm_phrase.trim() : '';
-    const expectedBackupId =
-      typeof req.body?.expected_backup_id === 'string' ? req.body.expected_backup_id.trim() : undefined;
-    const out = store.confirmEncryptedBackupRestore({
-      stageId,
-      confirmPhrase,
-      expectedBackupId,
-      owner,
-    });
-    if (!out.ok || !out.result) {
-      res.status(out.persistenceFailed ? 409 : 400).json({
-        error: out.error || 'Encrypted backup restoration failed.',
-        status: store.getBackupStatusSnapshot(),
-      });
-      return;
-    }
-    res.json({
-      ok: true,
-      result: out.result,
-      status: store.getBackupStatusSnapshot(),
+  // Fail closed: live restore confirmation remains disabled until the durable
+  // v3 Owner-proof/session integration is independently reviewed and accepted.
+  app.post('/api/owner/backups/import/:stageId/confirm', requireAuth, requireOwner, (_req: AuthenticatedRequest, res) => {
+    res.status(503).json({
+      error: 'Encrypted backup restore confirmation is disabled pending trusted Owner-proof integration.',
     });
   });
 
