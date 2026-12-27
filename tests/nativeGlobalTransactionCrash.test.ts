@@ -213,8 +213,7 @@ async function runChildrenTogether(leftArgs: Record<string, unknown>, rightArgs:
     const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', childProgram, JSON.stringify(childArgs)], {
       cwd: process.cwd(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let stdout = '';
-    let stderr = '';
+      let stderr = '';
     child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
     child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
     const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }>((resolve, reject) => {
@@ -330,7 +329,6 @@ test('SIGKILL releases participant and coordinator kernel locks to a fresh-proce
       readyFile,
     }),
   ], { cwd: process.cwd(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
-  holder.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
   holder.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
   const holderClosed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
     holder.once('close', (code, signal) => resolve({ code, signal }));
