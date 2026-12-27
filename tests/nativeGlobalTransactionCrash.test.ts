@@ -1,0 +1,286 @@
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+import {
+  createGlobalIntent,
+  createParticipantJournal,
+  createParticipantRecord,
+  createParticipantReceipt,
+  deriveAppliedParticipantJournal,
+} from '../server/globalTransactionProtocol.ts';
+import { NativeGlobalTransactionCoordinator } from '../server/receiptArchive/nativeGlobalTransactionCoordinator.ts';
+import { NativeParticipantJournalStore } from '../server/receiptArchive/nativeParticipantJournalStore.ts';
+import { loadNativeReceiptDescriptorAddon } from '../server/receiptArchive/nativeAddonLoader.ts';
+
+const addon = loadNativeReceiptDescriptorAddon();
+const sha = (value: Buffer | string) => createHash('sha256').update(value).digest('hex');
+const childProgram = `
+  import fs from 'node:fs';
+  import { loadNativeReceiptDescriptorAddon } from './server/receiptArchive/nativeAddonLoader.ts';
+  import { NativeGlobalTransactionCoordinator } from './server/receiptArchive/nativeGlobalTransactionCoordinator.ts';
+  import { NativeParticipantJournalStore } from './server/receiptArchive/nativeParticipantJournalStore.ts';
+  import { createParticipantJournal, createParticipantReceipt } from './server/globalTransactionProtocol.ts';
+  import { createHash } from 'node:crypto';
+  const args = JSON.parse(process.argv[1]);
+  const digest = value => createHash('sha256').update(value).digest('hex');
+  const native = loadNativeReceiptDescriptorAddon();
+  const coordinatorDirectory = native.openTrusted(args.coordinatorRoot);
+  const globalDirectory = native.openTrusted(args.globalRoot);
+  const globalStore = new NativeParticipantJournalStore(globalDirectory, coordinatorDirectory);
+  const participantDirectories = [];
+  const stores = new Map();
+  const policies = new Map();
+  const crash = phase => {
+    if (args.crashAt === phase) process.kill(process.pid, 'SIGKILL');
+  };
+  for (const item of args.participants) {
+    const directory = native.openTrusted(item.root);
+    participantDirectories.push(directory);
+    stores.set(item.participantId, new NativeParticipantJournalStore(
+      directory, coordinatorDirectory, phase => crash(phase),
+    ));
+    policies.set(item.participantId, item.policy);
+  }
+  try {
+    if (args.mode === 'global') {
+      const coordinator = new NativeGlobalTransactionCoordinator(
+        globalStore, stores, policies, phase => crash(phase),
+      );
+      coordinator.execute(args.intent);
+    } else if (args.mode === 'local') {
+      const item = args.participants[0];
+      const store = stores.get(item.participantId);
+      const transaction = args.localTransaction;
+      const payload = Buffer.from(item.localPayload, 'base64');
+      const stagedName = store.stageOperationPayload(transaction, 0, payload);
+      const prepared = createParticipantJournal({
+        format_version: 1, participant_id: item.participantId, epoch_id: args.localEpoch,
+        transaction_id: transaction, sequence: 1, previous_journal_sha256: null,
+        operations: [{ name: item.targetName, staged_name: stagedName, predecessor_sha256: item.initialSha,
+          result_sha256: digest(payload), byte_length: payload.byteLength }],
+        phase: 'prepared', created_at: new Date().toISOString(),
+      });
+      store.stagePreparedJournal(null, prepared);
+      const applied = store.applyPreparedJournal(null, prepared);
+      store.appendJournal(null, applied);
+      store.writeParticipantReceipt(createParticipantReceipt({
+        format_version: 1, epoch_id: args.localEpoch, transaction_id: transaction,
+        participant_id: item.participantId, journal_sha256: applied.journal_sha256,
+        result_set_sha256: digest(JSON.stringify(applied.operations)),
+        committed_at: prepared.created_at,
+      }));
+    }
+  } finally {
+    for (const directory of participantDirectories) directory.close();
+    globalDirectory.close();
+    coordinatorDirectory.close();
+  }
+`;
+
+function fixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-global-crash-'));
+  const coordinatorRoot = path.join(root, 'coordinator');
+  const globalRoot = path.join(root, 'global');
+  fs.mkdirSync(coordinatorRoot, { mode: 0o700 });
+  fs.mkdirSync(globalRoot, { mode: 0o700 });
+  const coordinatorDirectory = addon.openTrusted(coordinatorRoot);
+  const globalDirectory = addon.openTrusted(globalRoot);
+  const globalStore = new NativeParticipantJournalStore(globalDirectory, coordinatorDirectory);
+  const epoch = randomUUID();
+  const transaction = randomUUID();
+  const participants = [];
+  const stores = [];
+  try {
+    for (let index = 0; index < 2; index += 1) {
+      const participantRoot = path.join(root, `participant-${index}`);
+      fs.mkdirSync(participantRoot, { mode: 0o700 });
+      const directory = addon.openTrusted(participantRoot);
+      const identity = directory.getDirectoryIdentity();
+      const policy = sha(`global-crash-policy-${index}`);
+      const store = new NativeParticipantJournalStore(directory, coordinatorDirectory);
+      const record = createParticipantRecord({
+        trusted_root: participantRoot,
+        directory_identity: {
+          dev64: identity.dev64.toString(), ino64: identity.ino64.toString(),
+          mode: identity.mode, uid: identity.uid, gid: identity.gid,
+        },
+        policy_sha256: policy,
+      });
+      store.registerParticipant(record, policy);
+      const targetName = `participant-${index}.json`;
+      const payload = Buffer.from(`global-result-${index}`);
+      const stagedName = store.stageOperationPayload(transaction, 0, payload);
+      const prepared = createParticipantJournal({
+        format_version: 1, participant_id: record.participant_id, epoch_id: epoch,
+        transaction_id: transaction, sequence: 1, previous_journal_sha256: null,
+        operations: [{ name: targetName, staged_name: stagedName, predecessor_sha256: null,
+          result_sha256: sha(payload), byte_length: payload.byteLength }],
+        phase: 'prepared', created_at: new Date().toISOString(),
+      });
+      store.stagePreparedJournal(null, prepared);
+      participants.push({
+        root: participantRoot, participantId: record.participant_id, policy, targetName,
+        globalPayload: payload.toString('base64'), initialSha: null,
+      });
+      stores.push(store);
+      directory.close();
+    }
+    const intent = createGlobalIntent({
+      format_version: 1, epoch_id: epoch, transaction_id: transaction,
+      participants: participants.map((item, index) => ({
+        participant_id: item.participantId,
+        participant_record_sha256: stores[index].readParticipant(item.policy)!.record_sha256,
+        expected_journal_sha256: null,
+        prepared_journal_sha256: stores[index].readPreparedJournal(
+          item.participantId, epoch, transaction,
+          stores[index].readLatestJournal(item.participantId)?.journal_sha256 ?? '',
+        )?.journal_sha256 ?? '',
+        next_journal_sha256: '',
+      })).sort((a, b) => a.participant_id < b.participant_id ? -1 : 1),
+      created_at: new Date().toISOString(),
+    });
+    // Replace the derived fields from the exact prepared records.
+    const entries = participants.map((item, index) => {
+      const preparedName = stores[index].readLatestJournal(item.participantId);
+      const stagedPrepared = stores[index].readPreparedJournal(item.participantId, epoch, transaction,
+        // prepared records are named by their digest; discover it from the directory listing.
+        fs.readdirSync(item.root).find(name => name.startsWith(`re-prepared-${epoch}-${transaction}-`))!.slice(-69, -5));
+      assert.ok(stagedPrepared);
+      const next = deriveAppliedParticipantJournal(stagedPrepared);
+      return {
+        participant_id: item.participantId,
+        participant_record_sha256: stores[index].readParticipant(item.policy)!.record_sha256,
+        expected_journal_sha256: null,
+        prepared_journal_sha256: stagedPrepared.journal_sha256,
+        next_journal_sha256: next.journal_sha256,
+      };
+    }).sort((a, b) => a.participant_id < b.participant_id ? -1 : 1);
+    const exactIntent = createGlobalIntent({
+      format_version: 1, epoch_id: epoch, transaction_id: transaction,
+      participants: entries, created_at: new Date().toISOString(),
+    });
+    for (const store of stores) {
+      // Ensure fixture setup has no participant journal yet.
+      assert.equal(store.readLatestJournal(participants[stores.indexOf(store)].participantId), null);
+    }
+    return {
+      root, coordinatorRoot, globalRoot, participants, intent: exactIntent,
+      localEpoch: randomUUID(), localTransaction: randomUUID(),
+      cleanup() {
+        for (const store of stores) { /* descriptors are closed below */ void store; }
+        globalDirectory.close();
+        coordinatorDirectory.close();
+        fs.rmSync(root, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    globalDirectory.close();
+    coordinatorDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+function runChild(args: Record<string, unknown>) {
+  return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', childProgram, JSON.stringify(args)], {
+    cwd: process.cwd(), encoding: 'utf8', timeout: 45_000,
+    env: { ...process.env },
+  });
+}
+
+function recover(f: ReturnType<typeof fixture>) {
+  const coordinatorDirectory = addon.openTrusted(f.coordinatorRoot);
+  const globalDirectory = addon.openTrusted(f.globalRoot);
+  const globalStore = new NativeParticipantJournalStore(globalDirectory, coordinatorDirectory);
+  const stores = new Map<string, NativeParticipantJournalStore>();
+  const policies = new Map<string, string>();
+  const directories = f.participants.map(item => addon.openTrusted(item.root));
+  try {
+    f.participants.forEach((item, index) => {
+      stores.set(item.participantId, new NativeParticipantJournalStore(directories[index], coordinatorDirectory));
+      policies.set(item.participantId, item.policy);
+    });
+    return new NativeGlobalTransactionCoordinator(globalStore, stores, policies).recoverAll();
+  } finally {
+    for (const directory of directories) directory.close();
+    globalDirectory.close();
+    coordinatorDirectory.close();
+  }
+}
+
+const crashBoundaries = [
+  'after_global_intent_durable',
+  'after_intent_durable',
+  'after_target_published',
+  'after_targets_synced',
+  'after_journal_unlinked_before_sync',
+  'after_participant_applied_journal_published',
+  'after_participant_receipt_published',
+  'after_terminal_global_receipt_published',
+] as const;
+
+for (const crashAt of crashBoundaries) {
+  test(`fresh-process two-participant SIGKILL recovery is repeatable at ${crashAt}`, () => {
+    const f = fixture();
+    try {
+      const child = runChild({
+        mode: 'global', crashAt, coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+        participants: f.participants, intent: f.intent,
+      });
+      assert.equal(child.signal, 'SIGKILL', `child must be SIGKILLed at ${crashAt}: ${child.stderr}`);
+      const recovered = recover(f);
+      assert.equal(recovered.length, 1);
+      for (const item of f.participants) {
+        assert.equal(fs.readFileSync(path.join(item.root, item.targetName), 'utf8'),
+          Buffer.from(item.globalPayload, 'base64').toString('utf8'));
+      }
+      assert.deepEqual(recover(f).map(receipt => receipt.receipt_sha256),
+        recovered.map(receipt => receipt.receipt_sha256), 'a second fresh recovery must be idempotent');
+    } finally {
+      f.cleanup();
+    }
+  });
+}
+
+test('global and local writers fail closed in either serialization order', () => {
+  for (const winner of ['local', 'global'] as const) {
+    const f = fixture();
+    try {
+      const localArgs = {
+        mode: 'local', coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+        participants: [{
+          ...f.participants[0], localPayload: Buffer.from('local-result').toString('base64'),
+        }],
+        localEpoch: f.localEpoch, localTransaction: f.localTransaction,
+      };
+      const globalArgs = {
+        mode: 'global', coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+        participants: f.participants, intent: f.intent,
+      };
+      if (winner === 'local') {
+        const local = runChild(localArgs);
+        assert.equal(local.status, 0, local.stderr);
+        const global = runChild(globalArgs);
+        assert.notEqual(global.status, 0, 'global writer must reject the stale participant journal predecessor');
+        assert.equal(fs.readFileSync(path.join(f.participants[0].root, f.participants[0].targetName), 'utf8'), 'local-result');
+        assert.equal(fs.existsSync(path.join(f.globalRoot,
+          `re-global-receipt-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), false);
+      } else {
+        const global = runChild(globalArgs);
+        assert.equal(global.status, 0, global.stderr);
+        const local = runChild(localArgs);
+        assert.notEqual(local.status, 0, 'local writer must reject the stale target predecessor');
+        assert.equal(fs.readFileSync(path.join(f.participants[0].root, f.participants[0].targetName), 'utf8'),
+          Buffer.from(f.participants[0].globalPayload, 'base64').toString('utf8'));
+        assert.equal(fs.existsSync(path.join(f.globalRoot,
+          `re-global-receipt-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), true);
+      }
+    } finally {
+      f.cleanup();
+    }
+  }
+});
