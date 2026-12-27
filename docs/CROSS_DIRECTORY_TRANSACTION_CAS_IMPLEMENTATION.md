@@ -20,10 +20,12 @@ This isolated branch adds a TypeScript root-journal coordinator using the existi
 The new native integration suite runs each interrupted transaction in one OS process and recovery in a fresh OS process:
 
 1. After root intent durability.
-2. After predecessor tombstone rename but before participant-directory sync.
-3. After target publication but before participant-directory sync.
-4. After completion receipt durability but before journal unlink.
-5. After journal unlink but before root-directory sync.
+2. Native C crash hook immediately after predecessor tombstone rename and before its parent-directory fsync.
+3. Native C crash hook immediately after the tombstone parent-directory fsync.
+4. After the native tombstone operation returns (its parent fsync has completed).
+5. After target publication but before target participant-directory sync.
+6. After completion receipt durability but before journal unlink.
+7. After journal unlink but before root-directory sync.
 
 It also injects a foreign target replacement after durable intent and requires recovery to fail closed while preserving the foreign bytes and root journal. A successful replace must retain the predecessor tombstone and its original bytes.
 
