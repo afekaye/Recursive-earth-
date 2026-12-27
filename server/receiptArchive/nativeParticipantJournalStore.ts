@@ -67,7 +67,8 @@ function readOptional(
       file.close();
     }
   } catch (error) {
-    if (error instanceof Error && /ENOENT|not found|does not exist/i.test(error.message)) return null;
+    const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+    if (code === 'ENOENT' || (error instanceof Error && /ENOENT|not found|does not exist/i.test(error.message))) return null;
     throw error;
   }
 }
