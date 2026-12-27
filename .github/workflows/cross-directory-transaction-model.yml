@@ -32,3 +32,5 @@ jobs:
         run: python -m unittest -v test_cross_directory_transaction_model.py
 
 # Exact-head regression rerun after correcting idempotency and recovery-conflict semantics.
+
+# Regression rerun: retry intent now binds the caller's original root predecessor.
