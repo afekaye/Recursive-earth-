@@ -184,8 +184,10 @@ test('expired native staged imports are removed post-order through pinned descri
   });
   type StageRecord = {
     stageId: string; backupId: string; stagedDir: string; stagedFilePath: string;
+    stageName: string; stageEntry: { name: string; type: string; [key: string]: unknown };
     payloadSha256: string; expiresAtMs: number; preview: object;
   };
+  const stagingCapability = (store as unknown as { nativeImportStagingDirectory: { listEntries(): Array<{ name: string; type: string; [key: string]: unknown }> } }).nativeImportStagingDirectory;
   const internals = store as unknown as {
     stagedEncryptedImports: Map<string, StageRecord>;
     pruneExpiredStagedImports(): void;
@@ -199,8 +201,11 @@ test('expired native staged imports are removed post-order through pinned descri
     fs.writeFileSync(stagedFilePath, '{"safe":true}', { mode: 0o600 });
     fs.writeFileSync(path.join(stagedDir, '.staging-meta.json'), '{"owned":true}', { mode: 0o600 });
     fs.writeFileSync(path.join(nestedDir, 'nested.txt'), 'nested', { mode: 0o600 });
+    const stagedName = path.basename(stagedDir);
+    const stagedEntry = stagingCapability.listEntries().find(entry => entry.name === stagedName)!;
     internals.stagedEncryptedImports.set('stg_expired_native', {
       stageId: 'stg_expired_native', backupId: 'backup-test', stagedDir, stagedFilePath,
+      stageName: stagedName, stageEntry: stagedEntry,
       payloadSha256: 'a'.repeat(64), expiresAtMs: Date.now() - 1, preview: {},
     });
     internals.pruneExpiredStagedImports();
@@ -209,9 +214,11 @@ test('expired native staged imports are removed post-order through pinned descri
 
     const unsafeDir = fs.mkdtempSync(path.join(stagingRoot, 're-import-stage-unsafe-'));
     fs.symlinkSync('/etc/passwd', path.join(unsafeDir, 'unexpected-link'));
+    const unsafeName = path.basename(unsafeDir);
+    const unsafeEntry = stagingCapability.listEntries().find(entry => entry.name === unsafeName)!;
     internals.stagedEncryptedImports.set('stg_unsafe_native', {
       stageId: 'stg_unsafe_native', backupId: 'backup-test', stagedDir: unsafeDir,
-      stagedFilePath: path.join(unsafeDir, 'missing.json'), payloadSha256: 'b'.repeat(64),
+      stagedFilePath: path.join(unsafeDir, 'missing.json'), stageName: unsafeName, stageEntry: unsafeEntry, payloadSha256: 'b'.repeat(64),
       expiresAtMs: Date.now() - 1, preview: {},
     });
     internals.pruneExpiredStagedImports();
