@@ -49,8 +49,8 @@ class LeaseHistoryLedger:
         self.by_task_epoch = {}
         self.superseded_at = {}
 
-    @staticmethod
-    def canonical(value: Any) -> str:
+    @classmethod
+    def canonical(cls, value: Any) -> str:
         return bounded_json_dumps(value, max_bytes=cls.MAX_HISTORY_BYTES)
 
     @classmethod
@@ -118,7 +118,7 @@ class LeaseHistoryLedger:
             raise LeaseHistoryError("Invalid event lease reference")
         lease = self.by_task_epoch.get((task_id, layer, epoch))
         if lease is None:
-            raise LeaseHistoryError("Event does not reference a granted lease")
+            raise LeaseHistoryError("Event does not reference exactly one granted lease")
         if at < lease["issued_at"] or at >= lease["expires_at"]:
             raise LeaseHistoryError("Event occurred outside lease validity")
         rotated_at = self.superseded_at.get(lease["record_hash"])
