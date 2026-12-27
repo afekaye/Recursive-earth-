@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { NativeStoreTransactionCoordinator, NativeStoreTransactionPrecondition } from '../nativeStoreTransactionCoordinator.ts';
 import type { NativeReceiptDirectoryCapability, NativeReceiptFileCapability } from './nativeCapability.ts';
+import { isTrustedOwnerSessionAuthorization, type OwnerSessionAuthorization } from './ownerSessionAdapter.ts';
 
 const SAFE_KEY_ID = /^[A-Za-z0-9._:-]{1,160}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -236,11 +237,7 @@ export class NativeOwnerProofKeyRegistry {
     expectedGeneration: number;
     nextKeyId?: string;
     expectedActiveHeadSha256: string | null;
-    authorization: {
-      ok: true; authorizationId: string; nonce: string; principalId: string;
-      sessionBindingSha256: string; operation: string; targetIdentity: string;
-      issuedAtMs: number; expiresAtMs: number;
-    };
+    authorization: OwnerSessionAuthorization;
   }): OwnerProofKeyStateRecord {
     const { action, keyId, expectedGeneration, nextKeyId, expectedActiveHeadSha256, authorization } = input;
     if (!input || !['provision', 'rotate', 'revoke'].includes(action) ||
@@ -249,7 +246,7 @@ export class NativeOwnerProofKeyRegistry {
         (action !== 'rotate' && nextKeyId !== undefined) ||
         !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0 ||
         (expectedActiveHeadSha256 !== null && !SHA256.test(expectedActiveHeadSha256)) ||
-        !authorization || authorization.ok !== true ||
+        !isTrustedOwnerSessionAuthorization(authorization) || authorization.ok !== true ||
         authorization.operation !== `owner_proof_key_${action}` ||
         authorization.targetIdentity !== `owner-proof-key-${action}-${keyId}` ||
         !SAFE_KEY_ID.test(authorization.authorizationId) || !SAFE_KEY_ID.test(authorization.nonce) ||
@@ -300,7 +297,7 @@ export class NativeOwnerProofKeyRegistry {
       previousRecordSha256: priorBytes ? sha256(priorBytes) : null,
     });
     const entries: Array<{ name: string; bytes: Buffer; expectedCurrentSha256: string | null }> = [];
-    const preconditions: NativeStoreTransactionPrecondition[] = [];
+    const preconditions: NativeStoreTransactionPrecondition[] = [{ name: activeHeadName, expectedSha256: currentActiveSha }];
     const addState = (id: string, record: OwnerProofKeyStateRecord, priorBytes: Buffer | null): void => {
       const stateName = this.recordName(id, record.generation);
       const headName = this.headName(id);
@@ -339,7 +336,6 @@ export class NativeOwnerProofKeyRegistry {
         keyGeneration: activeKeyGeneration,
       }), 'utf8');
       entries.push({ name: activeHeadName, bytes: activeBytes, expectedCurrentSha256: currentActiveBytes ? sha256(currentActiveBytes) : null });
-      preconditions.push({ name: activeHeadName, expectedSha256: currentActiveBytes ? sha256(currentActiveBytes) : null });
     }
 
     const audit = Buffer.from(JSON.stringify({
@@ -351,6 +347,19 @@ export class NativeOwnerProofKeyRegistry {
     entries.push({ name: auditName, bytes: audit, expectedCurrentSha256: null });
     this.coordinator.commit(entries, preconditions);
     return result;
+  }
+
+  /** Snapshot the singleton active-key head digest for Owner authorization scope binding. */
+  activeKeyHeadSha256(): string | null {
+    const bytes = this.readOptionalRecord('.owner-proof-active-key.head');
+    if (!bytes) return null;
+    let value: { formatVersion?: number; generation?: number; keyId?: string | null; keyGeneration?: number };
+    try { value = JSON.parse(bytes.toString('utf8')) as typeof value; }
+    catch { throw new Error('owner_proof_active_key_head_corrupt'); }
+    if (value.formatVersion !== 1 || !Number.isSafeInteger(value.generation) ||
+        (value.keyId !== null && (typeof value.keyId !== 'string' || !SAFE_KEY_ID.test(value.keyId))) ||
+        !Number.isSafeInteger(value.keyGeneration)) throw new Error('owner_proof_active_key_head_corrupt');
+    return sha256(bytes);
   }
 
   /** Snapshot the current lifecycle head for an assertion-only coordinator precondition. */
