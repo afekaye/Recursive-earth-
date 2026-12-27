@@ -198,6 +198,13 @@ export class NativeParticipantJournalStore {
     const checked = validateParticipantJournal(prepared);
     if (checked.phase !== 'prepared') throw new Error('native_participant_prepared_phase_required');
     assertParticipantJournalExtends(previous, checked);
+    for (const operation of checked.operations) {
+      const staged = readOptional(this.participantDirectory, operation.staged_name, 128 * 1024 * 1024);
+      if (!staged || staged.byteLength !== operation.byte_length ||
+          createHash('sha256').update(staged).digest('hex') !== operation.result_sha256) {
+        throw new Error('native_participant_staged_payload_missing_or_corrupt');
+      }
+    }
     const name = `re-prepared-${checked.epoch_id}-${checked.transaction_id}-${checked.journal_sha256}.json`;
     return this.withParticipantLock(() => {
       const recordBytes = readOptional(this.participantDirectory, 're-participant-v1.json');
@@ -274,6 +281,7 @@ export class NativeParticipantJournalStore {
   ): ParticipantJournal {
     return this.withParticipantLock(() => {
       const checked = validateParticipantJournal(next);
+      if (checked.phase !== 'applied' && checked.phase !== 'receipted') throw new Error('native_participant_applied_phase_required');
       assertParticipantJournalExtends(previous, checked);
       const recordBytes = readOptional(this.participantDirectory, 're-participant-v1.json');
       if (!recordBytes) throw new Error('native_participant_not_registered');
@@ -343,6 +351,14 @@ export class NativeParticipantJournalStore {
   writeParticipantReceipt(receipt: ParticipantReceipt): ParticipantReceipt {
     return this.withParticipantLock(() => {
       const checked = validateParticipantReceipt(receipt);
+      const recordBytes = readOptional(this.participantDirectory, 're-participant-v1.json');
+      if (!recordBytes) throw new Error('native_participant_not_registered');
+      const record = decode(recordBytes, validateParticipantRecord);
+      const latest = this.readLatestJournalUnlocked(checked.participant_id);
+      if (record.participant_id !== checked.participant_id || !latest ||
+          latest.journal_sha256 !== checked.journal_sha256 ||
+          latest.epoch_id !== checked.epoch_id || latest.transaction_id !== checked.transaction_id ||
+          latest.phase !== 'applied') throw new Error('native_participant_receipt_journal_mismatch');
       const name = `re-receipt-${checked.epoch_id}-${checked.transaction_id}.json`;
       const readback = this.publishImmutable(this.participantDirectory, name, encode(checked));
       return decode(readback, validateParticipantReceipt);
