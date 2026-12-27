@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomUUID, sign, verify } from 'node:crypto';
 import test from 'node:test';
 import { loadNativeReceiptDescriptorAddon, openNativeReceiptStoreDirectory } from '../server/receiptArchive/nativeAddonLoader.ts';
 import { NativeOwnerProofLedger, type OwnerProofSigner } from '../server/receiptArchive/ownerProofLifecycle.ts';
@@ -13,7 +13,7 @@ import { commitOwnerProofTargetSetV3, issueOwnerProofTargetSetCapabilityV3 } fro
 import { NativeOwnerProofKeyRegistry } from '../server/receiptArchive/ownerProofKeyRegistry.ts';
 import { NativeOwnerProofTargetSetV3Ledger } from '../server/receiptArchive/ownerProofTargetSetV3Ledger.ts';
 import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
-import type { OwnerSessionAuthorization } from '../server/receiptArchive/ownerSessionAdapter.ts';
+import { authorizeOwnerArchiveSession, type OwnerSessionAuthorization } from '../server/receiptArchive/ownerSessionAdapter.ts';
 
 const keyPair = generateKeyPairSync('ed25519');
 const signer: OwnerProofSigner = {
@@ -40,6 +40,45 @@ function authorization(overrides: Partial<OwnerSessionAuthorization> = {}): Owne
     authorizationId: 'authz-unique-1',
     ...overrides,
   };
+}
+
+async function administerTestKey(
+  registry: NativeOwnerProofKeyRegistry,
+  action: 'provision' | 'rotate' | 'revoke',
+  keyId: string,
+  expectedGeneration: number,
+  nextKeyId?: string,
+) {
+  const activeHeadSha256 = registry.activeKeyHeadSha256();
+  const expectedPredecessorSha256 = expectedGeneration > 0
+    ? registry.transactionPrecondition(keyId).expectedSha256
+    : null;
+  const manifestSha256 = createHash('sha256').update(JSON.stringify({
+    action, keyId, nextKeyId: nextKeyId ?? null, expectedGeneration, expectedActiveHeadSha256: activeHeadSha256,
+  })).digest('hex');
+  const now = 1_900_000_000_000;
+  const authorization = await authorizeOwnerArchiveSession({
+    provider: 'local_hmac_session', internalUserId: 'owner-test', sessionId: 'owner-test-session',
+  }, {
+    operation: `owner_proof_key_${action}`,
+    archiveId: `owner-proof-key:${keyId}`,
+    generation: expectedGeneration,
+    manifestSha256,
+    targetIdentity: `owner-proof-key-${action}-${keyId}`,
+    expectedPredecessorSha256,
+    expiresAtMs: now + 30_000,
+    nonce: randomUUID(),
+    authorizationId: randomUUID(),
+  }, {
+    getCurrentUser: id => ({ id, role: 'owner' }),
+    isSessionRevoked: () => false,
+    now: () => now,
+  });
+  assert.equal(authorization.ok, true);
+  if (authorization.ok !== true) throw new Error('test_owner_authorization_failed');
+  return registry.commitAuthorizedLifecycle({
+    action, keyId, expectedGeneration, nextKeyId, expectedActiveHeadSha256: activeHeadSha256, authorization,
+  });
 }
 
 test('Owner proof lifecycle durably reserves nonce, issues, consumes once and receipts the effect', async () => {
@@ -767,7 +806,7 @@ test('v3 Owner proof binds the complete target and predecessor sets and atomical
   try {
     const coordinator = new NativeStoreTransactionCoordinator(directory);
     const keyRegistry = new NativeOwnerProofKeyRegistry(directory, coordinator);
-    keyRegistry.registerActive(signer.keyId);
+    await administerTestKey(keyRegistry, 'provision', signer.keyId, 0);
     const auth = authorization({ authorizationId: 'authz-v3-atomic', nonce: 'nonce-v3-atomic' });
     const canonical = canonicalizeOwnerProofTargetSet([
       { name: 'beta.json', expectedCurrentSha256: null, bytes: Buffer.from('beta-v3') },
@@ -831,7 +870,7 @@ test('v3 Owner proof binds the complete target and predecessor sets and atomical
 });
 
 
-test('Owner proof key lifecycle is durable, monotonic and fail-closed across reopen', () => {
+test('Owner proof key lifecycle is durable, monotonic and fail-closed across reopen', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-key-registry-'));
   const addon = loadNativeReceiptDescriptorAddon();
   const directory = openNativeReceiptStoreDirectory(addon, root);
@@ -843,23 +882,33 @@ test('Owner proof key lifecycle is durable, monotonic and fail-closed across reo
     assert.throws(() => registry.assertCanSign('unknown-key'), /owner_proof_signing_key_not_active/);
     assert.throws(() => registry.assertCanVerify('unknown-key'), /owner_proof_verification_key_not_trusted/);
 
-    const active = registry.registerActive('owner-lifecycle-test-key');
+    const active = await administerTestKey(registry, 'provision', 'owner-lifecycle-test-key', 0);
     assert.equal(active.state, 'active');
     assert.equal(active.generation, 1);
     registry.assertCanSign('owner-lifecycle-test-key');
     registry.assertCanVerify('owner-lifecycle-test-key');
 
-    const retired = registry.retire('owner-lifecycle-test-key', 1);
-    assert.equal(retired.state, 'retired');
-    assert.equal(retired.generation, 2);
+    const rotated = await administerTestKey(
+      registry, 'rotate', 'owner-lifecycle-test-key', 1, 'owner-lifecycle-test-key-next',
+    );
+    assert.equal(rotated.state, 'active');
+    assert.equal(registry.state('owner-lifecycle-test-key'), 'retired');
     assert.throws(() => registry.assertCanSign('owner-lifecycle-test-key'), /owner_proof_signing_key_not_active/);
     registry.assertCanVerify('owner-lifecycle-test-key');
 
-    const revoked = registry.revoke('owner-lifecycle-test-key', 2);
+    const revoked = await administerTestKey(registry, 'revoke', 'owner-lifecycle-test-key', 2);
     assert.equal(revoked.state, 'revoked');
     assert.throws(() => registry.assertCanVerify('owner-lifecycle-test-key'), /owner_proof_verification_key_not_trusted/);
-    assert.throws(() => registry.retire('owner-lifecycle-test-key', 3), /owner_proof_key_state_transition_denied/);
-    assert.throws(() => registry.registerActive('owner-lifecycle-test-key'), /owner_proof_key_already_registered/);
+    await assert.rejects(
+      administerTestKey(registry, 'revoke', 'owner-lifecycle-test-key', 2),
+      /owner_proof_key_state_generation_conflict/,
+    );
+    await assert.rejects(
+      administerTestKey(registry, 'provision', 'owner-lifecycle-test-key', 0),
+      /owner_proof_key_admin_predecessor_mismatch/,
+    );
+    const finalRevoked = await administerTestKey(registry, 'revoke', 'owner-lifecycle-test-key-next', 1);
+    assert.equal(finalRevoked.state, 'revoked');
 
     directory.close();
     reopened = openNativeReceiptStoreDirectory(addon, root);
@@ -867,6 +916,7 @@ test('Owner proof key lifecycle is durable, monotonic and fail-closed across reo
       reopened, new NativeStoreTransactionCoordinator(reopened), () => 1_900_000_000_100,
     );
     assert.equal(restarted.state('owner-lifecycle-test-key'), 'revoked');
+    assert.equal(restarted.state('owner-lifecycle-test-key-next'), 'revoked');
     assert.throws(() => restarted.assertCanVerify('owner-lifecycle-test-key'), /owner_proof_verification_key_not_trusted/);
     assert.equal(reopened.list().some((name) => name.includes('private-key')), false);
   } finally {
@@ -877,16 +927,16 @@ test('Owner proof key lifecycle is durable, monotonic and fail-closed across reo
 });
 
 
-test('Owner-proof key revocation invalidates a previously captured effect precondition under the transaction lock', () => {
+test('Owner-proof key revocation invalidates a previously captured effect precondition under the transaction lock', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-key-precondition-'));
   const addon = loadNativeReceiptDescriptorAddon();
   const directory = openNativeReceiptStoreDirectory(addon, root);
   try {
     const coordinator = new NativeStoreTransactionCoordinator(directory);
     const registry = new NativeOwnerProofKeyRegistry(directory, coordinator, () => 1_900_000_000_000);
-    registry.registerActive('owner-precondition-key');
+    await administerTestKey(registry, 'provision', 'owner-precondition-key', 0);
     const stale = registry.transactionPrecondition('owner-precondition-key');
-    registry.revoke('owner-precondition-key', 1);
+    await administerTestKey(registry, 'revoke', 'owner-precondition-key', 1);
     assert.throws(() => coordinator.commit([{
       name: 'protected-effect.json',
       bytes: Buffer.from('must-not-publish'),
@@ -911,7 +961,7 @@ test('v3 Owner-proof reservation, issuance and consumption survive a fresh descr
   try {
     const coordinator = new NativeStoreTransactionCoordinator(directory);
     const registry = new NativeOwnerProofKeyRegistry(directory, coordinator);
-    registry.registerActive(signer.keyId);
+    await administerTestKey(registry, 'provision', signer.keyId, 0);
     const auth = authorization({
       authorizationId: 'authz-v3-reopen',
       nonce: 'nonce-v3-reopen',
@@ -952,7 +1002,7 @@ test('v3 Owner-proof ledger recovers reservation and consumption after durable-i
   try {
     const setupCoordinator = new NativeStoreTransactionCoordinator(directory);
     const setupRegistry = new NativeOwnerProofKeyRegistry(directory, setupCoordinator);
-    setupRegistry.registerActive(signer.keyId);
+    await administerTestKey(setupRegistry, 'provision', signer.keyId, 0);
     const auth = authorization({
       authorizationId: 'authz-v3-crash',
       nonce: 'nonce-v3-crash',
@@ -1027,7 +1077,7 @@ test('v3 protected target and atomic receipt recover across every coordinator cr
     try {
       const setupCoordinator = new NativeStoreTransactionCoordinator(directory);
       const registry = new NativeOwnerProofKeyRegistry(directory, setupCoordinator);
-      registry.registerActive(signer.keyId);
+      await administerTestKey(registry, 'provision', signer.keyId, 0);
       const auth = authorization({
         authorizationId: `authz-v3-boundary-${caseIndex}`,
         nonce: `nonce-v3-boundary-${caseIndex}`,

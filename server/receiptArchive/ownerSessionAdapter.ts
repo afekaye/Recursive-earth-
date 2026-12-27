@@ -71,6 +71,12 @@ export type OwnerSessionAuthorizationResult =
       | 'identity_unavailable' };
 
 const MAX_AUTHORIZATION_TTL_MS = 60_000;
+const trustedAuthorizationObjects = new WeakSet<object>();
+
+/** Runtime provenance check: a structurally forged/deserialized authorization is not trusted. */
+export function isTrustedOwnerSessionAuthorization(value: unknown): value is OwnerSessionAuthorization {
+  return !!value && typeof value === 'object' && trustedAuthorizationObjects.has(value as object);
+}
 const SHA256_HEX = /^[a-f0-9]{64}$/i;
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,160}$/;
 
@@ -164,7 +170,7 @@ export async function authorizeOwnerArchiveSession(
     .update(context.provider === 'supabase_verified_session' ? context.verifiedAuthUserId! : 'local')
     .digest('hex');
 
-  return {
+  const authorization: OwnerSessionAuthorization = Object.freeze({
     ok: true,
     principalId: context.internalUserId,
     provider: context.provider,
@@ -179,5 +185,7 @@ export async function authorizeOwnerArchiveSession(
     expiresAtMs: scope.expiresAtMs,
     nonce: scope.nonce,
     authorizationId: scope.authorizationId,
-  };
+  });
+  trustedAuthorizationObjects.add(authorization);
+  return authorization;
 }
