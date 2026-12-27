@@ -14,7 +14,7 @@ import { reopenGlobalParticipants } from '../server/receiptArchive/nativePartici
 
 function sha(value: string): string { return createHash('sha256').update(value).digest('hex'); }
 
-function memoryDirectory() {
+function memoryDirectory(options: { failUnlock?: boolean } = {}) {
   const files = new Map<string, Buffer>();
   let locked = false;
   const capability = {
@@ -25,7 +25,7 @@ function memoryDirectory() {
     },
     lockExclusive() { if (locked) throw new Error('already locked'); locked = true; },
     assertLocked() { if (!locked) throw new Error('not locked'); },
-    unlock() { if (!locked) throw new Error('not locked'); locked = false; },
+    unlock() { if (!locked) throw new Error('not locked'); if (options.failUnlock) throw new Error('injected_unlock_failure'); locked = false; },
     list() { return [...files.keys()].sort(); },
     assertEntryIdentity() {},
     sync() {},
@@ -65,6 +65,27 @@ function memoryDirectory() {
   };
   return { capability: capability as never, files };
 }
+
+
+test('participant unlock failure poisons and retains the enclosing global writer fence', () => {
+  const participantDir = memoryDirectory({ failUnlock: true });
+  const coordinatorDir = memoryDirectory();
+  const store = new NativeParticipantJournalStore(participantDir.capability, coordinatorDir.capability);
+
+  assert.throws(() => store.runWithParticipantLock(() => 'operation complete'), /injected_unlock_failure/);
+  assert.throws(() => store.runWithCoordinatorLock(() => 'successor'), /native_shared_writer_coordinator_poisoned/);
+  assert.throws(() => store.runWithParticipantLock(() => 'successor'), /native_shared_writer_coordinator_poisoned/);
+});
+
+test('coordinator unlock failure poisons the shared fence and rejects successor work', () => {
+  const participantDir = memoryDirectory();
+  const coordinatorDir = memoryDirectory({ failUnlock: true });
+  const store = new NativeParticipantJournalStore(participantDir.capability, coordinatorDir.capability);
+
+  assert.throws(() => store.runWithCoordinatorLock(() => 'operation complete'), /injected_unlock_failure/);
+  assert.throws(() => store.runWithCoordinatorLock(() => 'successor'), /native_shared_writer_coordinator_poisoned/);
+  assert.throws(() => store.runWithParticipantLock(() => 'successor'), /native_shared_writer_coordinator_poisoned/);
+});
 
 test('participant identity and append-only journal survive a fresh store instance', () => {
   const participantDir = memoryDirectory();
