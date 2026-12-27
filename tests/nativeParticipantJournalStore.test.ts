@@ -203,6 +203,9 @@ test('participant journal storage rejects stale predecessor CAS and preserves th
     phase: 'applied', created_at: new Date().toISOString(),
   });
   store.appendJournal(first, second);
-  assert.throws(() => store.appendJournal(first, second), /native_participant_journal_predecessor_cas_conflict/);
+  // Replaying the exact committed append is idempotent; a stale predecessor
+  // attempting to republish the old root journal must still fail CAS.
+  assert.equal(store.appendJournal(first, second).journal_sha256, second.journal_sha256);
+  assert.throws(() => store.appendJournal(null, first), /native_participant_journal_predecessor_cas_conflict/);
   assert.equal(store.readLatestJournal(record.participant_id)?.journal_sha256, second.journal_sha256);
 });
