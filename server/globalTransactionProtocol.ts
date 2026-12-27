@@ -110,7 +110,7 @@ function validateParticipantRecordBody(value: unknown): ParticipantRecordBody {
   const identity = object(item.directory_identity);
   if (item.format_version !== 1 || !safeUuid(item.participant_id) ||
       typeof item.trusted_root !== 'string' || !item.trusted_root.startsWith('/') ||
-      item.trusted_root.includes('\\0') || !safeSha(item.policy_sha256) || !safeTime(item.created_at) ||
+      item.trusted_root.includes('\0') || !safeSha(item.policy_sha256) || !safeTime(item.created_at) ||
       !safeUnsigned(identity.dev64) || !safeUnsigned(identity.ino64) ||
       !Number.isInteger(identity.mode) || ((identity.mode as number) & 0o170000) !== 0o040000 ||
       !Number.isInteger(identity.uid) || (identity.uid as number) < 0 || (identity.uid as number) > 0xffffffff ||
