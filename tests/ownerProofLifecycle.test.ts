@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
 import test from 'node:test';
 import { loadNativeReceiptDescriptorAddon, openNativeReceiptStoreDirectory } from '../server/receiptArchive/nativeAddonLoader.ts';
@@ -480,6 +482,139 @@ test('uncertain commit after receipt publication is not reported complete before
   } finally {
     try { directory.close(); } catch {}
     try { reopened?.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('proof reservation, issue, consume and effect receipt recover after real child-process termination', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-child-crash-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  let directory = openNativeReceiptStoreDirectory(addon, root);
+  const oldBytes = Buffer.from('child-process-state-before');
+  const nextBytes = Buffer.from('child-process-state-after');
+  fs.writeFileSync(path.join(root, 'protected-state.json'), oldBytes);
+  const expected = createHash('sha256').update(oldBytes).digest('hex');
+  const auth = authorization({
+    authorizationId: 'authz-child-process-crash',
+    nonce: 'nonce-child-process-crash',
+    targetIdentity: 'protected-state.json',
+    expectedPredecessorSha256: expected,
+    expiresAtMs: Date.now() + 5 * 60_000,
+  });
+  const privateKeyPem = keyPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const publicKeyPem = keyPair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  const nativeLoaderUrl = pathToFileURL(path.resolve(process.cwd(), 'server/receiptArchive/nativeAddonLoader.ts')).href;
+  const lifecycleUrl = pathToFileURL(path.resolve(process.cwd(), 'server/receiptArchive/ownerProofLifecycle.ts')).href;
+  const coordinatorUrl = pathToFileURL(path.resolve(process.cwd(), 'server/nativeStoreTransactionCoordinator.ts')).href;
+
+  const runCrashedChild = (action: 'reservation' | 'issue' | 'consume' | 'effect', capability?: unknown) => {
+    const source = `
+      import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto';
+      import { loadNativeReceiptDescriptorAddon, openNativeReceiptStoreDirectory } from ${JSON.stringify(nativeLoaderUrl)};
+      import { NativeOwnerProofLedger } from ${JSON.stringify(lifecycleUrl)};
+      import { NativeStoreTransactionCoordinator } from ${JSON.stringify(coordinatorUrl)};
+      const action = process.env.RE_OWNER_CHILD_ACTION;
+      const root = process.env.RE_OWNER_CHILD_ROOT;
+      const authorization = JSON.parse(process.env.RE_OWNER_CHILD_AUTH);
+      const privateKey = createPrivateKey(process.env.RE_OWNER_CHILD_PRIVATE_KEY);
+      const publicKey = createPublicKey(process.env.RE_OWNER_CHILD_PUBLIC_KEY);
+      const signer = {
+        keyId: 'owner-test-key-v1',
+        sign: payload => sign(null, payload, privateKey),
+        verify: (payload, signature, keyId) =>
+          keyId === 'owner-test-key-v1' && verify(null, payload, publicKey, signature),
+      };
+      const directory = openNativeReceiptStoreDirectory(loadNativeReceiptDescriptorAddon(), root);
+      const targetIndex = action === 'effect' ? 1 : 0;
+      const coordinator = new NativeStoreTransactionCoordinator(directory, (phase, index) => {
+        if (phase === 'after_target_published' && index === targetIndex) {
+          process.kill(process.pid, 'SIGKILL');
+        }
+      });
+      const ledger = new NativeOwnerProofLedger(directory, signer, Date.now, coordinator);
+      if (action === 'reservation' || action === 'issue') {
+        await ledger.reserveAndIssue(authorization, 11);
+      } else if (action === 'consume') {
+        await ledger.consume(JSON.parse(process.env.RE_OWNER_CHILD_CAPABILITY), authorization);
+      } else if (action === 'effect') {
+        ledger.commitLocalEffectWithReceipt(authorization.authorizationId, {
+          effectId: 'child-process-effect-1',
+          targetName: 'protected-state.json',
+          expectedCurrentSha256: process.env.RE_OWNER_CHILD_EXPECTED_SHA256,
+          bytes: Buffer.from(process.env.RE_OWNER_CHILD_NEXT_BYTES, 'base64'),
+        });
+      } else {
+        throw new Error('unknown child action');
+      }
+      directory.close();
+      process.exit(0);
+    `;
+    const child = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', source], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 30_000,
+      maxBuffer: 1024 * 1024,
+      env: {
+        ...process.env,
+        RE_OWNER_CHILD_ACTION: action,
+        RE_OWNER_CHILD_ROOT: root,
+        RE_OWNER_CHILD_AUTH: JSON.stringify(auth),
+        RE_OWNER_CHILD_PRIVATE_KEY: privateKeyPem,
+        RE_OWNER_CHILD_PUBLIC_KEY: publicKeyPem,
+        RE_OWNER_CHILD_CAPABILITY: capability === undefined ? '' : JSON.stringify(capability),
+        RE_OWNER_CHILD_EXPECTED_SHA256: expected,
+        RE_OWNER_CHILD_NEXT_BYTES: nextBytes.toString('base64'),
+      },
+    });
+    assert.equal(child.signal, 'SIGKILL',
+      `child must be terminated at the selected durable journal boundary; status=${child.status}, signal=${child.signal}, error=${child.error}, stderr=${child.stderr}, stdout=${child.stdout}`);
+  };
+
+  const reopenLedger = () => {
+    directory = openNativeReceiptStoreDirectory(addon, root);
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    coordinator.recover();
+    return new NativeOwnerProofLedger(directory, signer, Date.now, coordinator);
+  };
+
+  try {
+    // Crash after the first of the two reservation targets is published.
+    directory.close();
+    runCrashedChild('reservation');
+    let ledger = reopenLedger();
+    assert.equal(ledger.status(auth.authorizationId).state, 'reserved',
+      'process restart must roll forward the nonce and authorization reservation pair');
+
+    // Crash after the signed issue record is published.
+    directory.close();
+    runCrashedChild('issue');
+    ledger = reopenLedger();
+    assert.equal(ledger.status(auth.authorizationId).state, 'issued');
+    const capability = await ledger.reserveAndIssue(auth, 11);
+
+    // Crash after the one-time consume marker is published.
+    directory.close();
+    runCrashedChild('consume', capability);
+    ledger = reopenLedger();
+    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
+    assert.equal(await ledger.consume(capability, auth), 'already_consumed',
+      'a recovered consume marker cannot replay the protected effect');
+
+    // Crash after the effect receipt is published but before journal cleanup.
+    directory.close();
+    runCrashedChild('effect');
+    ledger = reopenLedger();
+    assert.equal(ledger.status(auth.authorizationId).state, 'completed');
+    assert.deepEqual(fs.readFileSync(path.join(root, 'protected-state.json')), nextBytes);
+    assert.equal(ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
+      effectId: 'child-process-effect-1',
+      targetName: 'protected-state.json',
+      expectedCurrentSha256: expected,
+      bytes: nextBytes,
+    }), 'already_recorded');
+  } finally {
+    try { directory.close(); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
