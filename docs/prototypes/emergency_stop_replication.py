@@ -51,12 +51,19 @@ class EmergencyStopReplicationLedger:
         operation_id = stop_event.get("operation_id")
         event_hash = stop_event.get("event_hash")
         sequence = stop_event.get("sequence")
+        stopped_at = stop_event.get("at")
         if (not isinstance(operation_id, str) or not operation_id or len(operation_id) > 128
                 or not isinstance(event_hash, str) or len(event_hash) != 64
+                or any(ch not in "0123456789abcdef" for ch in event_hash)
                 or isinstance(sequence, bool) or not isinstance(sequence, int) or sequence <= 0
+                or isinstance(stopped_at, bool) or not isinstance(stopped_at, int)
                 or isinstance(replicated_at, bool) or not isinstance(replicated_at, int)
-                or replicated_at < stop_event.get("at", 0)):
+                or replicated_at < stopped_at):
             raise ReplicationEvidenceError("Emergency-stop replication identity or time is invalid")
+        try:
+            bounded_json_dumps(certificate, max_bytes=64 * 1024)
+        except ValueError as exc:
+            raise ReplicationEvidenceError("Replication certificate size or validity limit exceeded") from exc
         existing = self.by_stop_hash.get(event_hash)
         if existing:
             if existing["stop_operation_id"] != operation_id:
