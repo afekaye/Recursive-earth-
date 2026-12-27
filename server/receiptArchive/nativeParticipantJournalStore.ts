@@ -83,6 +83,7 @@ export class NativeParticipantJournalStore {
   constructor(
     private readonly participantDirectory: NativeReceiptDirectoryCapability,
     private readonly coordinatorDirectory: NativeReceiptDirectoryCapability,
+    private readonly onLocalTransactionPhase?: (phase: import('../nativeStoreTransactionCoordinator.ts').NativeStoreTransactionPhase, index?: number) => void,
   ) {
     participantDirectory.assertPrivate();
     coordinatorDirectory.assertPrivate();
@@ -256,7 +257,7 @@ export class NativeParticipantJournalStore {
     const checked = validateParticipantJournal(prepared);
     if (checked.phase !== 'prepared') throw new Error('native_participant_prepared_phase_required');
     assertParticipantJournalExtends(previous, checked);
-    const coordinator = new NativeStoreTransactionCoordinator(this.participantDirectory);
+    const coordinator = new NativeStoreTransactionCoordinator(this.participantDirectory, this.onLocalTransactionPhase);
     // Recover any interrupted participant-local transaction before inspecting
     // target generations; otherwise a partially published target set is ambiguous.
     coordinator.recover();
