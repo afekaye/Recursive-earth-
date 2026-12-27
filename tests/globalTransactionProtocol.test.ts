@@ -42,7 +42,7 @@ test('participant journals enforce monotonic sequence shape, bounded operations 
   const record = participant('/srv/recursive-earth/store');
   const entry = journal(record.participant_id);
   assert.equal(validateParticipantJournal(entry).journal_sha256, entry.journal_sha256);
-  assert.throws(() => validateParticipantJournal({ ...entry, sequence: 0 }), /participant_journal_digest_invalid/);
+  assert.throws(() => validateParticipantJournal({ ...entry, sequence: 0 }), /participant_journal_invalid/);
   assert.throws(() => createParticipantJournal({ ...entry, journal_sha256: undefined, operations: [
     { ...entry.operations[0], name: '../escape' },
   ] } as never), /participant_operation_invalid/);
@@ -59,7 +59,7 @@ test('global intent requires unique participant IDs in deterministic order and b
   ].sort((x, y) => x.participant_id.localeCompare(y.participant_id));
   const intent = createGlobalIntent({ format_version: 1, epoch_id: randomUUID(), transaction_id: randomUUID(), participants, created_at: new Date().toISOString() });
   assert.equal(validateGlobalIntent(intent).intent_sha256, intent.intent_sha256);
-  assert.throws(() => validateGlobalIntent({ ...intent, participants: [...participants].reverse() }), /intent_digest_invalid/);
+  assert.throws(() => validateGlobalIntent({ ...intent, participants: [...participants].reverse() }), /intent_participant_invalid/);
 });
 
 test('predecessor CAS allows only exact predecessor or exact result replay', () => {
@@ -84,7 +84,7 @@ test('participant and terminal global receipts are content-addressed and linked 
       { participant_id: b.participant_id, receipt_sha256: rb.receipt_sha256 },
     ].sort((x, y) => x.participant_id.localeCompare(y.participant_id)), committed_at: new Date().toISOString() });
   assert.equal(validateGlobalReceipt(receipt).receipt_sha256, receipt.receipt_sha256);
-  assert.throws(() => validateGlobalReceipt({ ...receipt, participant_receipts: [] }), /global_receipt_digest_invalid/);
+  assert.throws(() => validateGlobalReceipt({ ...receipt, participant_receipts: [] }), /global_receipt_invalid/);
   assert.throws(() => validateParticipantReceipt({ ...ra, result_set_sha256: sha('tampered') }), /participant_receipt_digest_invalid/);
 });
 
