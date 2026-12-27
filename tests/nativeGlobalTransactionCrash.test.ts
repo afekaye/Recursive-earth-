@@ -92,13 +92,14 @@ function fixture() {
   const epoch = randomUUID();
   const transaction = randomUUID();
   const participants = [];
-  const stores = [];
+  const stores: NativeParticipantJournalStore[] = [];
   try {
     for (let index = 0; index < 2; index += 1) {
       const participantRoot = path.join(root, `participant-${index}`);
       fs.mkdirSync(participantRoot, { mode: 0o700 });
       const directory = addon.openTrusted(participantRoot);
-      const identity = directory.getDirectoryIdentity();
+      const identity = directory.getDirectoryIdentity?.();
+      if (!identity) throw new Error('native_directory_identity_v5_unavailable');
       const policy = sha(`global-crash-policy-${index}`);
       const store = new NativeParticipantJournalStore(directory, coordinatorDirectory);
       const record = createParticipantRecord({
