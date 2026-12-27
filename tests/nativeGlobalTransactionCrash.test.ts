@@ -9,7 +9,6 @@ import {
   createGlobalIntent,
   createParticipantJournal,
   createParticipantRecord,
-  createParticipantReceipt,
   deriveAppliedParticipantJournal,
 } from '../server/globalTransactionProtocol.ts';
 import { NativeGlobalTransactionCoordinator } from '../server/receiptArchive/nativeGlobalTransactionCoordinator.ts';
@@ -125,13 +124,15 @@ function fixture() {
       participants.push({
         root: participantRoot, participantId: record.participant_id, policy, targetName,
         globalPayload: payload.toString('base64'), initialSha: null, preparedJournal: prepared,
+        recordSha: record.record_sha256,
       });
+      assert.equal(store.readLatestJournal(record.participant_id), null);
       stores.push(store);
       directory.close();
     }
     const entries = participants.map((item, index) => ({
       participant_id: item.participantId,
-      participant_record_sha256: stores[index].readParticipant(item.policy)!.record_sha256,
+      participant_record_sha256: item.recordSha,
       expected_journal_sha256: null,
       prepared_journal_sha256: item.preparedJournal.journal_sha256,
       next_journal_sha256: deriveAppliedParticipantJournal(item.preparedJournal).journal_sha256,
@@ -140,10 +141,6 @@ function fixture() {
       format_version: 1, epoch_id: epoch, transaction_id: transaction,
       participants: entries, created_at: new Date().toISOString(),
     });
-    for (const store of stores) {
-      // Ensure fixture setup has no participant journal yet.
-      assert.equal(store.readLatestJournal(participants[stores.indexOf(store)].participantId), null);
-    }
     return {
       root, coordinatorRoot, globalRoot, participants, intent: exactIntent,
       localEpoch: randomUUID(), localTransaction: randomUUID(),
