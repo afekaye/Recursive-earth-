@@ -384,9 +384,22 @@ export class CanonicalEmergencyStopOutbox {
       if (current.acknowledgements.length >= MAX_EMERGENCY_STOP_ACKNOWLEDGEMENTS) {
         fail("emergency_stop_acknowledgement_history_capacity_exceeded", "LIMIT");
       }
-      const payload = ackPayload(ack);
-      const body = { ...payload, sequence: current.acknowledgements.length + 1,
-        signature: ack.signature, request_sha256: requestHash, previous_hash: current.acknowledgement_head_hash };
+      const body = {
+        format_version: 1 as const,
+        sequence: current.acknowledgements.length + 1,
+        acknowledgement_id: ack.acknowledgementId,
+        operation_id: ack.operationId,
+        idempotency_key: ack.idempotencyKey,
+        event_id: ack.eventId,
+        event_hash: ack.eventHash,
+        authority_id: ack.authorityId,
+        key_id: ack.keyId,
+        algorithm: ack.algorithm,
+        signed_at: ack.signedAt,
+        signature: ack.signature,
+        request_sha256: requestHash,
+        previous_hash: current.acknowledgement_head_hash,
+      };
       const receipt: CanonicalEmergencyStopAcknowledgementReceipt = {
         ...body, receipt_hash: sha256(canonical(body)),
       };
