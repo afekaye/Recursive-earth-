@@ -40,7 +40,7 @@ export interface CanonicalJournalSnapshot {
 
 export interface CanonicalJournalReceipt {
   outcome: "committed" | "replayed";
-  event: CanonicalJournalEvent;
+  event: CanonicalJournalEvent | null;
   headHash: string;
 }
 
@@ -339,18 +339,6 @@ export class CanonicalInnovationJournal implements CanonicalJournalPort {
       throw new CanonicalJournalError("canonical_journal_restore_commit_failed", "STORAGE", { cause: error });
     }
     const event = candidate.events.at(-1);
-    if (!event) {
-      return {
-        outcome: "committed",
-        event: {
-          format_version: 1, sequence: 0, operation_id: "restore-empty", idempotency_key: "restore-empty",
-          event_type: "JOURNAL.RESTORED", payload: {}, actor: "system", occurred_at: new Date(0).toISOString(),
-          request_sha256: sha256(""), payload_sha256: sha256("{}"),
-          previous_hash: EMPTY_CANONICAL_JOURNAL_HEAD, event_hash: EMPTY_CANONICAL_JOURNAL_HEAD,
-        },
-        headHash: candidate.head_hash,
-      };
-    }
-    return { outcome: "committed", event: cloneEvent(event), headHash: candidate.head_hash };
+    return { outcome: "committed", event: event ? cloneEvent(event) : null, headHash: candidate.head_hash };
   }
 }
