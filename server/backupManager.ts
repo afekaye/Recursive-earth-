@@ -1146,7 +1146,12 @@ export function recoverStateFromBackups<T>(params: {
   backupId: string | null;
   verification: BackupVerificationReport | null;
 } | null {
-  const recover = () => {
+  const recover = (): {
+    recoveredState: T;
+    source: 'last_good' | 'backup_archive';
+    backupId: string | null;
+    verification: BackupVerificationReport | null;
+  } | null => {
     const { lastGoodFile, backupDir, validateState, nativeDirectory, nativeStoreDirectory, nativeBackupTransactions } = params;
 
   const lastGoodName = path.basename(lastGoodFile);
@@ -1192,8 +1197,8 @@ export function recoverStateFromBackups<T>(params: {
 
     return null;
   };
-  return nativeBackupTransactions
-    ? nativeBackupTransactions.runWithSharedWriterScope(recover)
+  return params.nativeBackupTransactions
+    ? params.nativeBackupTransactions.runWithSharedWriterScope(recover)
     : recover();
 }
 
