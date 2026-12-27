@@ -905,7 +905,7 @@ test('Owner proof key lifecycle is durable, monotonic and fail-closed across reo
     );
     await assert.rejects(
       administerTestKey(registry, 'provision', 'owner-lifecycle-test-key', 0),
-      /owner_proof_key_state_generation_conflict/,
+      /owner_proof_key_admin_predecessor_mismatch/,
     );
     const finalRevoked = await administerTestKey(registry, 'revoke', 'owner-lifecycle-test-key-next', 1);
     assert.equal(finalRevoked.state, 'revoked');
