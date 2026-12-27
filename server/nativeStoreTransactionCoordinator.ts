@@ -457,7 +457,7 @@ export class NativeStoreTransactionCoordinator {
       state.depth += 1;
       try {
         const result = write(scope);
-        if (uncertain) {
+        if (uncertain || state.poisoned) {
           state.poisoned = true;
           throw new NativeStoreTransactionError(
             'Shared writer scope outcome is uncertain; the global fence is retained for fresh-process recovery',
@@ -479,7 +479,7 @@ export class NativeStoreTransactionCoordinator {
       fence.assertLocked();
       state.depth = 1;
       const result = write(scope);
-      if (uncertain) {
+      if (uncertain || state.poisoned) {
         state.poisoned = true;
         throw new NativeStoreTransactionError(
           'Shared writer scope outcome is uncertain; the global fence is retained for fresh-process recovery',
