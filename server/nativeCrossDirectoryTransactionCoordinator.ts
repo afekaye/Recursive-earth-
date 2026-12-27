@@ -284,7 +284,10 @@ function validateJournal(value: unknown): Journal {
         !/^[a-f0-9]{64}$/.test(op.sha256) || !Number.isSafeInteger(op.byte_length) ||
         (op.byte_length as number) < 0 || (op.byte_length as number) > MAX_FILE_BYTES ||
         !participantNames.has(op.stage_participant) || !participantNames.has(op.target_participant) ||
-        (op.expected_predecessor !== null && !validExactFileIdentity(op.expected_predecessor)) ||\n        (op.expected_predecessor_sha256 !== null &&\n          (typeof op.expected_predecessor_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(op.expected_predecessor_sha256))) ||\n        ((op.expected_predecessor === null) !== (op.expected_predecessor_sha256 === null))) {
+        (op.expected_predecessor !== null && !validExactFileIdentity(op.expected_predecessor)) ||
+        (op.expected_predecessor_sha256 !== null &&
+          (typeof op.expected_predecessor_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(op.expected_predecessor_sha256))) ||
+        ((op.expected_predecessor === null) !== (op.expected_predecessor_sha256 === null))) {
       throw new NativeCrossDirectoryTransactionError('Cross-directory operation schema mismatch', 'CORRUPT');
     }
     component(op.target_name); component(op.stage_name); component(op.tombstone_name);
