@@ -4914,7 +4914,7 @@ test('native encrypted import stage rejects copied staging root with a different
     const recovered = recoverNativeEncryptedImportStages({ root: replacement, validateState });
     assert.equal(recovered.recovered.length, 0,
       'copied stage must not be accepted under a different retained parent-directory identity');
-    assert.ok(recovered.errors.some(error => /root_identity_changed/.test(error)));
+    assert.ok(recovered.errors.some(error => /directory_identity_changed/.test(error)), recovered.errors.join(' | '));
     assert.equal(replacement.listEntries().some(entry => entry.name === staged.stageName), true,
       'replacement-root evidence remains preserved for investigation');
   } finally {
