@@ -233,7 +233,7 @@ test('recovery accepts a completed historical global intent after participant jo
   const preparedByParticipant = participants.map((participant, index) => createParticipantJournal({
     format_version: 1, participant_id: participant.record.participant_id, epoch_id: epoch, transaction_id: transaction,
     sequence: 1, previous_journal_sha256: null,
-    operations: [{ name: `state-${index}.json`, staged_name: `re-op-${transaction}-${index}-${sha(`first-state-${index}`)}.bin`,
+    operations: [{ name: `state-${index}.json`, staged_name: `re-op-${transaction}-0-${sha(`first-state-${index}`)}.bin`,
       predecessor_sha256: null, result_sha256: sha(`first-state-${index}`), byte_length: 13 }],
     phase: 'prepared', created_at: new Date().toISOString(),
   }));
@@ -317,7 +317,7 @@ test('execute does not publish a successor while an earlier global intent is unr
     const prepared = participants.map((participant, index) => createParticipantJournal({
       format_version: 1, participant_id: participant.record.participant_id, epoch_id: epoch,
       transaction_id: transaction, sequence: 1, previous_journal_sha256: null,
-      operations: [{ name: `state-${index}.json`, staged_name: `re-op-${transaction}-${index}-${sha(`${label}-${index}`)}.bin`,
+      operations: [{ name: `state-${index}.json`, staged_name: `re-op-${transaction}-0-${sha(`${label}-${index}`)}.bin`,
         predecessor_sha256: null, result_sha256: sha(`${label}-${index}`), byte_length: 8 }],
       phase: 'prepared', created_at: new Date().toISOString(),
     }));
