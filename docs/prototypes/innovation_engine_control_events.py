@@ -114,7 +114,7 @@ class OwnerControlJournal:
 
     @staticmethod
     def canonical(value: Any) -> str:
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False)
 
     @classmethod
     def digest(cls, value: Any) -> str:
@@ -137,6 +137,8 @@ class OwnerControlJournal:
             raise ControlError("Control health and quorum flags must be booleans")
         if not isinstance(approval_receipt, dict) or not isinstance(quorum_certificate, dict):
             raise ControlError("Owner receipt and quorum certificate must be objects")
+        _validate_control_tree(approval_receipt)
+        _validate_control_tree(quorum_certificate)
         intent = {"version": self.VERSION, "action": action, "actor": actor,
                   "reason": reason, "operation_id": operation_id, "at": now,
                   "health_ok": health_ok, "quorum_available": quorum_available}
