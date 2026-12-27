@@ -248,6 +248,8 @@ export class NativeOwnerProofKeyRegistry {
         (expectedActiveHeadSha256 !== null && !SHA256.test(expectedActiveHeadSha256)) ||
         !isTrustedOwnerSessionAuthorization(authorization) || authorization.ok !== true ||
         authorization.operation !== `owner_proof_key_${action}` ||
+        authorization.archiveId !== `owner-proof-key:${keyId}` ||
+        authorization.generation !== expectedGeneration ||
         authorization.targetIdentity !== `owner-proof-key-${action}-${keyId}` ||
         !SAFE_KEY_ID.test(authorization.authorizationId) || !SAFE_KEY_ID.test(authorization.nonce) ||
         !authorization.principalId || !SHA256.test(authorization.sessionBindingSha256) ||
@@ -270,8 +272,20 @@ export class NativeOwnerProofKeyRegistry {
           !Number.isSafeInteger(currentActive.keyGeneration)) throw new Error('owner_proof_active_key_head_corrupt');
     }
 
+    const expectedManifestSha256 = createHash('sha256').update(JSON.stringify({
+      action, keyId, nextKeyId: nextKeyId ?? null, expectedGeneration,
+      expectedActiveHeadSha256,
+    })).digest('hex');
+    if (authorization.manifestSha256 !== expectedManifestSha256) {
+      throw new Error('owner_proof_key_admin_manifest_mismatch');
+    }
     const primaryChain = this.readChain(keyId);
     const primaryPrior = primaryChain.length ? primaryChain[primaryChain.length - 1] : null;
+    const primaryHeadBytes = this.readOptionalRecord(this.headName(keyId));
+    const primaryHeadSha = primaryHeadBytes ? sha256(primaryHeadBytes) : null;
+    if (authorization.expectedPredecessorSha256 !== primaryHeadSha) {
+      throw new Error('owner_proof_key_admin_predecessor_mismatch');
+    }
     const nextChain = nextKeyId ? this.readChain(nextKeyId) : [];
     if ((primaryPrior?.record.generation ?? 0) !== expectedGeneration) throw new Error('owner_proof_key_state_generation_conflict');
     if (action === 'provision') {
