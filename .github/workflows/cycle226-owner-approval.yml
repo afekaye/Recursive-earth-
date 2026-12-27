@@ -1,0 +1,32 @@
+name: Cycle 226 Owner approval binding
+
+on:
+  push:
+    branches:
+      - "agent1/cycle-227-cycle226-candidate-binding-20261227"
+    paths:
+      - "docs/prototypes/cycle226_candidate_approval.py"
+      - "docs/prototypes/test_cycle226_candidate_approval.py"
+      - ".github/workflows/cycle226-owner-approval.yml"
+  pull_request:
+    paths:
+      - "docs/prototypes/cycle226_candidate_approval.py"
+      - "docs/prototypes/test_cycle226_candidate_approval.py"
+      - ".github/workflows/cycle226-owner-approval.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  strict-candidate-binding:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile adapter and tests
+        run: python -m py_compile docs/prototypes/cycle226_candidate_approval.py docs/prototypes/test_cycle226_candidate_approval.py
+      - name: Run strict approval binding tests
+        working-directory: docs/prototypes
+        run: python -m unittest -v test_cycle226_candidate_approval.py
