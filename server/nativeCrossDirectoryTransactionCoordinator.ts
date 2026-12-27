@@ -438,7 +438,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
         component(stageName); component(tombstoneName);
         const stageIdentity = participantByName.get(write.stageParticipant)!;
         const targetIdentity = participantByName.get(write.targetParticipant)!;
-        if (stageIdentity.dev64 !== targetIdentity.dev64) {
+        if (stageIdentity.dev64 !== targetIdentity.dev64 || stageIdentity.mnt_id_unique !== targetIdentity.mnt_id_unique) {
           throw new NativeCrossDirectoryTransactionError('Stage and target participants are on different devices or unique mounts; cross-mount rename is forbidden', 'INVALID');
         }
         const sourceDir = this.participant(write.stageParticipant);
