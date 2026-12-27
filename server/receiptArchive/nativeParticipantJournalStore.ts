@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { NativeStoreTransactionCoordinator } from '../nativeStoreTransactionCoordinator.ts';
+import { NativeStoreTransactionCoordinator, type NativeStoreTransactionEntry } from '../nativeStoreTransactionCoordinator.ts';
 import {
   assertDurableParticipantIdentityMatches,
   assertParticipantJournalExtends,
@@ -12,7 +12,6 @@ import {
   validateParticipantJournal,
   validateParticipantReceipt,
   validateParticipantRecord,
-  type ParticipantOperation,
   type GlobalIntent,
   type GlobalIntentBody,
   type GlobalReceipt,
@@ -261,7 +260,7 @@ export class NativeParticipantJournalStore {
     // Recover any interrupted participant-local transaction before inspecting
     // target generations; otherwise a partially published target set is ambiguous.
     coordinator.recover();
-    const entries = [];
+    const entries: NativeStoreTransactionEntry[] = [];
     for (const operation of checked.operations) {
       const current = readOptional(this.participantDirectory, operation.name, 128 * 1024 * 1024);
       if (current && current.byteLength === operation.byte_length &&
@@ -371,10 +370,13 @@ export class NativeParticipantJournalStore {
       if (!recordBytes) throw new Error('native_participant_not_registered');
       const record = decode(recordBytes, validateParticipantRecord);
       const latest = this.readLatestJournalUnlocked(checked.participant_id);
+      const expectedResultSetSha256 = createHash('sha256').update(JSON.stringify(latest?.operations ?? [])).digest('hex');
       if (record.participant_id !== checked.participant_id || !latest ||
           latest.journal_sha256 !== checked.journal_sha256 ||
           latest.epoch_id !== checked.epoch_id || latest.transaction_id !== checked.transaction_id ||
-          latest.phase !== 'applied') throw new Error('native_participant_receipt_journal_mismatch');
+          latest.phase !== 'applied' || checked.result_set_sha256 !== expectedResultSetSha256) {
+        throw new Error('native_participant_receipt_journal_mismatch');
+      }
       const name = `re-receipt-${checked.epoch_id}-${checked.transaction_id}.json`;
       const readback = this.publishImmutable(this.participantDirectory, name, encode(checked));
       return decode(readback, validateParticipantReceipt);
