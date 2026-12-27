@@ -3534,6 +3534,7 @@ test('AT-128: failed encrypted restore keeps memory, disk, and audit history con
       payloadSha256: string;
       expiresAtMs: number;
       preview: unknown;
+      preserveForRecovery?: boolean;
     }>;
   };
   const beforePrimary = fs.readFileSync(dataFile);
@@ -3605,6 +3606,9 @@ test('AT-128: failed encrypted restore keeps memory, disk, and audit history con
       internals.state.audit_logs.some((entry) => entry.event_type === 'PERSISTENCE_WRITE_FAILED'),
       'the failed restore persistence diagnostic must remain visible in memory'
     );
+    assert.equal(fs.existsSync(stagedDir), true, 'verified rollback must preserve staged recovery bytes');
+    assert.equal(internals.stagedEncryptedImports.get(stageId)?.preserveForRecovery, true,
+      'verified rollback must retain an in-memory recovery hold');
   } finally {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
     fs.rmSync(root, { recursive: true, force: true });
@@ -3628,6 +3632,7 @@ test('AT-129: encrypted restore aborts before pre-operation backup when approval
       payloadSha256: string;
       expiresAtMs: number;
       preview: unknown;
+      preserveForRecovery?: boolean;
     }>;
     createPreOperationBackup: (...args: unknown[]) => unknown;
   };
@@ -3680,9 +3685,131 @@ test('AT-129: encrypted restore aborts before pre-operation backup when approval
       internals.state.audit_logs.filter((entry) => entry.event_type !== 'PERSISTENCE_WRITE_FAILED'),
       beforeAudit
     );
-    assert.equal(fs.existsSync(stagedDir), false, 'staged import must be cleaned after aborted approval');
+    assert.equal(fs.existsSync(stagedDir), true, 'failed approval persistence must preserve staged recovery bytes');
+    assert.equal(internals.stagedEncryptedImports.get(stageId)?.preserveForRecovery, true,
+      'failed approval persistence must retain the staged recovery record');
   } finally {
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('AT-132: mandatory pre-restore backup failure preserves staged import for recovery', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-encrypted-restore-prebackup-failure-'));
+  const dataFile = path.join(root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(root, 'backups') });
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const internals = store as unknown as {
+    stagedEncryptedImports: Map<string, { stageId: string; backupId: string; stagedDir: string; stagedFilePath: string; payloadSha256: string; expiresAtMs: number; preview: unknown; preserveForRecovery?: boolean }>;
+    createPreOperationBackup: (...args: unknown[]) => unknown;
+  };
+  const stagedDir = path.join(root, 'staged-import');
+  fs.mkdirSync(stagedDir, { recursive: true });
+  const stagedFilePath = path.join(stagedDir, 'payload.json');
+  const stagedRaw = fs.readFileSync(dataFile, 'utf8');
+  fs.writeFileSync(stagedFilePath, stagedRaw);
+  const stageId = 'at-132-staged-restore';
+  internals.stagedEncryptedImports.set(stageId, {
+    stageId, backupId: 'at-132-backup', stagedDir, stagedFilePath,
+    payloadSha256: crypto.createHash('sha256').update(stagedRaw).digest('hex'),
+    expiresAtMs: Date.now() + 60_000, preview: {},
+  });
+  internals.createPreOperationBackup = () => null;
+  try {
+    const result = store.confirmEncryptedBackupRestore({
+      stageId, confirmPhrase: 'CONFIRM RESTORE LIVE STATE', expectedBackupId: 'at-132-backup', owner,
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.error || '', /mandatory pre-restore local backup failed/i);
+    assert.equal(fs.existsSync(stagedFilePath), true, 'failed pre-restore backup must not delete staged payload');
+    assert.equal(internals.stagedEncryptedImports.get(stageId)?.preserveForRecovery, true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-133: uncertain rollback preserves staged import and blocks ordinary staged-import pruning', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-encrypted-restore-uncertain-rollback-'));
+  const dataFile = path.join(root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(root, 'backups') });
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const internals = store as unknown as {
+    persistenceBlockedOnCorruption: boolean;
+    stagedEncryptedImports: Map<string, { stageId: string; backupId: string; stagedDir: string; stagedFilePath: string; payloadSha256: string; expiresAtMs: number; preview: unknown; preserveForRecovery?: boolean }>;
+    pruneExpiredStagedImports: () => void;
+  };
+  const stagedDir = path.join(root, 'staged-import');
+  fs.mkdirSync(stagedDir, { recursive: true });
+  const stagedFilePath = path.join(stagedDir, 'payload.json');
+  const stagedRaw = fs.readFileSync(dataFile, 'utf8');
+  fs.writeFileSync(stagedFilePath, stagedRaw);
+  const stageId = 'at-133-staged-restore';
+  internals.stagedEncryptedImports.set(stageId, {
+    stageId, backupId: 'at-133-backup', stagedDir, stagedFilePath,
+    payloadSha256: crypto.createHash('sha256').update(stagedRaw).digest('hex'),
+    expiresAtMs: Date.now() - 1, preview: {},
+  });
+  const originalRename = fs.renameSync;
+  let primaryRenameCount = 0;
+  let injectedFailures = 0;
+  try {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
+      if (String(newPath) === dataFile) {
+        primaryRenameCount += 1;
+        if (primaryRenameCount === 3 || primaryRenameCount === 4) {
+          injectedFailures += 1;
+          const error = new Error('Injected encrypted restore and rollback failure') as NodeJS.ErrnoException;
+          error.code = 'EIO';
+          throw error;
+        }
+      }
+      return originalRename(oldPath, newPath);
+    }) as typeof fs.renameSync;
+    const result = store.confirmEncryptedBackupRestore({
+      stageId, confirmPhrase: 'CONFIRM RESTORE LIVE STATE', expectedBackupId: 'at-133-backup', owner,
+    });
+    assert.equal(result.ok, false);
+    assert.equal(injectedFailures, 2, 'both restore publication and rollback must fail to model uncertainty');
+    assert.equal(internals.persistenceBlockedOnCorruption, true, 'uncertain rollback must fail closed');
+    assert.equal(fs.existsSync(stagedFilePath), true, 'uncertain rollback must preserve staged payload');
+    assert.equal(internals.stagedEncryptedImports.get(stageId)?.preserveForRecovery, true);
+    internals.pruneExpiredStagedImports();
+    assert.equal(fs.existsSync(stagedFilePath), true, 'expiry pruning must not remove recovery-held evidence');
+    assert.equal(internals.stagedEncryptedImports.has(stageId), true);
+  } finally {
+    (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = originalRename;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AT-134: successful encrypted restore cleans staged payload only after verified publication', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-encrypted-restore-success-cleanup-'));
+  const dataFile = path.join(root, '.recursive-earth-state.json');
+  const store = new RecursiveEarthStore({ dataFile, backupRoot: path.join(root, 'backups') });
+  const owner = store.listUsersForOwner().find((user) => user.role === 'owner')!;
+  const internals = store as unknown as {
+    stagedEncryptedImports: Map<string, { stageId: string; backupId: string; stagedDir: string; stagedFilePath: string; payloadSha256: string; expiresAtMs: number; preview: unknown; preserveForRecovery?: boolean }>;
+  };
+  const stagedDir = path.join(root, 'staged-import');
+  fs.mkdirSync(stagedDir, { recursive: true });
+  const stagedFilePath = path.join(stagedDir, 'payload.json');
+  const stagedRaw = fs.readFileSync(dataFile, 'utf8');
+  fs.writeFileSync(stagedFilePath, stagedRaw);
+  const stageId = 'at-134-staged-restore';
+  internals.stagedEncryptedImports.set(stageId, {
+    stageId, backupId: 'at-134-backup', stagedDir, stagedFilePath,
+    payloadSha256: crypto.createHash('sha256').update(stagedRaw).digest('hex'),
+    expiresAtMs: Date.now() + 60_000, preview: {},
+  });
+  try {
+    const result = store.confirmEncryptedBackupRestore({
+      stageId, confirmPhrase: 'CONFIRM RESTORE LIVE STATE', expectedBackupId: 'at-134-backup', owner,
+    });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(fs.existsSync(stagedDir), false, 'verified successful restore should clean staged directory');
+    assert.equal(internals.stagedEncryptedImports.has(stageId), false, 'successful restore should retire stage record');
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
