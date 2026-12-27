@@ -147,11 +147,12 @@ test('cross-directory transaction publishes multiple participants and retains re
     const receiptName = fs.readdirSync(root).find(name => name.startsWith('.re-cross-dir-receipt-'));
     assert.ok(receiptName, 'completion receipt is durable');
     const receipt = JSON.parse(fs.readFileSync(path.join(root, receiptName), 'utf8')) as {
-      format_version: number; mount_epoch: string;
+      format_version: number; mount_epoch: string; root_mount_id_unique: string;
       participants: Array<{ identity: { identity_version: number; mnt_id_unique: string } }>;
     };
     assert.equal(receipt.format_version, 2, 'receipt uses mount-bound schema v2');
     assert.equal(receipt.mount_epoch, MOUNT_EPOCH, 'receipt binds the trusted restart epoch');
+    assert.match(receipt.root_mount_id_unique, /^(0|[1-9][0-9]*)$/, 'receipt binds the root journal authority mount');
     assert.ok(receipt.participants.every(participant => participant.identity.identity_version === 4 &&
       typeof participant.identity.mnt_id_unique === 'string'), 'every participant receipt binds a unique mount ID');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
