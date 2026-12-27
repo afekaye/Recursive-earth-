@@ -106,7 +106,7 @@ function child(root: string, mode: 'commit' | 'recover' | 'read', crashAt?: stri
 function assertRecovered(root: string) {
   assert.equal(fs.readFileSync(path.join(root, 'primary', 'state.json'), 'utf8'), 'new-state-generation');
   assert.equal(fs.readFileSync(path.join(root, 'backup', 'manifest.json'), 'utf8'), 'new-manifest-generation');
-  const tombstones = fs.readdirSync(path.join(root, 'primary')).filter(name => name.startsWith('.re-cross-dir-tomb-'));
+  const tombstones = fs.readdirSync(path.join(root, 'primary')).filter(name => name.startsWith('.re-tombstone-'));
   assert.equal(tombstones.length, 1, 'old predecessor must be retained, not deleted');
   assert.equal(fs.readFileSync(path.join(root, 'primary', tombstones[0]), 'utf8'), 'old-state-generation');
 }
