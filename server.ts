@@ -19,8 +19,16 @@ import { resolveInternalIdentityId } from './server/supabaseBridge.ts';
 import {
   authorizeOwnerArchiveSession,
   type OwnerArchiveScope,
+  type OwnerSessionAdapterDependencies,
   type TrustedOwnerSessionContext,
 } from './server/receiptArchive/ownerSessionAdapter.ts';
+import {
+  authorizeAndIssueOwnerProof,
+  revalidateAndConsumeOwnerProof,
+  type OwnerProofCapability,
+  type OwnerProofSigner,
+} from './server/receiptArchive/ownerProofLifecycle.ts';
+import { createEnvironmentOwnerProofSigner } from './server/receiptArchive/ownerProofSigner.ts';
 import {
   inspectSupabaseUrlShape,
   verifySupabaseReadWrite,
@@ -98,14 +106,15 @@ function attachTrustedOwnerSessionContext(
  * It consumes only the symbol-bound context created by requireAuth; no HTTP
  * body, header, cookie, query, or IPC field can supply this principal.
  */
-async function authorizeOwnerArchiveRequest(
-  req: AuthenticatedRequest,
-  scope: OwnerArchiveScope
-) {
-  const context = req[OWNER_SESSION_CONTEXT];
-  if (!context) return { ok: false as const, reason: 'invalid_context' as const };
+let cachedOwnerProofSigner: OwnerProofSigner | null = null;
 
-  return authorizeOwnerArchiveSession(context, scope, {
+function getOwnerProofSigner(): OwnerProofSigner {
+  if (!cachedOwnerProofSigner) cachedOwnerProofSigner = createEnvironmentOwnerProofSigner();
+  return cachedOwnerProofSigner;
+}
+
+function getOwnerSessionAdapterDependencies(): OwnerSessionAdapterDependencies {
+  return {
     getCurrentUser: (internalUserId) => store.getUserById(internalUserId),
     isSessionRevoked: (sessionId) => store.isSessionRevoked(sessionId),
     resolveSupabaseIdentity: async (verifiedAuthUserId) => {
@@ -113,7 +122,16 @@ async function authorizeOwnerArchiveRequest(
       if (!sb) return null;
       return resolveInternalIdentityId(sb as never, verifiedAuthUserId);
     },
-  });
+  };
+}
+
+async function authorizeOwnerArchiveRequest(
+  req: AuthenticatedRequest,
+  scope: OwnerArchiveScope
+) {
+  const context = req[OWNER_SESSION_CONTEXT];
+  if (!context) return { ok: false as const, reason: 'invalid_context' as const };
+  return authorizeOwnerArchiveSession(context, scope, getOwnerSessionAdapterDependencies());
 }
 
 function getClientIp(req: Request): string {
@@ -1878,13 +1896,84 @@ async function startServer() {
     }
   );
 
-  app.post('/api/owner/backups/import/:stageId/confirm', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+  app.post('/api/owner/backups/import/:stageId/proof', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
+    const context = req[OWNER_SESSION_CONTEXT];
+    if (!context) {
+      res.status(401).json({ error: 'verified_owner_session_required' });
+      return;
+    }
+    const owner = req.authUser!;
+    const stageId = Array.isArray(req.params.stageId) ? req.params.stageId[0] : req.params.stageId;
+    const stagedScope = store.getStagedEncryptedImportOwnerProofScope(stageId, owner);
+    if (!stagedScope.ok) {
+      res.status(409).json({ error: stagedScope.error });
+      return;
+    }
+    const scope: OwnerArchiveScope = {
+      ...stagedScope.scope,
+      nonce: crypto.randomUUID(),
+      authorizationId: crypto.randomUUID(),
+    };
+    try {
+      const ledger = store.getNativeOwnerProofLedger(getOwnerProofSigner());
+      const proof = await authorizeAndIssueOwnerProof(
+        context,
+        scope,
+        getOwnerSessionAdapterDependencies(),
+        ledger,
+        1,
+      );
+      res.status(201).json({ ok: true, owner_proof: proof });
+    } catch {
+      // Missing native storage or secret-backed key material is a fail-closed
+      // configuration error. Never fall back to process memory or pathname writes.
+      res.status(503).json({ error: 'durable_owner_proof_unavailable' });
+    }
+  });
+
+  app.post('/api/owner/backups/import/:stageId/confirm', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const stageId = Array.isArray(req.params.stageId) ? req.params.stageId[0] : req.params.stageId;
     const confirmPhrase =
       typeof req.body?.confirm_phrase === 'string' ? req.body.confirm_phrase.trim() : '';
     const expectedBackupId =
       typeof req.body?.expected_backup_id === 'string' ? req.body.expected_backup_id.trim() : undefined;
+    const capability = req.body?.owner_proof as OwnerProofCapability | undefined;
+    const context = req[OWNER_SESSION_CONTEXT];
+    if (!context || !capability || !capability.payload) {
+      res.status(428).json({ error: 'durable_owner_proof_required' });
+      return;
+    }
+    const stagedScope = store.getStagedEncryptedImportOwnerProofScope(stageId, owner);
+    if (!stagedScope.ok || (expectedBackupId && expectedBackupId !== stagedScope.scope.archiveId) ||
+        confirmPhrase !== 'CONFIRM RESTORE LIVE STATE') {
+      res.status(409).json({ error: stagedScope.ok ? 'restore_confirmation_scope_mismatch' : stagedScope.error });
+      return;
+    }
+    const scope: OwnerArchiveScope = {
+      ...stagedScope.scope,
+      expiresAtMs: capability.payload.expiresAtMs,
+      nonce: capability.payload.nonce,
+      authorizationId: capability.payload.authorizationId,
+    };
+    let ledger: ReturnType<typeof store.getNativeOwnerProofLedger>;
+    try {
+      ledger = store.getNativeOwnerProofLedger(getOwnerProofSigner());
+      const consumed = await revalidateAndConsumeOwnerProof(
+        capability,
+        context,
+        scope,
+        getOwnerSessionAdapterDependencies(),
+        ledger,
+      );
+      if (consumed !== 'consumed') {
+        res.status(409).json({ error: 'owner_proof_pending_unknown', status: ledger.status(capability.payload.authorizationId) });
+        return;
+      }
+    } catch {
+      res.status(403).json({ error: 'owner_proof_revalidation_or_consumption_failed' });
+      return;
+    }
     const out = store.confirmEncryptedBackupRestore({
       stageId,
       confirmPhrase,
@@ -1894,6 +1983,26 @@ async function startServer() {
     if (!out.ok || !out.result) {
       res.status(out.persistenceFailed ? 409 : 400).json({
         error: out.error || 'Encrypted backup restoration failed.',
+        proof_status: ledger.status(capability.payload.authorizationId),
+        proof_replay_allowed: false,
+        status: store.getBackupStatusSnapshot(),
+      });
+      return;
+    }
+    try {
+      ledger.recordEffectReceipt(capability.payload.authorizationId, {
+        effectId: `encrypted-backup-restore:${stageId}`,
+        targetIdentity: `backup:${stagedScope.scope.archiveId}:payload:${stagedScope.scope.manifestSha256}`,
+        resultDigest: crypto.createHash('sha256').update(JSON.stringify(out.result)).digest('hex'),
+        completedAtMs: Date.now(),
+        outcome: 'committed',
+      });
+    } catch {
+      // The restore may already be durable. A missing effect receipt is UNKNOWN,
+      // never an invitation to replay the destructive restore automatically.
+      res.status(409).json({
+        error: 'restore_committed_owner_proof_receipt_pending_unknown',
+        proof_status: ledger.status(capability.payload.authorizationId),
         status: store.getBackupStatusSnapshot(),
       });
       return;
@@ -1901,6 +2010,7 @@ async function startServer() {
     res.json({
       ok: true,
       result: out.result,
+      owner_proof_status: ledger.status(capability.payload.authorizationId),
       status: store.getBackupStatusSnapshot(),
     });
   });
