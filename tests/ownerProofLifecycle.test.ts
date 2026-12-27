@@ -56,7 +56,7 @@ async function administerTestKey(
   const manifestSha256 = createHash('sha256').update(JSON.stringify({
     action, keyId, nextKeyId: nextKeyId ?? null, expectedGeneration, expectedActiveHeadSha256: activeHeadSha256,
   })).digest('hex');
-  const now = Date.now();
+  const now = 1_900_000_000_000;
   const authorization = await authorizeOwnerArchiveSession({
     provider: 'local_hmac_session', internalUserId: 'owner-test', sessionId: 'owner-test-session',
   }, {
@@ -870,7 +870,7 @@ test('v3 Owner proof binds the complete target and predecessor sets and atomical
 });
 
 
-test('Owner proof key lifecycle is durable, monotonic and fail-closed across reopen', () => {
+test('Owner proof key lifecycle is durable, monotonic and fail-closed across reopen', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-key-registry-'));
   const addon = loadNativeReceiptDescriptorAddon();
   const directory = openNativeReceiptStoreDirectory(addon, root);
@@ -927,7 +927,7 @@ test('Owner proof key lifecycle is durable, monotonic and fail-closed across reo
 });
 
 
-test('Owner-proof key revocation invalidates a previously captured effect precondition under the transaction lock', () => {
+test('Owner-proof key revocation invalidates a previously captured effect precondition under the transaction lock', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-key-precondition-'));
   const addon = loadNativeReceiptDescriptorAddon();
   const directory = openNativeReceiptStoreDirectory(addon, root);
