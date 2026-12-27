@@ -95,6 +95,7 @@ import type {
 } from './receiptArchive/nativeCapability.ts';
 import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
 import { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
+import { CANONICAL_INNOVATION_JOURNAL_FILE, MAX_CANONICAL_JOURNAL_BYTES } from './innovationEngine/canonicalJournal.ts';
 import {
   createDefaultAntiRePolicy,
   listProtectedIpSummaries,
@@ -2054,6 +2055,52 @@ export class RecursiveEarthStore {
   }
 
   /**
+   * Read the canonical innovation-engine journal from the retained store root.
+   * This is deliberately descriptor-relative and shares the same coordinator
+   * instance and writer lock as primary/.last-good state commits.
+   */
+  public readCanonicalInnovationJournalBytes(): Buffer | null {
+    if (this.lifecycleClosed) throw new Error('RecursiveEarthStore is closed.');
+    if (!this.nativeStoreDirectory || !this.nativeStoreTransactions) {
+      throw new Error('Canonical innovation journal requires the native shared store transaction coordinator.');
+    }
+    const snapshot = this.readNativeStoreFile(CANONICAL_INNOVATION_JOURNAL_FILE, MAX_CANONICAL_JOURNAL_BYTES);
+    return snapshot.existed ? Buffer.from(snapshot.bytes!) : null;
+  }
+
+  /**
+   * Compare-and-swap publication for the canonical innovation-engine journal.
+   * No alternate path-based writer is permitted. Unknown post-intent outcomes
+   * poison this store instance and require close plus fresh-process recovery.
+   */
+  public commitCanonicalInnovationJournalBytes(bytes: Buffer, expectedCurrentSha256: string | null): void {
+    if (this.lifecycleClosed) throw new Error('RecursiveEarthStore is closed.');
+    if (this.persistenceBlockedOnCorruption) {
+      throw new Error('Store persistence is blocked pending fresh-process reconciliation.');
+    }
+    if (!this.nativeStoreDirectory || !this.nativeStoreTransactions) {
+      throw new Error('Canonical innovation journal requires the native shared store transaction coordinator.');
+    }
+    if (!Buffer.isBuffer(bytes) || bytes.length > MAX_CANONICAL_JOURNAL_BYTES ||
+        (expectedCurrentSha256 !== null && !/^[a-f0-9]{64}$/.test(expectedCurrentSha256))) {
+      throw new Error('Canonical innovation journal commit arguments are invalid.');
+    }
+    try {
+      this.nativeStoreTransactions.commit([{
+        name: CANONICAL_INNOVATION_JOURNAL_FILE,
+        bytes: Buffer.from(bytes),
+        expectedCurrentSha256,
+      }]);
+    } catch (error) {
+      if ((error as { code?: unknown })?.code !== 'CONFLICT') {
+        this.persistenceBlockedOnCorruption = true;
+        this.lastPersistError = `Canonical innovation journal commit is uncertain: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      throw error;
+    }
+  }
+
+  /**
    * Close retained native capabilities after the HTTP server has drained.
    * Closing the store directory is also the final kernel-lock release fence
    * for a transaction whose durable outcome is uncertain.
@@ -2901,7 +2948,7 @@ export class RecursiveEarthStore {
     return fresh;
   }
 
-  private readNativeStoreFile(name: string): { existed: boolean; bytes?: Buffer } {
+  private readNativeStoreFile(name: string, maxBytes = 128 * 1024 * 1024): { existed: boolean; bytes?: Buffer } {
     const directory = this.nativeStoreDirectory!;
     let file: NativeReceiptFileCapability;
     try {
@@ -2918,8 +2965,8 @@ export class RecursiveEarthStore {
         const chunk = file.read(1024 * 1024);
         if (chunk.length === 0) break;
         total += chunk.length;
-        if (total > 128 * 1024 * 1024) {
-          throw new Error('Native store snapshot exceeds the 128 MiB safety limit.');
+        if (total > maxBytes) {
+          throw new Error(`Native store snapshot exceeds the configured ${maxBytes}-byte safety limit.`);
         }
         chunks.push(chunk);
       }
