@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   atomicWriteFile,
   archiveOverflowAuditEntries,
@@ -18,8 +18,11 @@ import {
   MAX_BACKUP_COMPRESSED_BYTES,
   MAX_BACKUP_PLAINTEXT_BYTES,
   readVerifiedBackupState,
+  recoverStateFromBackups,
   readArchivedAuditEntries,
   readAuditArchiveSummary,
+  listBackupManifests,
+  listQuarantinedFiles,
   reconcileAtomicWrite,
   sha256Hex,
   verifyBackupRestorability,
@@ -4691,6 +4694,144 @@ test('native audit archive read-modify-write uses one snapshot image and rejects
   } finally {
     auditDirectory.close();
     storeDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('exported backup, quarantine and audit readers enter the shared snapshot fence', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-backup-reader-helper-fences-'));
+  const backupDir = path.join(root, 'backups');
+  const quarantineDir = path.join(root, 'quarantine');
+  const auditDir = path.join(root, 'audit');
+  fs.mkdirSync(backupDir, { recursive: true });
+  fs.mkdirSync(quarantineDir, { recursive: true });
+  fs.mkdirSync(auditDir, { recursive: true });
+  let calls = 0;
+  const coordinator = {
+    runWithConsistentReadSnapshot<T>(read: () => T): T {
+      calls += 1;
+      return read();
+    },
+  } as unknown as NativeStoreTransactionCoordinator;
+  try {
+    assert.deepEqual(listBackupManifests(backupDir, undefined, coordinator), []);
+    assert.deepEqual(listQuarantinedFiles(quarantineDir, undefined, coordinator), []);
+    assert.equal(readAuditArchiveSummary(auditDir, 0, null, 500, undefined, coordinator).archived_chunks_count, 0);
+    assert.deepEqual(readArchivedAuditEntries(auditDir, 20, undefined, coordinator), { entries: [], errors: [] });
+    assert.equal(calls, 4, 'each exported reader must establish its own shared snapshot when called directly');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('last-good startup recovery reads through the shared backup snapshot fence', () => {
+  const fixture = isolatedBackupState();
+  const lastGoodFile = path.join(fixture.root, 'recursive-earth-state.last-good.json');
+  fs.writeFileSync(lastGoodFile, JSON.stringify(fixture.state));
+  let calls = 0;
+  const coordinator = {
+    runWithConsistentReadSnapshot<T>(read: () => T): T {
+      calls += 1;
+      return read();
+    },
+  } as unknown as NativeStoreTransactionCoordinator;
+  try {
+    const recovered = recoverStateFromBackups({
+      lastGoodFile,
+      backupDir: fixture.backupDir,
+      validateState: (value): value is Record<string, unknown> =>
+        Boolean(value && typeof value === 'object' && !Array.isArray(value)),
+      nativeBackupTransactions: coordinator,
+    });
+    assert.equal(recovered?.source, 'last_good');
+    assert.deepEqual(recovered?.recoveredState, fixture.state);
+    assert.equal(calls, 1, 'last-good existence and bytes are observed under one shared snapshot');
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+test('cross-process backup snapshot reader blocks a global audit-domain writer until release', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-cross-process-backup-reader-'));
+  const backupDir = path.join(root, 'backups');
+  const auditDir = path.join(root, 'audit');
+  fs.mkdirSync(backupDir, { mode: 0o700 });
+  fs.mkdirSync(auditDir, { mode: 0o700 });
+  const readyPath = path.join(root, 'reader-ready');
+  const donePath = path.join(root, 'writer-done');
+  const childProgram = `
+    import fs from 'node:fs';
+    import { loadNativeReceiptDescriptorAddon } from './server/receiptArchive/nativeAddonLoader.ts';
+    import { NativeStoreTransactionCoordinator } from './server/nativeStoreTransactionCoordinator.ts';
+    const args = JSON.parse(process.argv[1]);
+    const root = loadNativeReceiptDescriptorAddon().openTrusted(args.root);
+    const participant = root.openChild(args.domain);
+    const coordinator = new NativeStoreTransactionCoordinator(participant, undefined, root);
+    try {
+      if (args.mode === 'reader') {
+        coordinator.runWithConsistentReadSnapshot(() => {
+          fs.writeFileSync(args.ready, 'ready');
+          const release = Buffer.alloc(1);
+          fs.readSync(0, release, 0, 1, null);
+        });
+      } else {
+        coordinator.commit([{
+          name: 'writer-marker.json',
+          bytes: Buffer.from('writer'),
+          expectedCurrentSha256: null,
+        }]);
+        fs.writeFileSync(args.done, 'done');
+      }
+    } finally {
+      participant.close();
+      root.close();
+    }
+  `;
+  const startChild = (args: Record<string, string>, stdio: ('pipe' | 'ignore')[]) =>
+    spawn(process.execPath, [
+      '--import', 'tsx', '--input-type=module', '-e', childProgram, JSON.stringify(args),
+    ], { cwd: process.cwd(), stdio });
+  const reader = startChild(
+    { mode: 'reader', root, domain: 'backups', ready: readyPath, done: donePath },
+    ['pipe', 'ignore', 'pipe'],
+  );
+  const readerExit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    reader.once('exit', (code, signal) => resolve({ code, signal }));
+    reader.once('error', reject);
+  });
+  const waitForFile = async (file: string, child: ReturnType<typeof spawn>): Promise<void> => {
+    const deadline = Date.now() + 15_000;
+    while (!fs.existsSync(file)) {
+      if (child.exitCode !== null) throw new Error(`child exited before ${file} appeared: ${child.exitCode}`);
+      if (Date.now() > deadline) throw new Error(`timed out waiting for ${file}`);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  try {
+    await waitForFile(readyPath, reader);
+    const writer = startChild(
+      { mode: 'writer', root, domain: 'audit', ready: readyPath, done: donePath },
+      ['ignore', 'ignore', 'pipe'],
+    );
+    const writerExit = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+      writer.once('exit', (code, signal) => resolve({ code, signal }));
+      writer.once('error', reject);
+    });
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(fs.existsSync(donePath), false,
+      'the other process must not commit while a backup-domain consistent snapshot owns the global fence');
+    assert.ok(reader.stdin, 'reader child must expose its release pipe');
+    reader.stdin.write(Buffer.from('x'));
+    await waitForFile(donePath, writer);
+    const [readerResult, writerResult] = await Promise.all([readerExit, writerExit]);
+    assert.equal(readerResult.code, 0, `reader child exited unexpectedly: ${JSON.stringify(readerResult)}`);
+    assert.equal(writerResult.code, 0, `writer child exited unexpectedly: ${JSON.stringify(writerResult)}`);
+    assert.equal(fs.readFileSync(path.join(auditDir, 'writer-marker.json'), 'utf8'), 'writer');
+  } finally {
+    if (reader.exitCode === null) reader.kill('SIGKILL');
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

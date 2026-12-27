@@ -5843,6 +5843,7 @@ export class RecursiveEarthStore {
       this.lastAuditArchiveError,
       undefined,
       this.nativeAuditDirectory ?? undefined,
+      this.nativeStoreTransactions ?? undefined,
     );
     return this.nativeStoreTransactions
       ? this.runWithConsistentReadSnapshot(readSnapshot)
@@ -5863,7 +5864,7 @@ export class RecursiveEarthStore {
       return { ok: false, error: 'Only Verified Original Owner may inspect archived audit logs.' };
     }
     const readSnapshot = () => {
-      const readRes = readArchivedAuditEntries(this.auditArchiveDir, limit, this.nativeAuditDirectory ?? undefined);
+      const readRes = readArchivedAuditEntries(this.auditArchiveDir, limit, this.nativeAuditDirectory ?? undefined, this.nativeStoreTransactions ?? undefined);
       return {
         ok: true,
         entries: readRes.entries,
@@ -10304,8 +10305,8 @@ export class RecursiveEarthStore {
         last_persist_error: this.lastPersistError,
         persistence_blocked_on_corruption: this.persistenceBlockedOnCorruption,
         last_recovery_event: this.lastRecoveryEvent,
-        backups: listBackupManifests(this.localBackupDir, this.nativeBackupDirectory ?? undefined),
-        quarantined_files: listQuarantinedFiles(this.quarantineDir, this.nativeQuarantineDirectory ?? undefined),
+        backups: listBackupManifests(this.localBackupDir, this.nativeBackupDirectory ?? undefined, this.nativeBackupTransactions ?? undefined),
+        quarantined_files: listQuarantinedFiles(this.quarantineDir, this.nativeQuarantineDirectory ?? undefined, this.nativeStoreTransactions ?? undefined),
         last_encrypted_export_at: this.lastEncryptedExportAt,
         last_encrypted_restore_at: this.lastEncryptedRestoreAt,
         active_staged_imports_count: this.stagedEncryptedImports.size,
