@@ -456,3 +456,47 @@ test('native store startup reconstructs authenticated encrypted import sessions 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('backup verification and status readers enter the shared consistent snapshot fences', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-backup-audit-snapshot-fence-'));
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(root, 'recursive-earth-state.json'),
+    backupRoot: root,
+    nativePersistenceFactory: paths => createNativeStoreTestDependencies(paths),
+  });
+  try {
+    const owner = (store as unknown as { state: { users: Array<{ role: string }> } }).state.users
+      .find(user => user.role === 'owner') as never;
+    const created = store.createManualBackup(owner);
+    assert.equal(created.ok, true, created.error);
+
+    const backupTransactions = (store as unknown as { nativeBackupTransactions: {
+      runWithConsistentReadSnapshot<T>(read: () => T): T;
+    } }).nativeBackupTransactions;
+    let backupSnapshotCalls = 0;
+    const originalBackupSnapshot = backupTransactions.runWithConsistentReadSnapshot.bind(backupTransactions);
+    (backupTransactions as any).runWithConsistentReadSnapshot = <T>(read: () => T): T => {
+      backupSnapshotCalls += 1;
+      return originalBackupSnapshot(read);
+    };
+    const verified = store.verifyBackupById(created.backup!.id, owner);
+    assert.equal(verified.ok, true, verified.error);
+    assert.equal(backupSnapshotCalls, 2,
+      'manifest/archive verification and the verification-metadata CAS read each use the shared backup snapshot fence');
+
+    let storeSnapshotCalls = 0;
+    const originalStoreSnapshot = store.runWithConsistentReadSnapshot.bind(store);
+    (store as any).runWithConsistentReadSnapshot = <T>(read: () => T): T => {
+      storeSnapshotCalls += 1;
+      return originalStoreSnapshot(read);
+    };
+    const status = store.getBackupStatusSnapshot();
+    assert.ok(status.backups.some(item => item.id === created.backup!.id));
+    assert.equal(storeSnapshotCalls, 1,
+      'backup manifests, quarantine metadata and audit archive summary share one outer store snapshot');
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
