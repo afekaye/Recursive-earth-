@@ -25,7 +25,7 @@ import {
   type NativeReceiptDirectoryCapability,
 } from './nativeCapability.ts';
 interface SharedCoordinatorLockState { depth: number; poisoned: boolean; }
-interface SharedParticipantLockState { depth: number; }
+interface SharedParticipantLockState { depth: number; poisoned: boolean; }
 const coordinatorLockStates = new WeakMap<object, SharedCoordinatorLockState>();
 const participantLockStates = new WeakMap<object, SharedParticipantLockState>();
 
@@ -36,7 +36,7 @@ function coordinatorState(directory: object): SharedCoordinatorLockState {
 }
 function participantState(directory: object): SharedParticipantLockState {
   let state = participantLockStates.get(directory);
-  if (!state) { state = { depth: 0 }; participantLockStates.set(directory, state); }
+  if (!state) { state = { depth: 0, poisoned: false }; participantLockStates.set(directory, state); }
   return state;
 }
 
@@ -167,11 +167,20 @@ export class NativeParticipantJournalStore {
         return run();
       } finally {
         state.depth = 0;
-        this.participantDirectory.unlock();
+        // An incomplete durable global transaction poisons every participant
+        // lock in its set. Keep the native flock held until process/capability
+        // teardown so no same-process writer can cross an unresolved journal.
+        if (!state.poisoned) this.participantDirectory.unlock();
       }
     });
   }
   runWithParticipantLock<T>(run: () => T): T { return this.withParticipantLock(run); }
+
+  poisonParticipantLock(): void {
+    const state = participantState(this.participantDirectory);
+    if (state.depth < 1) throw new Error('native_participant_lock_poison_requires_owned_lock');
+    state.poisoned = true;
+  }
 
   private withCoordinatorLock<T>(run: () => T): T {
     const state = coordinatorState(this.coordinatorDirectory);
