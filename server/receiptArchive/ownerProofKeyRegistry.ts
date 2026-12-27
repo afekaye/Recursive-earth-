@@ -225,6 +225,134 @@ export class NativeOwnerProofKeyRegistry {
     return record;
   }
 
+  /**
+   * Commit an Owner-authorized key lifecycle change, active-key head update,
+   * and immutable audit receipt in one store-coordinator transaction.
+   * Callers must obtain the authorization from the trusted Owner session adapter.
+   */
+  commitAuthorizedLifecycle(input: {
+    action: 'provision' | 'rotate' | 'revoke';
+    keyId: string;
+    expectedGeneration: number;
+    nextKeyId?: string;
+    expectedActiveHeadSha256: string | null;
+    authorization: {
+      ok: true; authorizationId: string; nonce: string; principalId: string;
+      sessionBindingSha256: string; operation: string; targetIdentity: string;
+      issuedAtMs: number; expiresAtMs: number;
+    };
+  }): OwnerProofKeyStateRecord {
+    const { action, keyId, expectedGeneration, nextKeyId, expectedActiveHeadSha256, authorization } = input;
+    if (!input || !['provision', 'rotate', 'revoke'].includes(action) ||
+        !SAFE_KEY_ID.test(keyId) || (nextKeyId !== undefined && !SAFE_KEY_ID.test(nextKeyId)) ||
+        (action === 'rotate' && (!nextKeyId || nextKeyId === keyId)) ||
+        (action !== 'rotate' && nextKeyId !== undefined) ||
+        !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 0 ||
+        (expectedActiveHeadSha256 !== null && !SHA256.test(expectedActiveHeadSha256)) ||
+        !authorization || authorization.ok !== true ||
+        authorization.operation !== `owner_proof_key_${action}` ||
+        authorization.targetIdentity !== `owner-proof-key-${action}-${keyId}` ||
+        !SAFE_KEY_ID.test(authorization.authorizationId) || !SAFE_KEY_ID.test(authorization.nonce) ||
+        !authorization.principalId || !SHA256.test(authorization.sessionBindingSha256) ||
+        !Number.isSafeInteger(authorization.issuedAtMs) || !Number.isSafeInteger(authorization.expiresAtMs) ||
+        authorization.issuedAtMs >= authorization.expiresAtMs || authorization.expiresAtMs <= this.now()) {
+      throw new Error('owner_proof_key_admin_authorization_invalid');
+    }
+
+    const activeHeadName = '.owner-proof-active-key.head';
+    const auditName = `.owner-proof-key-admin-${createHash('sha256').update(authorization.authorizationId).digest('hex')}.receipt`;
+    const currentActiveBytes = this.readOptionalRecord(activeHeadName);
+    const currentActiveSha = currentActiveBytes ? sha256(currentActiveBytes) : null;
+    if (currentActiveSha !== expectedActiveHeadSha256) throw new Error('owner_proof_active_key_head_conflict');
+    let currentActive: { formatVersion?: number; generation?: number; keyId?: string | null; keyGeneration?: number } | null = null;
+    if (currentActiveBytes) {
+      try { currentActive = JSON.parse(currentActiveBytes.toString('utf8')) as typeof currentActive; }
+      catch { throw new Error('owner_proof_active_key_head_corrupt'); }
+      if (currentActive?.formatVersion !== 1 || !Number.isSafeInteger(currentActive.generation) ||
+          (currentActive.keyId !== null && (typeof currentActive.keyId !== 'string' || !SAFE_KEY_ID.test(currentActive.keyId))) ||
+          !Number.isSafeInteger(currentActive.keyGeneration)) throw new Error('owner_proof_active_key_head_corrupt');
+    }
+
+    const primaryChain = this.readChain(keyId);
+    const primaryPrior = primaryChain.length ? primaryChain[primaryChain.length - 1] : null;
+    const nextChain = nextKeyId ? this.readChain(nextKeyId) : [];
+    if ((primaryPrior?.record.generation ?? 0) !== expectedGeneration) throw new Error('owner_proof_key_state_generation_conflict');
+    if (action === 'provision') {
+      if (primaryPrior || currentActiveBytes) throw new Error('owner_proof_key_provision_precondition_conflict');
+    } else if (!primaryPrior || (primaryPrior.record.state !== 'active' && !(action === 'revoke' && primaryPrior.record.state === 'retired'))) {
+      throw new Error('owner_proof_key_admin_state_conflict');
+    }
+    if (action === 'rotate' && (nextChain.length || currentActive?.keyId !== keyId ||
+        currentActive.keyGeneration !== expectedGeneration)) throw new Error('owner_proof_key_rotation_precondition_conflict');
+    if (action === 'revoke' && primaryPrior?.record.state === 'active' &&
+        (currentActive?.keyId !== keyId || currentActive.keyGeneration !== expectedGeneration)) {
+      throw new Error('owner_proof_key_revocation_active_head_conflict');
+    }
+    if (action === 'revoke' && primaryPrior?.record.state === 'retired' && currentActive?.keyId === keyId) {
+      throw new Error('owner_proof_key_revocation_active_head_conflict');
+    }
+    if (this.readOptionalRecord(auditName)) throw new Error('owner_proof_key_admin_receipt_conflict');
+
+    const changedAtMs = this.now();
+    if (!Number.isSafeInteger(changedAtMs) || changedAtMs < 0) throw new Error('owner_proof_key_state_clock_invalid');
+    const makeRecord = (id: string, state: 'active' | 'retired' | 'revoked', generation: number, priorBytes: Buffer | null): OwnerProofKeyStateRecord => Object.freeze({
+      formatVersion: 1, keyId: id, state, generation, changedAtMs,
+      previousRecordSha256: priorBytes ? sha256(priorBytes) : null,
+    });
+    const entries: Array<{ name: string; bytes: Buffer; expectedCurrentSha256: string | null }> = [];
+    const preconditions: NativeStoreTransactionPrecondition[] = [];
+    const addState = (id: string, record: OwnerProofKeyStateRecord, priorBytes: Buffer | null): void => {
+      const stateName = this.recordName(id, record.generation);
+      const headName = this.headName(id);
+      const priorHead = this.readOptionalRecord(headName);
+      const recordBytes = Buffer.from(JSON.stringify(record), 'utf8');
+      const headBytes = Buffer.from(JSON.stringify({
+        formatVersion: 1, keyId: id, generation: record.generation, state: record.state,
+        recordName: stateName, recordSha256: sha256(recordBytes),
+      }), 'utf8');
+      entries.push({ name: stateName, bytes: recordBytes, expectedCurrentSha256: null });
+      entries.push({ name: headName, bytes: headBytes, expectedCurrentSha256: priorHead ? sha256(priorHead) : null });
+      preconditions.push({ name: headName, expectedSha256: priorHead ? sha256(priorHead) : null });
+    };
+
+    let result: OwnerProofKeyStateRecord;
+    if (action === 'provision') {
+      result = makeRecord(keyId, 'active', 1, null);
+      addState(keyId, result, null);
+    } else if (action === 'rotate') {
+      const retired = makeRecord(keyId, 'retired', expectedGeneration + 1, primaryPrior!.bytes);
+      addState(keyId, retired, primaryPrior!.bytes);
+      result = makeRecord(nextKeyId!, 'active', 1, null);
+      addState(nextKeyId!, result, null);
+    } else {
+      result = makeRecord(keyId, 'revoked', expectedGeneration + 1, primaryPrior!.bytes);
+      addState(keyId, result, primaryPrior!.bytes);
+    }
+
+    if (action === 'provision' || action === 'rotate' ||
+        (action === 'revoke' && primaryPrior?.record.state === 'active')) {
+      const activeGeneration = (currentActive?.generation ?? 0) + 1;
+      const activeKeyId = action === 'provision' ? keyId : action === 'rotate' ? nextKeyId! : null;
+      const activeKeyGeneration = action === 'rotate' ? 1 : action === 'provision' ? 1 : 0;
+      const activeBytes = Buffer.from(JSON.stringify({
+        formatVersion: 1, generation: activeGeneration, keyId: activeKeyId,
+        keyGeneration: activeKeyGeneration,
+      }), 'utf8');
+      entries.push({ name: activeHeadName, bytes: activeBytes, expectedCurrentSha256: currentActiveBytes ? sha256(currentActiveBytes) : null });
+      preconditions.push({ name: activeHeadName, expectedSha256: currentActiveBytes ? sha256(currentActiveBytes) : null });
+    }
+
+    const audit = Buffer.from(JSON.stringify({
+      formatVersion: 1, action, keyId, nextKeyId: nextKeyId ?? null,
+      authorization: { ...authorization },
+      priorActiveHeadSha256: currentActiveSha,
+      committedAtMs: changedAtMs,
+    }), 'utf8');
+    entries.push({ name: auditName, bytes: audit, expectedCurrentSha256: null });
+    this.coordinator.commit(entries, preconditions);
+    return result;
+  }
+
   /** Snapshot the current lifecycle head for an assertion-only coordinator precondition. */
   transactionPrecondition(keyId: string): NativeStoreTransactionPrecondition {
     const headName = this.headName(keyId);
