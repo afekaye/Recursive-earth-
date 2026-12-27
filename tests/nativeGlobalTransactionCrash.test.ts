@@ -479,6 +479,15 @@ test('global coordinator lock remains poisoned after durable intent roll-forward
     assert.throws(() => globalStore.runWithCoordinatorLock(() => undefined),
       /native_shared_writer_coordinator_poisoned/,
       'the same process must not admit another writer after durable uncertainty');
+    for (const item of f.participants) {
+      const probe = addon.openTrusted(item.root);
+      try {
+        assert.throws(() => probe.lockExclusive(),
+          'each participant flock must remain held after the global intent becomes uncertain');
+      } finally {
+        probe.close();
+      }
+    }
   } finally {
     for (const directory of directories) directory.close();
     globalDirectory.close();
