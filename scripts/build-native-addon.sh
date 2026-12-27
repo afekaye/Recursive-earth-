@@ -27,9 +27,9 @@ trap cleanup EXIT
 
 "$CC_BIN" -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability \
   -std=c11 -Wall -Wextra -Werror -O2 -pthread \
-  -I"$NODE_INCLUDE_DIR" -Itests/native \
-  tests/native/native_dirfd_capability.c \
-  tests/native/native_dirfd_capability_napi.c \
+  -I"$NODE_INCLUDE_DIR" -Inative/dirfd \
+  native/dirfd/native_dirfd_capability.c \
+  native/dirfd/native_dirfd_capability_napi.c \
   -o "$tmp_file"
 
 chmod 0755 "$tmp_file"
@@ -46,9 +46,9 @@ trap test_cleanup EXIT
 "$CC_BIN" -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability \
   -DRE_NATIVE_TEST_FAILPOINTS \
   -std=c11 -Wall -Wextra -Werror -O2 -pthread \
-  -I"$NODE_INCLUDE_DIR" -Itests/native \
-  tests/native/native_dirfd_capability.c \
-  tests/native/native_dirfd_capability_napi.c \
+  -I"$NODE_INCLUDE_DIR" -Inative/dirfd \
+  native/dirfd/native_dirfd_capability.c \
+  native/dirfd/native_dirfd_capability_napi.c \
   -o "$test_tmp"
 chmod 0755 "$test_tmp"
 mv -f "$test_tmp" "$test_output"
