@@ -1079,7 +1079,27 @@ function verifyBackupRestorabilityUnlocked(
   return report;
 }
 
+/**
+ * Verify and consume the same backup generation under the shared writer
+ * fence. The second manifest/archive open is deliberately inside the same
+ * scope as verification so no backup writer can substitute a generation.
+ */
 export function readVerifiedBackupState<T>(
+  backupId: string,
+  backupDir: string,
+  validateState: (obj: unknown) => obj is T,
+  nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
+): { state: T; report: BackupVerificationReport } | null {
+  const read = () => readVerifiedBackupStateUnlocked(
+    backupId, backupDir, validateState, nativeDirectory, nativeTransactions,
+  );
+  return nativeTransactions
+    ? nativeTransactions.runWithSharedWriterScope(read)
+    : read();
+}
+
+function readVerifiedBackupStateUnlocked<T>(
   backupId: string,
   backupDir: string,
   validateState: (obj: unknown) => obj is T,
