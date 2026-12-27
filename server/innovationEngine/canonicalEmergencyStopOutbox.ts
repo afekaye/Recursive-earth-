@@ -257,6 +257,9 @@ function decode(bytes: Buffer | null): CanonicalEmergencyStopSnapshot {
     acknowledgedEvents.add(ack.event_id); ackHead = ack.receipt_hash;
   }
   if (parsed.acknowledgement_head_hash !== ackHead) fail("emergency_stop_acknowledgement_head_mismatch", "CORRUPT");
+  if (parsed.events.length - acknowledgedEvents.size > MAX_PENDING_EMERGENCY_STOP_EVENTS) {
+    fail("emergency_stop_pending_capacity_exceeded", "LIMIT");
+  }
   if (canonical(parsed) !== raw) fail("emergency_stop_outbox_json_not_canonical", "CORRUPT");
   return parsed as unknown as CanonicalEmergencyStopSnapshot;
 }
