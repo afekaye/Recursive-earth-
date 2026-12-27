@@ -9,10 +9,10 @@
 The cross-directory prototype now uses a mount-bound journal/receipt schema:
 
 - Journal/receipt `format_version: 2`.
-- A mandatory caller-supplied `mount_epoch` UUID is covered by the canonical journal and receipt digests.
+- A mandatory caller-supplied `mount_epoch` UUID and the root journal authority's `root_mount_id_unique` are covered by the canonical journal and receipt digests.
 - Each participant record uses `identity_version: 4` and persists `mnt_id_unique` as a decimal string alongside device, inode and mode.
 - Participant identity is read from the already-open child directory capability through `requireNativeMountIdentityV4()`; unsupported or invalid `STATX_MNT_ID_UNIQUE` fails closed.
-- Recovery requires the journal epoch to equal the trusted epoch supplied to the coordinator and reopens each participant to compare its current unique mount ID with the persisted value.
+- Recovery requires the journal epoch to equal the trusted epoch supplied to the coordinator, compares the retained root authority's current unique mount ID, and reopens each participant to compare its current unique mount ID with the persisted value.
 - Stage and target participants must match both device ID and unique mount ID. Same-device bind mounts are not treated as rename-compatible.
 - Completion receipts inherit the exact v2 journal participant identities and epoch, so historical receipt validation uses the same mount checks.
 
