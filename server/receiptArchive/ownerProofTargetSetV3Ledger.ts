@@ -117,6 +117,13 @@ export class NativeOwnerProofTargetSetV3Ledger {
       { name: this.nonceName(payload.nonce), bytes: nonce, expectedCurrentSha256: null },
       { name: `${prefix}.issued`, bytes: issued, expectedCurrentSha256: null },
     ];
+    const priorEntries = entries.map((entry) => this.readRecord(entry.name));
+    for (let index = 0; index < entries.length; index += 1) {
+      if (priorEntries[index] && !priorEntries[index]!.equals(entries[index].bytes)) {
+        throw new Error('owner_proof_v3_lifecycle_record_conflict');
+      }
+    }
+    if (priorEntries.every((prior, index) => prior?.equals(entries[index].bytes))) return 'already_recorded';
     try {
       this.coordinator.commit(entries, [this.keyRegistry.transactionPrecondition(capability.keyId)]);
       return 'recorded';
