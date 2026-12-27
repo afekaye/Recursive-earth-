@@ -82,16 +82,14 @@ export class NativeGlobalTransactionCoordinator {
           if (!store) throw new Error('global_transaction_participant_unavailable');
           const policyDigest = this.policyDigestByParticipant.get(expected.participant_id);
           if (!policyDigest) throw new Error('global_transaction_participant_policy_unavailable');
-          store.runWithParticipantLock(() => {
-            const record = store.readParticipant(policyDigest);
-            if (!record || record.participant_id !== expected.participant_id ||
-                record.record_sha256 !== expected.participant_record_sha256) {
-              throw new Error('global_transaction_participant_identity_mismatch');
-            }
-            const receipt = store.readParticipantReceipt(intent.epoch_id, intent.transaction_id);
-            if (!receipt) throw new Error('global_transaction_terminal_participant_receipt_missing');
-            completedParticipantReceipts.push(receipt);
-          });
+          const record = store.readParticipant(policyDigest);
+          if (!record || record.participant_id !== expected.participant_id ||
+              record.record_sha256 !== expected.participant_record_sha256) {
+            throw new Error('global_transaction_participant_identity_mismatch');
+          }
+          const receipt = store.readParticipantReceipt(intent.epoch_id, intent.transaction_id);
+          if (!receipt) throw new Error('global_transaction_terminal_participant_receipt_missing');
+          completedParticipantReceipts.push(receipt);
         }
         assertGlobalReceiptCompletesIntent(intent, completedParticipantReceipts, checkedTerminal);
         return checkedTerminal;
@@ -103,7 +101,6 @@ export class NativeGlobalTransactionCoordinator {
         if (!store) throw new Error('global_transaction_participant_unavailable');
         const policyDigest = this.policyDigestByParticipant.get(expected.participant_id);
         if (!policyDigest) throw new Error('global_transaction_participant_policy_unavailable');
-        store.runWithParticipantLock(() => {
         const record = store.readParticipant(policyDigest);
         if (!record || record.participant_id !== expected.participant_id ||
             record.record_sha256 !== expected.participant_record_sha256) {
@@ -161,7 +158,6 @@ export class NativeGlobalTransactionCoordinator {
           participantReceipts.push(store.writeParticipantReceipt(receipt));
         }
         this.onPhase?.('after_participant_receipt_published');
-        });
       }
 
       const receiptBody = {
