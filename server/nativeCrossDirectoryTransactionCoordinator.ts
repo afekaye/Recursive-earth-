@@ -697,7 +697,11 @@ export class NativeCrossDirectoryTransactionCoordinator {
       }
       const bytes = readFile(this.root, metadata.name, MAX_JOURNAL_BYTES);
       if (!bytes) throw new NativeCrossDirectoryTransactionError('Completion receipt disappeared during validation', 'UNCERTAIN');
-      receipts.push(validateReceipt(decodeCanonical(bytes)));
+      const receipt = validateReceipt(decodeCanonical(bytes));
+      if (metadata.name !== RECEIPT_PREFIX + receipt.transaction_id + '.json') {
+        throw new NativeCrossDirectoryTransactionError('Completion receipt filename does not match its transaction identity', 'CORRUPT');
+      }
+      receipts.push(receipt);
     }
     receipts.sort((a, b) => a.generation - b.generation);
     const latestByTarget = new Map<string, { receipt: Receipt; operation: OperationRecord }>();
