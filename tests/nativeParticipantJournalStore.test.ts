@@ -221,7 +221,7 @@ test('recovery accepts a completed historical global intent after participant jo
     const store = new NativeParticipantJournalStore(root.capability, coordinatorDir.capability);
     const record = createParticipantRecord({
       trusted_root: `/srv/recursive-earth/historical-participant-${index}`,
-      directory_identity: { dev64: '55', ino64: String(77 + index), mode: 0o40700, uid: 1000, gid: 1000 },
+      directory_identity: { dev64: '55', ino64: '77', mode: 0o40700, uid: 1000, gid: 1000 },
       policy_sha256: policies[index],
     });
     store.registerParticipant(record, policies[index]);
@@ -305,7 +305,7 @@ test('execute does not publish a successor while an earlier global intent is unr
     const store = new NativeParticipantJournalStore(memoryDirectory().capability, coordinatorDir.capability);
     const record = createParticipantRecord({
       trusted_root: `/srv/recursive-earth/pending-participant-${index}`,
-      directory_identity: { dev64: '55', ino64: String(77 + index), mode: 0o40700, uid: 1000, gid: 1000 },
+      directory_identity: { dev64: '55', ino64: '77', mode: 0o40700, uid: 1000, gid: 1000 },
       policy_sha256: policy,
     });
     store.registerParticipant(record, policy);
