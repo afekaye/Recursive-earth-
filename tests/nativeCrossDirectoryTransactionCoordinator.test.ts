@@ -268,7 +268,7 @@ test('a changed boot/mount epoch blocks recovery and preserves the durable journ
     const changedEpoch = '22222222-2222-4222-8222-222222222222';
     const recovery = child(root, 'recover', undefined, changedEpoch);
     assert.equal(recovery.status, 23, recovery.stderr);
-    assert.match(recovery.stderr, /mount epoch differs/i);
+    assert.equal(recovery.stderr.trim(), 'UNCERTAIN', 'epoch mismatch is reported as an uncertain, fail-closed recovery result');
     assert.equal(fs.readFileSync(path.join(root, 'primary', 'state.json'), 'utf8'), 'old-state-generation');
     assert.equal(fs.existsSync(path.join(root, '.re-cross-dir-journal.json')), true,
       'journal remains available for explicit reconciliation');
