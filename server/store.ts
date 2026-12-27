@@ -2962,7 +2962,7 @@ export class RecursiveEarthStore {
     let total = 0;
     try {
       while (true) {
-        const chunk = file.read(1024 * 1024);
+        const chunk = file.read(Math.min(1024 * 1024, maxBytes + 1 - total));
         if (chunk.length === 0) break;
         total += chunk.length;
         if (total > maxBytes) {
