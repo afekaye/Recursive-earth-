@@ -1243,7 +1243,7 @@ export function cleanupAbandonedStagingDirs(params: {
 }
 
 const FORBIDDEN_EXPORT_KEY_REGEX =
-  /^(active_?session_?tokens?|session_?tokens?|api_?keys?|gemini_?api_?key|service_?role_?key|supabase_?service_?role_?key|supabase_?anon_?key|signing_?secrets?|vault_?secrets?|server_?credentials|access_?tokens?|refresh_?tokens?|private_?keys?|env_?secrets?)$/i;
+  /^(active_?session_?tokens?|session_?tokens?|api_?keys?|gemini_?api_?key|service_?role_?key|supabase_?service_?role_?key|supabase_?anon_?key|signing_?secrets?|vault_?secrets?|server_?credentials|access_?tokens?|refresh_?tokens?|private_?keys?|env_?secrets?|import_?staging_?secrets?)$/i;
 
 const RUNTIME_ENV_SECRET_NAMES = [
   'GEMINI_API_KEY',
@@ -1255,6 +1255,7 @@ const RUNTIME_ENV_SECRET_NAMES = [
   'RECURSIVE_EARTH_OWNER_PASSCODE',
   'RECURSIVE_EARTH_IP_VAULT_SECRET',
   'RECURSIVE_EARTH_SIGNING_SECRET',
+  'RECURSIVE_EARTH_IMPORT_STAGING_SECRET',
 ] as const;
 
 function stripForbiddenExportKeys(value: unknown): unknown {
@@ -1675,7 +1676,14 @@ export function readNativeEncryptedImportStagePayload(params: {
   try {
     const metadataBytes = readNativeImportStageFile(stageDirectory, '.staging-meta.json', 64 * 1024).bytes;
     const metadata = JSON.parse(metadataBytes.toString('utf8')) as NativeEncryptedImportStageMetadataV1;
-    if (!verifyNativeImportStageMetadata(metadata) || metadata.stage_name !== params.stageName ||
+    if (!verifyNativeImportStageMetadata(metadata) ||
+        metadata.format_version !== 1 ||
+        metadata.stage_name !== params.stageName ||
+        !/^stg_[0-9a-f-]{36}$/.test(metadata.stage_id) ||
+        params.stageName !== `re-import-stage-${metadata.stage_id.slice(4)}` ||
+        metadata.payload_file !== 'decrypted-state.json' ||
+        !Number.isSafeInteger(metadata.payload_bytes) || metadata.payload_bytes < 1 ||
+        metadata.payload_bytes > MAX_IMPORT_PLAINTEXT_BYTES ||
         metadata.payload_sha256 !== params.expectedSha256) {
       throw new Error('native_import_stage_metadata_authentication_failed');
     }
