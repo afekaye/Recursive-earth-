@@ -50,14 +50,14 @@ test('Owner proof lifecycle durably reserves nonce, issues, consumes once and re
     const ledgerB = new NativeOwnerProofLedger(directoryB, signer, Date.now, sharedCoordinator);
     const auth = authorization();
     const capability = await ledgerA.reserveAndIssue(auth, 3);
-    assert.equal(ledgerA.status(auth.authorizationId).state, 'issued');
+    assert.equal((await ledgerA.status(auth.authorizationId)).state, 'issued');
 
     const outcomes = await Promise.all([
       ledgerA.consume(capability, auth),
       ledgerB.consume(capability, auth),
     ]);
     assert.deepEqual(outcomes.sort(), ['already_consumed', 'consumed']);
-    assert.equal(ledgerA.status(auth.authorizationId).state, 'pending_unknown',
+    assert.equal((await ledgerA.status(auth.authorizationId)).state, 'pending_unknown',
       'a consumed proof without a durable effect receipt must remain unknown');
 
     const receipt = {
@@ -70,7 +70,7 @@ test('Owner proof lifecycle durably reserves nonce, issues, consumes once and re
     };
     assert.equal(ledgerB.recordEffectReceipt(auth.authorizationId, receipt), 'recorded');
     assert.equal(ledgerA.recordEffectReceipt(auth.authorizationId, receipt), 'already_recorded');
-    assert.equal(ledgerA.status(auth.authorizationId).state, 'pending_unknown',
+    assert.equal((await ledgerA.status(auth.authorizationId)).state, 'pending_unknown',
       'an independently appended receipt is not evidence of an atomic protected effect');
 
     await assert.rejects(
@@ -92,7 +92,7 @@ test('Owner proof lifecycle durably reserves nonce, issues, consumes once and re
     reopened = openNativeReceiptStoreDirectory(addon, root);
     const restartCoordinator = new NativeStoreTransactionCoordinator(reopened);
     const restartedLedger = new NativeOwnerProofLedger(reopened, signer, Date.now, restartCoordinator);
-    assert.equal(restartedLedger.status(auth.authorizationId).state, 'pending_unknown',
+    assert.equal((await restartedLedger.status(auth.authorizationId)).state, 'pending_unknown',
       'the receipt state must survive a fresh descriptor/process-style reopen');
     assert.equal(reopened.list().some((name) => name.includes('private-key')), false,
       'the signing private key is never stored in the proof directory');
@@ -116,7 +116,7 @@ test('Owner proof expiry is checked again at consume time', async () => {
     const capability = await ledger.reserveAndIssue(auth, 1);
     now += 1_001;
     await assert.rejects(ledger.consume(capability, auth), /owner_proof_scope_or_expiry_mismatch/);
-    assert.equal(ledger.status(auth.authorizationId).state, 'issued');
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'issued');
   } finally {
     try { directory.close(); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
@@ -156,7 +156,7 @@ test('Owner proof issue retry survives clock changes and signing-key rotation; c
     assert.equal(await rotatedLedger.consume(retried, auth), 'consumed');
     now += 25;
     assert.equal(await rotatedLedger.consume(retried, auth), 'already_consumed');
-    assert.equal(rotatedLedger.status(auth.authorizationId).state, 'pending_unknown');
+    assert.equal((await rotatedLedger.status(auth.authorizationId)).state, 'pending_unknown');
   } finally {
     try { directory.close(); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
@@ -199,7 +199,7 @@ test('Owner effect receipt retry preserves the first durable completion record',
       resultDigest: 'f'.repeat(64),
       completedAtMs: now,
     }), /owner_proof_effect_receipt_conflict/);
-    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'pending_unknown');
   } finally {
     try { directory.close(); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
@@ -240,7 +240,7 @@ test('local protected effect and Owner receipt commit under one journal with com
       bytes: nextBytes,
     }), 'recorded');
     assert.deepEqual(fs.readFileSync(path.join(root, 'protected-state.json')), nextBytes);
-    assert.equal(ledger.status(auth.authorizationId).state, 'completed');
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'completed');
     assert.equal(ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
       effectId: 'effect-local-1',
       targetName: 'protected-state.json',
@@ -283,7 +283,7 @@ test('an already-present desired target without its atomic receipt remains pendi
       expectedCurrentSha256: null,
       bytes: desired,
     }), /owner_proof_effect_receipt_pending_unknown/);
-    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'pending_unknown');
   } finally {
     try { directory.close(); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
@@ -329,7 +329,7 @@ test('fresh-process recovery completes a local protected effect and its receipt 
     recoveryCoordinator.recover();
     const recoveredLedger = new NativeOwnerProofLedger(reopened, signer, Date.now, recoveryCoordinator);
     assert.deepEqual(fs.readFileSync(path.join(root, 'protected-state.json')), nextBytes);
-    assert.equal(recoveredLedger.status(auth.authorizationId).state, 'completed');
+    assert.equal((await recoveredLedger.status(auth.authorizationId)).state, 'completed');
     assert.equal(recoveredLedger.commitLocalEffectWithReceipt(auth.authorizationId, {
       effectId: 'effect-local-crash',
       targetName: 'protected-state.json',
@@ -381,7 +381,7 @@ test('Owner proof reservation, issue and consume transitions recover through the
     const reservationRecoveredLedger = new NativeOwnerProofLedger(
       reopened, signer, Date.now, reservationRecoveryCoordinator,
     );
-    assert.equal(reservationRecoveredLedger.status(auth.authorizationId).state, 'reserved',
+    assert.equal((await reservationRecoveredLedger.status(auth.authorizationId)).state, 'reserved',
       'fresh descriptor recovery must roll forward both nonce and authorization reservation');
 
     // Issue publication is journaled too. The caller must not receive a
@@ -399,7 +399,7 @@ test('Owner proof reservation, issue and consume transitions recover through the
     const issueRecoveryCoordinator = new NativeStoreTransactionCoordinator(reopened, crashAfterTarget);
     issueRecoveryCoordinator.recover();
     const issueRecoveredLedger = new NativeOwnerProofLedger(reopened, signer, Date.now, issueRecoveryCoordinator);
-    assert.equal(issueRecoveredLedger.status(auth.authorizationId).state, 'issued');
+    assert.equal((await issueRecoveredLedger.status(auth.authorizationId)).state, 'issued');
     const capability = await issueRecoveredLedger.reserveAndIssue(auth, 9);
 
     // Consume is also a coordinator-journaled immutable transition. An
@@ -417,10 +417,10 @@ test('Owner proof reservation, issue and consume transitions recover through the
     const finalCoordinator = new NativeStoreTransactionCoordinator(reopened);
     finalCoordinator.recover();
     const finalLedger = new NativeOwnerProofLedger(reopened, signer, Date.now, finalCoordinator);
-    assert.equal(finalLedger.status(auth.authorizationId).state, 'pending_unknown');
+    assert.equal((await finalLedger.status(auth.authorizationId)).state, 'pending_unknown');
     assert.equal(await finalLedger.consume(capability, auth), 'already_consumed',
       'recovery must preserve the one-time consume marker without replaying the protected effect');
-    assert.equal(finalLedger.status(auth.authorizationId).state, 'pending_unknown');
+    assert.equal((await finalLedger.status(auth.authorizationId)).state, 'pending_unknown');
   } finally {
     try { directory.close(); } catch {}
     try { reopened?.close(); } catch {}
@@ -472,7 +472,7 @@ test('uncertain commit after receipt publication is not reported complete before
     recoveryCoordinator.recover();
     const recoveredLedger = new NativeOwnerProofLedger(reopened, signer, Date.now, recoveryCoordinator);
     assert.deepEqual(fs.readFileSync(path.join(root, 'protected-state.json')), nextBytes);
-    assert.equal(recoveredLedger.status(auth.authorizationId).state, 'completed');
+    assert.equal((await recoveredLedger.status(auth.authorizationId)).state, 'completed');
     assert.equal(recoveredLedger.commitLocalEffectWithReceipt(auth.authorizationId, {
       effectId: 'effect-receipt-publish-crash',
       targetName: 'protected-state.json',
@@ -583,21 +583,21 @@ test('proof reservation, issue, consume and effect receipt recover after real ch
     directory.close();
     runCrashedChild('reservation');
     let ledger = reopenLedger();
-    assert.equal(ledger.status(auth.authorizationId).state, 'reserved',
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'reserved',
       'process restart must roll forward the nonce and authorization reservation pair');
 
     // Crash after the signed issue record is published.
     directory.close();
     runCrashedChild('issue');
     ledger = reopenLedger();
-    assert.equal(ledger.status(auth.authorizationId).state, 'issued');
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'issued');
     const capability = await ledger.reserveAndIssue(auth, 11);
 
     // Crash after the one-time consume marker is published.
     directory.close();
     runCrashedChild('consume', capability);
     ledger = reopenLedger();
-    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'pending_unknown');
     assert.equal(await ledger.consume(capability, auth), 'already_consumed',
       'a recovered consume marker cannot replay the protected effect');
 
@@ -605,7 +605,7 @@ test('proof reservation, issue, consume and effect receipt recover after real ch
     directory.close();
     runCrashedChild('effect');
     ledger = reopenLedger();
-    assert.equal(ledger.status(auth.authorizationId).state, 'completed');
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'completed');
     assert.deepEqual(fs.readFileSync(path.join(root, 'protected-state.json')), nextBytes);
     assert.equal(ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
       effectId: 'child-process-effect-1',
@@ -613,6 +613,59 @@ test('proof reservation, issue, consume and effect receipt recover after real ch
       expectedCurrentSha256: expected,
       bytes: nextBytes,
     }), 'already_recorded');
+  } finally {
+    try { directory.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('Owner proof status verifies the issued signature and strict atomic receipt schema', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-status-integrity-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  try {
+    const oldBytes = Buffer.from('status-integrity-before');
+    const nextBytes = Buffer.from('status-integrity-after');
+    fs.writeFileSync(path.join(root, 'protected-state.json'), oldBytes);
+    const expected = createHash('sha256').update(oldBytes).digest('hex');
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const ledger = new NativeOwnerProofLedger(directory, signer, Date.now, coordinator);
+    const auth = authorization({
+      authorizationId: 'authz-status-integrity',
+      nonce: 'nonce-status-integrity',
+      targetIdentity: 'protected-state.json',
+      expectedPredecessorSha256: expected,
+      expiresAtMs: Date.now() + 5 * 60_000,
+    });
+    const capability = await ledger.reserveAndIssue(auth, 12);
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'issued');
+
+    const prefix = `.owner-proof-${createHash('sha256').update(auth.authorizationId).digest('hex')}`;
+    const issuePath = path.join(root, `${prefix}.issued`);
+    const originalIssueBytes = fs.readFileSync(issuePath);
+    const tamperedIssue = JSON.parse(originalIssueBytes.toString('utf8')) as { signatureBase64: string };
+    tamperedIssue.signatureBase64 = Buffer.alloc(64, 0x5a).toString('base64');
+    fs.writeFileSync(issuePath, JSON.stringify(tamperedIssue));
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'corrupt',
+      'status must verify the cryptographic signature rather than trusting a structurally present issue record');
+    fs.writeFileSync(issuePath, originalIssueBytes);
+
+    assert.equal(await ledger.consume(capability, auth), 'consumed');
+    assert.equal(ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
+      effectId: 'effect-status-integrity',
+      targetName: 'protected-state.json',
+      expectedCurrentSha256: expected,
+      bytes: nextBytes,
+    }), 'recorded');
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'completed');
+
+    const receiptPath = path.join(root, `${prefix}.receipt`);
+    const malformedReceipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as { atomicCommit: boolean };
+    (malformedReceipt as { atomicCommit: unknown }).atomicCommit = 'true';
+    fs.writeFileSync(receiptPath, JSON.stringify(malformedReceipt));
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'corrupt',
+      'a string-valued atomicCommit flag must not be interpreted as a valid atomic completion receipt');
   } finally {
     try { directory.close(); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
