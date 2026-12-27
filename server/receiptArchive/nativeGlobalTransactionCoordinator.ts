@@ -55,8 +55,11 @@ export class NativeGlobalTransactionCoordinator {
       // and the terminal global receipt. No participant is released mid-commit.
       return this.withParticipantLocks(proposed.participants.map(item => item.participant_id), () => {
         this.assertPredecessors(proposed);
-        const sealed = this.globalStore.writeGlobalIntent(body);
         try {
+          // Publication itself can fail after the immutable intent becomes
+          // visible (for example, a directory-sync uncertainty). Treat every
+          // post-attempt outcome as uncertain and retain the complete lock set.
+          const sealed = this.globalStore.writeGlobalIntent(body);
           this.onPhase?.('after_global_intent_durable');
           return this.rollForward(validateGlobalIntent(sealed));
         } catch (error) {
