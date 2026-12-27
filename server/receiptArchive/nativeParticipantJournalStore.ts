@@ -234,6 +234,10 @@ export class NativeParticipantJournalStore {
     const checked = validateParticipantJournal(prepared);
     if (checked.phase !== 'prepared') throw new Error('native_participant_prepared_phase_required');
     assertParticipantJournalExtends(previous, checked);
+    const coordinator = new NativeStoreTransactionCoordinator(this.participantDirectory);
+    // Recover any interrupted participant-local transaction before inspecting
+    // target generations; otherwise a partially published target set is ambiguous.
+    coordinator.recover();
     const entries = [];
     for (const operation of checked.operations) {
       const current = readOptional(this.participantDirectory, operation.name, 128 * 1024 * 1024);
@@ -252,11 +256,7 @@ export class NativeParticipantJournalStore {
       }
       entries.push({ name: operation.name, bytes: staged, expectedCurrentSha256: operation.predecessor_sha256 });
     }
-    if (entries.length > 0) {
-      const coordinator = new NativeStoreTransactionCoordinator(this.participantDirectory);
-      coordinator.recover();
-      coordinator.commit(entries);
-    }
+    if (entries.length > 0) coordinator.commit(entries);
     for (const operation of checked.operations) {
       const current = readOptional(this.participantDirectory, operation.name, 128 * 1024 * 1024);
       if (!current || current.byteLength !== operation.byte_length ||
