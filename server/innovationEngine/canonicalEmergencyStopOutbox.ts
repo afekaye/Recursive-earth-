@@ -308,6 +308,7 @@ export class CanonicalEmergencyStopOutbox {
     for (let attempt = 0; attempt < this.maxCasAttempts; attempt++) {
       const bytes = this.storage.readCanonicalEmergencyStopOutboxBytes();
       const current = decode(bytes);
+      await this.verifyPersistedAcknowledgements(current);
       const existing = current.events.find(event => event.event_id === command.eventId ||
         event.operation_id === command.operationId || event.idempotency_key === command.idempotencyKey);
       if (existing) {
