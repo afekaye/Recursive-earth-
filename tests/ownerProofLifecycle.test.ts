@@ -1077,7 +1077,7 @@ test('v3 protected target and atomic receipt recover across every coordinator cr
     try {
       const setupCoordinator = new NativeStoreTransactionCoordinator(directory);
       const registry = new NativeOwnerProofKeyRegistry(directory, setupCoordinator);
-      registry.registerActive(signer.keyId);
+      await administerTestKey(registry, 'provision', signer.keyId, 0);
       const auth = authorization({
         authorizationId: `authz-v3-boundary-${caseIndex}`,
         nonce: `nonce-v3-boundary-${caseIndex}`,
