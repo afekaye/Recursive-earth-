@@ -12,12 +12,18 @@ from journal_v2_approval import (
 
 class ApprovalTests(unittest.TestCase):
     def setUp(self):
-        self.candidate = {"version": 2, "events": [{"id": "e1"}], "lease_history": [{"epoch": 1}],
-                          "migration": {"source_sha256": "a" * 64,
-                                        "lease_history_hash": "b" * 64,
-                                        "migration_id": "mig-227",
-                                        "source_schema_version": 1,
-                                        "target_schema_version": 2}}
+        self.candidate = {
+            "version": 2, "members": ["L1", "L2", "L3"], "quorum": 2,
+            "events": [{"id": "e1"}], "leases": {}, "checkpoints": [], "paused": False,
+            "lease_history": [{"epoch": 1}],
+            "migration": {
+                "source_sha256": "a" * 64, "source_semantic_hash": "d" * 64,
+                "lease_history_hash": "b" * 64, "migration_id": "mig-227",
+                "source_schema_version": 1, "target_schema_version": 2,
+                "migrated_at": 100, "status": "CANDIDATE_AWAITING_OWNER_APPROVAL",
+                "manifest_hash": "e" * 64,
+            },
+        }
         self.key = b"synthetic-test-key-not-for-production"
         self.verifier = SyntheticHmacApprovalVerifier({"test-key-1": self.key})
         self.nonces = InMemoryNonceRegistry()
