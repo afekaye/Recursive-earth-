@@ -4,6 +4,8 @@ import hashlib
 import json
 import math
 
+from bounded_validation import bounded_json_dumps, bounded_json_loads
+
 from innovation_engine_journal_model import InnovationJournal, JournalError
 from lease_history_validator import LeaseHistoryLedger, LeaseHistoryError, LeaseCertificateVerifier
 
@@ -17,7 +19,7 @@ def _sha256(raw: bytes) -> str:
 
 
 def _canonical(value) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return bounded_json_dumps(value, max_bytes=16 * 1024 * 1024)
 
 
 def _quarantined(source_sha256, reason):
@@ -30,7 +32,8 @@ def validate_v2_candidate(candidate, verifier: LeaseCertificateVerifier):
         raise MigrationError("V2 candidate must be an object")
     required = {"version", "members", "quorum", "events", "leases", "checkpoints",
                 "paused", "lease_history", "migration"}
-    if set(candidate) != required or candidate.get("version") != 2:
+    if (set(candidate) != required or isinstance(candidate.get("version"), bool)
+            or not isinstance(candidate.get("version"), int) or candidate.get("version") != 2):
         raise MigrationError("V2 root schema mismatch")
     migration = candidate["migration"]
     migration_fields = {"source_schema_version", "target_schema_version", "source_sha256",
@@ -38,7 +41,11 @@ def validate_v2_candidate(candidate, verifier: LeaseCertificateVerifier):
                         "migrated_at", "status", "manifest_hash"}
     if not isinstance(migration, dict) or set(migration) != migration_fields:
         raise MigrationError("V2 migration metadata schema mismatch")
-    if (migration["source_schema_version"] != 1 or migration["target_schema_version"] != 2
+    if (isinstance(migration.get("source_schema_version"), bool)
+            or not isinstance(migration.get("source_schema_version"), int)
+            or isinstance(migration.get("target_schema_version"), bool)
+            or not isinstance(migration.get("target_schema_version"), int)
+            or migration["source_schema_version"] != 1 or migration["target_schema_version"] != 2
             or migration["status"] != "CANDIDATE_AWAITING_OWNER_APPROVAL"
             or not isinstance(migration["migration_id"], str) or not migration["migration_id"]
             or isinstance(migration["migrated_at"], bool)
@@ -53,7 +60,11 @@ def validate_v2_candidate(candidate, verifier: LeaseCertificateVerifier):
         value = migration[key]
         if not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value):
             raise MigrationError("Invalid migration digest")
-    v1_reconstruction = {k: candidate[k] for k in
+    try:
+        bounded_json_dumps(candidate, max_bytes=16 * 1024 * 1024)
+    except ValueError as exc:
+        raise MigrationError("V2 candidate size or JSON validity limit exceeded") from exc
+    v1_reconstruction = {k: candidate[k] for
                          ("members", "quorum", "events", "leases", "checkpoints", "paused")}
     v1_reconstruction = {"version": 1, **v1_reconstruction}
     if _sha256(_canonical(v1_reconstruction).encode()) != migration["source_semantic_hash"]:
@@ -80,16 +91,23 @@ def prepare_v1_to_v2(raw_v1: str, lease_history_raw: str | None,
                      migrated_at: int | float):
     if not isinstance(raw_v1, str):
         return _quarantined("0" * 64, "Legacy source must be text")
-    source_sha = _sha256(raw_v1.encode("utf-8"))
     try:
-        source = json.loads(raw_v1)
-        if not isinstance(source, dict) or source.get("version") != 1:
+        source_bytes = raw_v1.encode("utf-8")
+        if len(source_bytes) > InnovationJournal.MAX_JOURNAL_BYTES:
+            raise MigrationError("Legacy source byte limit exceeded")
+        source_sha = _sha256(source_bytes)
+        source = bounded_json_loads(raw_v1, max_bytes=InnovationJournal.MAX_JOURNAL_BYTES,
+                                    max_depth=32, max_items=250_000)
+        if (not isinstance(source, dict) or isinstance(source.get("version"), bool)
+                or not isinstance(source.get("version"), int) or source.get("version") != 1):
             raise MigrationError("Source is not a version-1 journal")
         InnovationJournal.restore_json(raw_v1)
-    except (ValueError, TypeError, KeyError, JournalError, json.JSONDecodeError, RecursionError) as exc:
-        return _quarantined(source_sha, f"Legacy journal validation failed: {exc}")
+    except (ValueError, TypeError, KeyError, JournalError, UnicodeEncodeError, RecursionError) as exc:
+        return _quarantined(locals().get("source_sha", "0" * 64), "Legacy journal validation failed: " + str(exc))
     if not isinstance(lease_history_raw, str) or not lease_history_raw:
         return _quarantined(source_sha, "Verified historical lease evidence is missing")
+    if len(lease_history_raw.encode("utf-8")) > LeaseHistoryLedger.MAX_HISTORY_BYTES:
+        return _quarantined(source_sha, "Lease history byte limit exceeded")
     if not isinstance(migration_id, str) or not migration_id:
         return _quarantined(source_sha, "Migration ID is missing")
     if (isinstance(migrated_at, bool) or not isinstance(migrated_at, (int, float))
