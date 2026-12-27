@@ -51,9 +51,19 @@ function readOptional(
   try {
     const file = directory.openRead(name);
     try {
-      const bytes = file.read(maxBytes);
+      directory.assertEntryIdentity(name, file);
+      const chunks: Buffer[] = [];
+      let total = 0;
+      while (total <= maxBytes) {
+        const chunk = file.read(Math.min(1024 * 1024, maxBytes + 1 - total));
+        if (chunk.byteLength === 0) break;
+        total += chunk.byteLength;
+        if (total > maxBytes) throw new Error('native_participant_record_size_invalid');
+        chunks.push(chunk);
+      }
       file.assertUnchanged();
-      return bytes;
+      directory.assertEntryIdentity(name, file);
+      return Buffer.concat(chunks, total);
     } finally {
       file.close();
     }
@@ -91,8 +101,14 @@ export class NativeParticipantJournalStore {
     const file = directory.createExclusive(stage, 0o600);
     let closed = false;
     try {
-      const written = file.write(bytes);
-      if (written !== bytes.byteLength) throw new Error('native_participant_short_write');
+      let offset = 0;
+      while (offset < bytes.byteLength) {
+        const written = file.write(bytes.subarray(offset));
+        if (!Number.isSafeInteger(written) || written <= 0 || written > bytes.byteLength - offset) {
+          throw new Error('native_participant_short_write');
+        }
+        offset += written;
+      }
       file.sync();
       file.close();
       closed = true;
