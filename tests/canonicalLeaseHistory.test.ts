@@ -17,13 +17,12 @@ import {
 import { RecursiveEarthStore } from "../server/store.ts";
 import { createNativeStoreTestDependencies } from "./helpers/nativeStoreTestDependencies.ts";
 
-const SEED = Buffer.alloc(32, 7);
-const PRIVATE_KEY = createPrivateKey({
-  key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), SEED]),
+const PRIVATE_KEYS = [7, 8, 9].map(seed => createPrivateKey({
+  key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), Buffer.alloc(32, seed)]),
   format: "der",
   type: "pkcs8",
-});
-const PUBLIC_KEY = createPublicKey(PRIVATE_KEY);
+}));
+const PUBLIC_KEYS = PRIVATE_KEYS.map(createPublicKey);
 const VOTERS = [
   { peerId: "peer-a", keyId: "key-a" },
   { peerId: "peer-b", keyId: "key-b" },
@@ -55,11 +54,11 @@ function makeCertificate(epoch: number, leaseId = `lease-${epoch}`): LeaseGrantC
     membership_digest: MEMBERSHIP_DIGEST,
   };
   const bytes = Buffer.from(canonical(payload));
-  const acknowledgements = VOTERS.slice(0, 2).map(voter => ({
+  const acknowledgements = VOTERS.slice(0, 2).map((voter, index) => ({
     peer_id: voter.peerId,
     key_id: voter.keyId,
     algorithm: "Ed25519" as const,
-    signature: sign(null, bytes, PRIVATE_KEY).toString("base64url"),
+    signature: sign(null, bytes, PRIVATE_KEYS[index]).toString("base64url"),
   }));
   return { ...payload, acknowledgements };
 }
@@ -75,7 +74,9 @@ const verifier: LeaseCertificateVerifier = {
     };
   },
   async verifyEd25519(input) {
-    return verify(null, Buffer.from(input.canonicalPayload), PUBLIC_KEY, Buffer.from(input.signature));
+    const index = VOTERS.findIndex(voter => voter.peerId === input.peerId && voter.keyId === input.keyId);
+    if (index < 0) return false;
+    return verify(null, Buffer.from(input.canonicalPayload), PUBLIC_KEYS[index], Buffer.from(input.signature));
   },
 };
 
@@ -155,17 +156,20 @@ test("lease history retries CAS races and rejects idempotency reuse with changed
   await assert.rejects(history.appendGrantDurably(altered), /idempotency_conflict/);
 });
 
-test("concurrent lease appends serialize through compare-and-swap and preserve both epochs", async () => {
+test("concurrent lease appends serialize by CAS and never commit a non-monotonic epoch", async () => {
   const storage = new MemoryStorage();
   const history = new CanonicalLeaseHistory(storage, verifier);
-  const results = await Promise.all([
-    history.appendGrantDurably(command(1)),
+  await history.appendGrantDurably(command(1));
+  const results = await Promise.allSettled([
     history.appendGrantDurably(command(2)),
+    history.appendGrantDurably(command(3)),
   ]);
-  assert.equal(results.length, 2);
+  assert.equal(results.filter(result => result.status === "fulfilled").length, 1);
+  assert.equal(results.filter(result => result.status === "rejected").length, 1);
   const snapshot = await history.readVerifiedHistory();
   assert.equal(snapshot.grants.length, 2);
-  assert.deepEqual(snapshot.grants.map(grant => grant.certificate.epoch), [1, 2]);
+  assert.equal(snapshot.grants[0].certificate.epoch, 1);
+  assert.ok(snapshot.grants[1].certificate.epoch === 2 || snapshot.grants[1].certificate.epoch === 3);
 });
 
 test("lease history restore verifies signatures, requires exact head and preserves committed prefix", async () => {
@@ -217,7 +221,7 @@ test("RecursiveEarthStore lease history shares durable store root across close a
   }
 });
 
-test("fresh process recovers a lease-history append interrupted after durable transaction intent", () => {
+test("fresh process recovers a lease-history append interrupted after durable transaction intent", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "re-lease-history-crash-"));
   const fixture = path.join(process.cwd(), "tests/fixtures/canonicalLeaseHistoryCrashChild.ts");
   const crashed = spawnSync("bun", ["run", fixture], {
@@ -236,11 +240,10 @@ test("fresh process recovers a lease-history append interrupted after durable tr
   try {
     const snapshot = new CanonicalLeaseHistory(store, verifier);
     // The child used the same deterministic Ed25519 seed and membership.
-    return snapshot.readVerifiedHistory().then(result => {
-      assert.equal(result.grants.length, 1);
-      assert.equal(result.grants[0].certificate.epoch, 1);
-      assert.equal(fs.existsSync(path.join(root, "re-store-transaction.json")), false);
-    });
+    const result = await snapshot.readVerifiedHistory();
+    assert.equal(result.grants.length, 1);
+    assert.equal(result.grants[0].certificate.epoch, 1);
+    assert.equal(fs.existsSync(path.join(root, "re-store-transaction.json")), false);
   } finally {
     store.close();
     fs.rmSync(root, { recursive: true, force: true });
