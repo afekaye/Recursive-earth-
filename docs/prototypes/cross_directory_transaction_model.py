@@ -105,8 +105,6 @@ class RootAuthority:
                 raise TransactionError("transaction ID is invalid or oversized")
             if self.journal is not None:
                 raise Conflict("another unresolved root journal owns the authority")
-            if expected_generation != self.generation or expected_receipt_sha256 != self.receipt_sha256:
-                raise Conflict("stale root-generation compare-and-swap")
             if not operations or len(operations) > 64:
                 raise TransactionError("operation count outside policy")
             seen = set()
@@ -133,8 +131,6 @@ class RootAuthority:
                         isinstance(op.expected.identity, bool) or op.expected.identity < 0 or
                         not isinstance(op.expected.sha256, str) or len(op.expected.sha256) != 64):
                     raise TransactionError("exact predecessor identity and digest are required")
-                current = self.participants[op.participant].objects.get(op.target)
-                self._assert_expected(current, op.expected)
                 descriptors.append({
                     "participant": op.participant, "target": op.target, "kind": op.kind,
                     "expected": {"absent": op.expected.absent, "identity": op.expected.identity,
@@ -154,8 +150,12 @@ class RootAuthority:
                     raise Conflict("transaction ID reused with different canonical intent")
                 return {"status": "ALREADY_COMMITTED", "generation": self.generation,
                         "receipt_sha256": completed[1]}
+            if expected_generation != self.generation or expected_receipt_sha256 != self.receipt_sha256:
+                raise Conflict("stale root-generation compare-and-swap")
             staged = []
             for op in operations:
+                current = self.participants[op.participant].objects.get(op.target)
+                self._assert_expected(current, op.expected)
                 staged.append(JournalOperation(op.participant, op.target, op.expected,
                                                self.participants[op.participant].stage(op.data), op.kind))
             self.journal = Journal(txid, self.generation, self.receipt_sha256,
@@ -215,8 +215,11 @@ class RootAuthority:
                 return {"status": "CLEANED_COMMITTED", "generation": self.generation}
             if self.generation != journal.expected_generation or self.receipt_sha256 != journal.expected_receipt_sha256:
                 raise RecoveryConflict("root predecessor generation/receipt changed")
-            for op in journal.operations:
-                self._apply_operation(op)
+            try:
+                for op in journal.operations:
+                    self._apply_operation(op)
+            except Conflict as exc:
+                raise RecoveryConflict(f"participant predecessor conflict: {exc}") from exc
             return self._commit_receipt_and_cleanup()
 
     def external_replace(self, participant: str, target: str, data: bytes):
