@@ -493,8 +493,8 @@ test('backup verification and status readers enter the shared consistent snapsho
     };
     const status = store.getBackupStatusSnapshot();
     assert.ok(status.backups.some(item => item.id === created.backup!.id));
-    assert.equal(storeSnapshotCalls, 1,
-      'backup manifests, quarantine metadata and audit archive summary share one outer store snapshot');
+    assert.equal(storeSnapshotCalls, 2,
+      'backup manifests and quarantine metadata share the outer snapshot; the audit summary safely re-enters the same fence');
   } finally {
     store.close();
     fs.rmSync(root, { recursive: true, force: true });
