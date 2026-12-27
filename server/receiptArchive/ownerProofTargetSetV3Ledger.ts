@@ -118,7 +118,7 @@ export class NativeOwnerProofTargetSetV3Ledger {
       { name: `${prefix}.issued`, bytes: issued, expectedCurrentSha256: null },
     ];
     try {
-      this.coordinator.commit(entries);
+      this.coordinator.commit(entries, [this.keyRegistry.transactionPrecondition(capability.keyId)]);
       return 'recorded';
     } catch (error) {
       if ((error as { code?: unknown })?.code !== 'CONFLICT') throw error;
@@ -193,7 +193,10 @@ export class NativeOwnerProofTargetSetV3Ledger {
     }
     const bytes = encode({ formatVersion: 3, payloadSha256: capability.payloadSha256, consumedAtMs, consumeId: randomUUID() });
     try {
-      this.coordinator.commit([{ name: consumedName, bytes, expectedCurrentSha256: null }]);
+      this.coordinator.commit(
+        [{ name: consumedName, bytes, expectedCurrentSha256: null }],
+        [this.keyRegistry.transactionPrecondition(capability.keyId)],
+      );
       return 'consumed';
     } catch (error) {
       if ((error as { code?: unknown })?.code !== 'CONFLICT') throw error;
