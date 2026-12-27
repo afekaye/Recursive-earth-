@@ -62,9 +62,20 @@ const childProgram = `
       const item = args.participants[0];
       const store = stores.get(item.participantId);
       fs.writeFileSync(args.attemptFile, 'successor-attempting-lock-acquisition');
-      store.runWithParticipantLock(() => {
-        store.readLatestJournal(item.participantId);
-      });
+      let participantLockAcquired = false;
+      const lockDeadline = Date.now() + 15_000;
+      while (!participantLockAcquired) {
+        try {
+          store.runWithParticipantLock(() => {
+            store.readLatestJournal(item.participantId);
+          });
+          participantLockAcquired = true;
+        } catch (error) {
+          const code = error && typeof error === 'object' ? error.code : undefined;
+          if (code !== 'EBUSY' || Date.now() >= lockDeadline) throw error;
+          await new Promise(resolve => setTimeout(resolve, 10));
+        }
+      }
       globalStore.runWithCoordinatorLock(() => 'successor-acquired-global-fence');
       fs.writeFileSync(args.successorFile, 'successor-acquired-both-fences');
     } else if (args.mode === 'global') {
