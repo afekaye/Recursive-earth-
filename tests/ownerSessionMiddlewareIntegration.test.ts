@@ -32,3 +32,16 @@ test('client request data is not used to construct trusted Owner archive context
   const helper = source.slice(helperStart, helperEnd);
   assert.doesNotMatch(helper, /req\.(?:body|headers|cookies|query)/);
 });
+
+
+test('encrypted backup restore confirmation remains fail-closed until trusted v3 Owner-proof integration', () => {
+  const source = readFileSync(new URL('../server.ts', import.meta.url), 'utf8');
+  const routeStart = source.indexOf("app.post('/api/owner/backups/import/:stageId/confirm'");
+  const routeEnd = source.indexOf("app.delete('/api/owner/backups/import/:stageId'", routeStart);
+  assert.ok(routeStart >= 0 && routeEnd > routeStart, 'restore-confirm route must remain explicitly registered');
+  const route = source.slice(routeStart, routeEnd);
+  assert.match(route, /res\.status\(503\)/);
+  assert.match(route, /disabled pending trusted Owner-proof integration/);
+  assert.doesNotMatch(route, /confirmEncryptedBackupRestore|req\.body|store\./,
+    'disabled route must not read restore confirmation input or call the state-mutating store method');
+});
