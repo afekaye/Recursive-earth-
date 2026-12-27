@@ -1,4 +1,4 @@
-import { createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
+import { createPrivateKey, createPublicKey, sign as cryptoSign, verify as cryptoVerify, type KeyObject } from 'node:crypto';
 import type { OwnerProofSigner } from './ownerProofLifecycle.ts';
 
 const SAFE_KEY_ID = /^[A-Za-z0-9._:-]{1,160}$/;
@@ -19,7 +19,7 @@ export interface OwnerProofKeySecretReferences {
 
 /** Environment-backed secret adapter. The reference is an environment-variable NAME, never a key value. */
 export class EnvironmentOwnerProofSecretProvider implements OwnerProofSecretProvider {
-  constructor(private readonly environment: NodeJS.ProcessEnv = process.env) {}
+  constructor(private readonly environment: Readonly<Record<string, string | undefined>> = process.env) {}
 
   getSecret(reference: string): string | null {
     if (!/^[A-Z][A-Z0-9_]{2,127}$/.test(reference)) {
@@ -84,7 +84,7 @@ export class SecretBackedOwnerProofSigner implements OwnerProofSigner {
     const reference = this.references.get(this.keyId)?.privateKeySecretRef;
     if (!reference) throw new Error('owner_proof_active_private_key_reference_missing');
     const pem = await this.resolveSecret(reference, 'private');
-    let key;
+    let key: KeyObject;
     try { key = createPrivateKey(pem); }
     catch { throw new Error('owner_proof_private_key_invalid'); }
     if (key.type !== 'private' || key.asymmetricKeyType !== 'ed25519') {
@@ -99,7 +99,7 @@ export class SecretBackedOwnerProofSigner implements OwnerProofSigner {
     const reference = this.references.get(keyId)?.publicKeySecretRef;
     if (!reference) return false;
     const pem = await this.resolveSecret(reference, 'public');
-    let key;
+    let key: KeyObject;
     try { key = createPublicKey(pem); }
     catch { throw new Error('owner_proof_public_key_invalid'); }
     if (key.type !== 'public' || key.asymmetricKeyType !== 'ed25519') {
