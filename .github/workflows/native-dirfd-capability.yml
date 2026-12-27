@@ -56,8 +56,14 @@ jobs:
         run: node tests/native/native_dirfd_capability_node_test.cjs
       - name: Qualify privileged bind-mount identity and path-substitution boundary
         run: |
-          sudo env NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node \
-            unshare --mount --propagation private -- node tests/native/native_dirfd_bind_mount_v4_test.cjs
+          docker run --rm --privileged \
+            --mount type=bind,src="$GITHUB_WORKSPACE",dst=/workspace,readonly \
+            --workdir /workspace ubuntu:24.04 bash -lc '
+              apt-get update
+              DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential libnode-dev nodejs util-linux
+              cc -shared -fPIC -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native native/dirfd/native_dirfd_capability.c native/dirfd/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
+              NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node node tests/native/native_dirfd_bind_mount_v4_test.cjs
+            '
       - name: Exercise native descriptor writer lock across OS processes
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
