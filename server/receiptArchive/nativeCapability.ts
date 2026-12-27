@@ -86,6 +86,17 @@ export interface NativeReceiptDirectoryCapability {
   closeAsync(): Promise<void>;
 }
 
+export interface NativeReceiptMountIdentityV4Capability extends NativeReceiptDirectoryCapability {
+  getMountIdentity(): NativeMountIdentityV4;
+}
+
+export function isNativeReceiptMountIdentityV4Capability(
+  value: unknown,
+): value is NativeReceiptMountIdentityV4Capability {
+  return isNativeReceiptDirectoryCapability(value) &&
+    typeof (value as NativeReceiptDirectoryCapability).getMountIdentity === "function";
+}
+
 export function requireNativeMountIdentityV4(
   directory: NativeReceiptDirectoryCapability,
 ): NativeMountIdentityV4 {
