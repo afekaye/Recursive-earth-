@@ -89,7 +89,7 @@ if ! wait "$broker_pid"; then cat "$log" >&2; exit 1; fi
 broker_pid=""
 grep -q "PASS: distinct-UID writer was excluded" "$log" || { cat "$log" >&2; exit 1; }
 sudo -u "$service_user" -- test ! -e "$archive_dir/candidate.dat"
-[[ "$(sudo cat "$archive_dir/candidate.cas-tombstone")" == "broker-owned-original-inode" ]]
+[[ "$(sudo cat "$archive_dir/.re-tombstone-broker-race")" == "broker-owned-original-inode" ]]
 [[ "$(sudo cat "$attacker_dir/replacement.dat")" == "foreign-replacement-must-not-enter" ]]
 
 echo "PASS: deterministic two-process pre-rename barrier; distinct-UID namespace write denied; original predecessor moved intact to retained tombstone."
