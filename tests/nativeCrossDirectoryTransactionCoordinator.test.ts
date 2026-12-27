@@ -95,6 +95,7 @@ function child(root: string, mode: 'commit' | 'recover' | 'read', crashAt?: stri
     delete env.RE_CROSS_CRASH_AT;
   } else {
     delete env.RE_NATIVE_CRASH_AT;
+    delete env.RE_NATIVE_FAILPOINT;
     if (crashAt) env.RE_CROSS_CRASH_AT = crashAt;
     else delete env.RE_CROSS_CRASH_AT;
   }
@@ -152,7 +153,7 @@ for (const phase of [
     const root = fixture();
     try {
       const crashed = child(root, 'commit', 'native:' + phase);
-      assert.equal(crashed.status, 197, crashed.stderr);
+      assert.equal(crashed.status, 86, crashed.stderr);
       const recovery = child(root, 'recover');
       assert.equal(recovery.status, 0, recovery.stderr);
       assertRecovered(root);
