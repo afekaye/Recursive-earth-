@@ -99,7 +99,7 @@ function fixture(): string {
   return rootPathValue;
 }
 
-function child(root: string, mode: 'commit' | 'recover' | 'read', crashAt?: string) {
+function child(root: string, mode: 'commit' | 'commit-twice' | 'recover' | 'read', crashAt?: string) {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     RE_NATIVE_DIRFD_ADDON: addonPath!,
