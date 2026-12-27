@@ -84,6 +84,7 @@ class InnovationJournal:
     """Hash-chained task journal with quorum-checked leases and replay validation."""
 
     VERSION = 1
+    MAX_JOURNAL_BYTES = MAX_JOURNAL_BYTES
 
     def __init__(self, members=("L1", "L2", "L3"), quorum=2):
         if len(set(members)) != len(members) or not 1 <= quorum <= len(members):
