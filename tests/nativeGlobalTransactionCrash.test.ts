@@ -376,3 +376,63 @@ test('global and local writers fail closed in either serialization order', () =>
     }
   }
 });
+
+
+test('consistent multi-participant reader gate prevents a mixed-generation snapshot', async () => {
+  const f = fixture();
+  const snapshotReady = path.join(f.root, 'snapshot.ready');
+  const snapshotRelease = path.join(f.root, 'snapshot.release');
+  const writerReady = path.join(f.root, 'writer.ready');
+  const writerStart = path.join(f.root, 'writer.start');
+  const spawnTracked = (args: Record<string, unknown>) => {
+    const child = spawn(process.execPath,
+      ['--import', 'tsx', '--input-type=module', '-e', childProgram, JSON.stringify(args)],
+      { cwd: process.cwd(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+    child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    const done = new Promise<{ code: number | null; signal: NodeJS.Signals | null; stdout: string; stderr: string }>(
+      resolve => child.once('close', (code, signal) => resolve({ code, signal, stdout, stderr })),
+    );
+    return { child, done };
+  };
+  const waitFor = async (file: string) => {
+    const deadline = Date.now() + 15_000;
+    while (!fs.existsSync(file)) {
+      if (Date.now() > deadline) throw new Error(`barrier file was not published: ${file}`);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  };
+  let snapshot: ReturnType<typeof spawnTracked> | undefined;
+  let writer: ReturnType<typeof spawnTracked> | undefined;
+  try {
+    snapshot = spawnTracked({
+      mode: 'snapshot', coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+      participants: f.participants, readyFile: snapshotReady, releaseFile: snapshotRelease,
+    });
+    await waitFor(snapshotReady);
+    writer = spawnTracked({
+      mode: 'global', startFile: writerStart, readyFile: writerReady,
+      coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+      participants: f.participants, intent: f.intent,
+    });
+    await waitFor(writerReady);
+    fs.writeFileSync(writerStart, 'go');
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.equal(writer.child.exitCode, null,
+      'global writer must remain blocked while a consistent multi-participant read snapshot is held');
+    fs.writeFileSync(snapshotRelease, 'release');
+    const [snapshotResult, writerResult] = await Promise.all([snapshot.done, writer.done]);
+    assert.equal(snapshotResult.code, 0, snapshotResult.stderr);
+    assert.equal(writerResult.code, 0, writerResult.stderr);
+    for (const item of f.participants) {
+      assert.equal(fs.readFileSync(path.join(item.root, item.targetName), 'utf8'),
+        Buffer.from(item.globalPayload, 'base64').toString('utf8'));
+    }
+  } finally {
+    if (snapshot && snapshot.child.exitCode === null) snapshot.child.kill('SIGKILL');
+    if (writer && writer.child.exitCode === null) writer.child.kill('SIGKILL');
+    f.cleanup();
+  }
+});
