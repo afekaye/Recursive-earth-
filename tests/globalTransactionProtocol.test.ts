@@ -28,7 +28,7 @@ const participant = (root: string) => createParticipantRecord({
 const journal = (participantId: string, epochId = randomUUID(), transactionId = randomUUID()) => createParticipantJournal({
   format_version: 1, participant_id: participantId, epoch_id: epochId, transaction_id: transactionId,
   sequence: 1, previous_journal_sha256: null,
-  operations: [{ name: 'state.json', predecessor_sha256: sha('before'), result_sha256: sha('after'), byte_length: 5 }],
+  operations: [{ name: 'state.json', staged_name: `re-op-${transactionId}-0-${sha('after')}.bin`, predecessor_sha256: sha('before'), result_sha256: sha('after'), byte_length: 5 }],
   phase: 'prepared', created_at: new Date().toISOString(),
 });
 
@@ -57,8 +57,8 @@ test('global intent requires unique participant IDs in deterministic order and b
   const ja = journal(a.participant_id);
   const jb = journal(b.participant_id);
   const participants = [
-    { participant_id: a.participant_id, participant_record_sha256: a.record_sha256, expected_journal_sha256: null, next_journal_sha256: ja.journal_sha256 },
-    { participant_id: b.participant_id, participant_record_sha256: b.record_sha256, expected_journal_sha256: null, next_journal_sha256: jb.journal_sha256 },
+    { participant_id: a.participant_id, participant_record_sha256: a.record_sha256, expected_journal_sha256: null, prepared_journal_sha256: ja.journal_sha256, next_journal_sha256: ja.journal_sha256 },
+    { participant_id: b.participant_id, participant_record_sha256: b.record_sha256, expected_journal_sha256: null, prepared_journal_sha256: jb.journal_sha256, next_journal_sha256: jb.journal_sha256 },
   ].sort((x, y) => x.participant_id < y.participant_id ? -1 : 1);
   const intent = createGlobalIntent({ format_version: 1, epoch_id: randomUUID(), transaction_id: randomUUID(), participants, created_at: new Date().toISOString() });
   assert.equal(validateGlobalIntent(intent).intent_sha256, intent.intent_sha256);
@@ -112,8 +112,8 @@ test('participant and terminal global receipts are content-addressed and linked 
     ].sort((x, y) => x.participant_id < y.participant_id ? -1 : 1), committed_at: new Date().toISOString() });
   assert.equal(validateGlobalReceipt(receipt).receipt_sha256, receipt.receipt_sha256);
   const intent = createGlobalIntent({ format_version: 1, epoch_id: epoch, transaction_id: tx, participants: [
-    { participant_id: a.participant_id, participant_record_sha256: a.record_sha256, expected_journal_sha256: null, next_journal_sha256: ja.journal_sha256 },
-    { participant_id: b.participant_id, participant_record_sha256: b.record_sha256, expected_journal_sha256: null, next_journal_sha256: jb.journal_sha256 },
+    { participant_id: a.participant_id, participant_record_sha256: a.record_sha256, expected_journal_sha256: null, prepared_journal_sha256: ja.journal_sha256, next_journal_sha256: ja.journal_sha256 },
+    { participant_id: b.participant_id, participant_record_sha256: b.record_sha256, expected_journal_sha256: null, prepared_journal_sha256: ja.journal_sha256, next_journal_sha256: jb.journal_sha256 },
   ].sort((x, y) => x.participant_id < y.participant_id ? -1 : 1), created_at: new Date().toISOString() });
   const linkedReceipt = createGlobalReceipt({ format_version: 1, epoch_id: epoch, transaction_id: tx, intent_sha256: intent.intent_sha256, participant_receipts: receipt.participant_receipts, committed_at: new Date().toISOString() });
   assert.doesNotThrow(() => assertGlobalReceiptCompletesIntent(intent, [ra, rb], linkedReceipt));
