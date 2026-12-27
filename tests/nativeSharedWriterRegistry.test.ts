@@ -19,8 +19,9 @@ function waitForFile(file: string, timeoutMs = 10_000): void {
 test('backup-domain writer waits behind the primary shared consistent-read fence', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-shared-writer-root-'));
   const backupRoot = fs.mkdtempSync(path.join(os.tmpdir(), 're-shared-writer-backup-'));
-  const ready = path.join(root, 'child-ready');
-  const done = path.join(root, 'child-done');
+  const markerRoot = fs.mkdtempSync(path.join(os.tmpdir(), 're-shared-writer-markers-'));
+  const ready = path.join(markerRoot, 'child-ready');
+  const done = path.join(markerRoot, 'child-done');
   const globalDirectory = addon.openTrusted(root);
   const coordinator = new NativeStoreTransactionCoordinator(globalDirectory);
   const childProgram = `
@@ -46,6 +47,7 @@ test('backup-domain writer waits behind the primary shared consistent-read fence
         env: {
           ...process.env,
           RE_TEST_GLOBAL: root,
+          RE_TEST_MARKERS: markerRoot,
           RE_TEST_BACKUP: backupRoot,
           RE_TEST_READY: ready,
           RE_TEST_DONE: done,
@@ -70,6 +72,7 @@ test('backup-domain writer waits behind the primary shared consistent-read fence
     globalDirectory.close();
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(backupRoot, { recursive: true, force: true });
+    fs.rmSync(markerRoot, { recursive: true, force: true });
   }
 });
 

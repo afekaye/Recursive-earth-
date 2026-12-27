@@ -25,6 +25,33 @@ function getSharedWriterFenceState(directory: object): SharedWriterFenceState {
   return state;
 }
 
+function lockExclusiveWithRetry(directory: NativeReceiptDirectoryCapability, timeoutMs = 30_000): void {
+  const waitCell = new Int32Array(new SharedArrayBuffer(4));
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      directory.lockExclusive();
+      return;
+    } catch (error) {
+      if ((error as { code?: unknown })?.code !== 'EBUSY') throw error;
+      if (Date.now() >= deadline) {
+        throw new NativeStoreTransactionError('Timed out waiting for the shared native writer fence', 'LOCKED', { cause: error });
+      }
+      Atomics.wait(waitCell, 0, 0, 5);
+    }
+  }
+}
+
+function releaseSharedWriterFence(directory: NativeReceiptDirectoryCapability, state: SharedWriterFenceState): void {
+  try {
+    directory.assertLocked();
+    directory.unlock();
+  } catch (error) {
+    state.poisoned = true;
+    throw error;
+  }
+}
+
 export type NativeStoreTransactionPhase =
   | 'after_intent_durable'
   | 'after_target_published'
@@ -380,7 +407,7 @@ export class NativeStoreTransactionCoordinator {
       try { return run(); } finally { state.depth -= 1; }
     }
     fence.assertPrivate();
-    fence.lockExclusive();
+    lockExclusiveWithRetry(fence);
     try {
       fence.assertLocked();
       state.depth = 1;
@@ -391,8 +418,7 @@ export class NativeStoreTransactionCoordinator {
     } finally {
       state.depth = 0;
       if (!state.poisoned) {
-        fence.assertLocked();
-        fence.unlock();
+        releaseSharedWriterFence(fence, state);
       }
     }
   }
@@ -722,7 +748,7 @@ export class NativeStoreTransactionCoordinator {
   private acquire(): void {
     if (this.lockHeld) throw new NativeStoreTransactionError('Store transaction lock is already held by this coordinator', 'LOCKED');
     this.directory.assertPrivate();
-    this.directory.lockExclusive();
+    lockExclusiveWithRetry(this.directory);
     this.lockHeld = true;
     this.directory.assertLocked();
   }
