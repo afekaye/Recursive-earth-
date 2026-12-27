@@ -74,6 +74,7 @@ interface OperationRecord {
 
 interface JournalBody {
   format_version: 1;
+  generation: number;
   transaction_id: string;
   created_at: string;
   participants: ParticipantRecord[];
@@ -247,9 +248,9 @@ function validateJournal(value: unknown): Journal {
     throw new NativeCrossDirectoryTransactionError('Cross-directory journal root is malformed', 'CORRUPT');
   }
   const item = value as Record<string, unknown>;
-  const fields = ['format_version', 'transaction_id', 'created_at', 'participants', 'operations', 'journal_sha256'];
+  const fields = ['format_version', 'generation', 'transaction_id', 'created_at', 'participants', 'operations', 'journal_sha256'];
   if (Object.keys(item).sort().join('|') !== fields.sort().join('|') ||
-      item.format_version !== 1 || typeof item.transaction_id !== 'string' ||
+      item.format_version !== 1 || !Number.isSafeInteger(item.generation) || (item.generation as number) < 1 ||\n      typeof item.transaction_id !== 'string' ||
       !/^[a-f0-9-]{36}$/.test(item.transaction_id) || typeof item.created_at !== 'string' ||
       !Array.isArray(item.participants) || !Array.isArray(item.operations) ||
       item.participants.length < 1 || item.participants.length > MAX_PARTICIPANTS ||
@@ -313,7 +314,7 @@ function validateJournal(value: unknown): Journal {
     operations.push(op as unknown as OperationRecord);
   }
   const body: JournalBody = {
-    format_version: 1, transaction_id: item.transaction_id, created_at: item.created_at,
+    format_version: 1, generation: item.generation as number,\n    transaction_id: item.transaction_id, created_at: item.created_at,
     participants, operations,
   };
   if (sha256(canonical(body)) !== item.journal_sha256) {
@@ -342,6 +343,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
   private locked = false;
   private readonly opened = new Map<string, NativeReceiptDirectoryCapability>();
   private readonly lockedParticipants = new Set<string>();
+  private currentGeneration = 0;
 
   constructor(
     private readonly root: NativeReceiptDirectoryCapability,
@@ -430,7 +432,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
       }
       this.onPhase?.('after_stages_synced');
       const body: JournalBody = {
-        format_version: 1, transaction_id: transactionId, created_at: new Date().toISOString(),
+        format_version: 1, generation: this.currentGeneration + 1,\n        transaction_id: transactionId, created_at: new Date().toISOString(),
         participants, operations,
       };
       const journal: Journal = { ...body, journal_sha256: sha256(canonical(body)) };
