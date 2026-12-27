@@ -943,3 +943,69 @@ test('v3 Owner-proof reservation, issuance and consumption survive a fresh descr
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('v3 Owner-proof ledger recovers reservation and consumption after durable-intent crash boundaries', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-v3-crash-recovery-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  let directory = openNativeReceiptStoreDirectory(addon, root);
+  try {
+    const setupCoordinator = new NativeStoreTransactionCoordinator(directory);
+    const setupRegistry = new NativeOwnerProofKeyRegistry(directory, setupCoordinator);
+    setupRegistry.registerActive(signer.keyId);
+    const auth = authorization({
+      authorizationId: 'authz-v3-crash',
+      nonce: 'nonce-v3-crash',
+      issuedAtMs: Date.now(),
+      expiresAtMs: Date.now() + 60_000,
+    });
+    const canonical = canonicalizeOwnerProofTargetSet([
+      { name: 'crash-target.json', expectedCurrentSha256: null, bytes: Buffer.from('crash-result') },
+    ]);
+    const capability = await issueOwnerProofTargetSetCapabilityV3(
+      signer, auth, 3, canonical, setupRegistry,
+    );
+
+    const reservationCrashCoordinator = new NativeStoreTransactionCoordinator(
+      directory,
+      (phase) => { if (phase === 'after_intent_durable') throw new Error('simulated-reservation-process-crash'); },
+    );
+    const reservationCrashRegistry = new NativeOwnerProofKeyRegistry(directory, reservationCrashCoordinator);
+    const reservationCrashLedger = new NativeOwnerProofTargetSetV3Ledger(
+      directory, reservationCrashCoordinator, signer, reservationCrashRegistry, () => auth.issuedAtMs + 1,
+    );
+    await assert.rejects(reservationCrashLedger.reserveAndIssue(capability), /simulated-reservation-process-crash/);
+
+    directory.close();
+    directory = openNativeReceiptStoreDirectory(addon, root);
+    const recoveredCoordinator = new NativeStoreTransactionCoordinator(directory);
+    const recoveredRegistry = new NativeOwnerProofKeyRegistry(directory, recoveredCoordinator);
+    const recoveredLedger = new NativeOwnerProofTargetSetV3Ledger(
+      directory, recoveredCoordinator, signer, recoveredRegistry, () => auth.issuedAtMs + 2,
+    );
+    assert.equal(await recoveredLedger.reserveAndIssue(capability), 'already_recorded');
+
+    const consumeCrashCoordinator = new NativeStoreTransactionCoordinator(
+      directory,
+      (phase) => { if (phase === 'after_target_published') throw new Error('simulated-consume-process-crash'); },
+    );
+    const consumeCrashRegistry = new NativeOwnerProofKeyRegistry(directory, consumeCrashCoordinator);
+    const consumeCrashLedger = new NativeOwnerProofTargetSetV3Ledger(
+      directory, consumeCrashCoordinator, signer, consumeCrashRegistry, () => auth.issuedAtMs + 3,
+    );
+    await assert.rejects(consumeCrashLedger.consume(capability, auth), /simulated-consume-process-crash/);
+
+    directory.close();
+    directory = openNativeReceiptStoreDirectory(addon, root);
+    const finalCoordinator = new NativeStoreTransactionCoordinator(directory);
+    const finalRegistry = new NativeOwnerProofKeyRegistry(directory, finalCoordinator);
+    const finalLedger = new NativeOwnerProofTargetSetV3Ledger(
+      directory, finalCoordinator, signer, finalRegistry, () => auth.issuedAtMs + 4,
+    );
+    assert.equal(await finalLedger.consume(capability, auth), 'already_consumed');
+    assert.doesNotThrow(() => finalLedger.assertConsumed(capability.payloadSha256, auth.authorizationId));
+  } finally {
+    try { directory.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
