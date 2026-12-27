@@ -124,41 +124,18 @@ function fixture() {
       store.stagePreparedJournal(null, prepared);
       participants.push({
         root: participantRoot, participantId: record.participant_id, policy, targetName,
-        globalPayload: payload.toString('base64'), initialSha: null,
+        globalPayload: payload.toString('base64'), initialSha: null, preparedJournal: prepared,
       });
       stores.push(store);
       directory.close();
     }
-    const intent = createGlobalIntent({
-      format_version: 1, epoch_id: epoch, transaction_id: transaction,
-      participants: participants.map((item, index) => ({
-        participant_id: item.participantId,
-        participant_record_sha256: stores[index].readParticipant(item.policy)!.record_sha256,
-        expected_journal_sha256: null,
-        prepared_journal_sha256: stores[index].readPreparedJournal(
-          item.participantId, epoch, transaction,
-          stores[index].readLatestJournal(item.participantId)?.journal_sha256 ?? '',
-        )?.journal_sha256 ?? '',
-        next_journal_sha256: '',
-      })).sort((a, b) => a.participant_id < b.participant_id ? -1 : 1),
-      created_at: new Date().toISOString(),
-    });
-    // Replace the derived fields from the exact prepared records.
-    const entries = participants.map((item, index) => {
-      const preparedName = stores[index].readLatestJournal(item.participantId);
-      const stagedPrepared = stores[index].readPreparedJournal(item.participantId, epoch, transaction,
-        // prepared records are named by their digest; discover it from the directory listing.
-        fs.readdirSync(item.root).find(name => name.startsWith(`re-prepared-${epoch}-${transaction}-`))!.slice(-69, -5));
-      assert.ok(stagedPrepared);
-      const next = deriveAppliedParticipantJournal(stagedPrepared);
-      return {
-        participant_id: item.participantId,
-        participant_record_sha256: stores[index].readParticipant(item.policy)!.record_sha256,
-        expected_journal_sha256: null,
-        prepared_journal_sha256: stagedPrepared.journal_sha256,
-        next_journal_sha256: next.journal_sha256,
-      };
-    }).sort((a, b) => a.participant_id < b.participant_id ? -1 : 1);
+    const entries = participants.map((item, index) => ({
+      participant_id: item.participantId,
+      participant_record_sha256: stores[index].readParticipant(item.policy)!.record_sha256,
+      expected_journal_sha256: null,
+      prepared_journal_sha256: item.preparedJournal.journal_sha256,
+      next_journal_sha256: deriveAppliedParticipantJournal(item.preparedJournal).journal_sha256,
+    })).sort((a, b) => a.participant_id < b.participant_id ? -1 : 1);
     const exactIntent = createGlobalIntent({
       format_version: 1, epoch_id: epoch, transaction_id: transaction,
       participants: entries, created_at: new Date().toISOString(),
