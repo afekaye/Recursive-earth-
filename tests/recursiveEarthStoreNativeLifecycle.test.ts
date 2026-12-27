@@ -28,6 +28,36 @@ test('RecursiveEarthStore native dependency factory is injectable and close is i
   }
 });
 
+test('independent audit archive reads enter the shared consistent snapshot gate', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-audit-read-snapshot-'));
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(root, 'recursive-earth-state.json'),
+    backupRoot: root,
+    nativePersistenceFactory: (paths) => createNativeStoreTestDependencies(paths),
+  });
+  let snapshotCalls = 0;
+  const internals = store as unknown as {
+    runWithConsistentReadSnapshot<T>(read: () => T): T;
+  };
+  const original = internals.runWithConsistentReadSnapshot.bind(store);
+  internals.runWithConsistentReadSnapshot = <T>(read: () => T): T => {
+    snapshotCalls += 1;
+    return original(read);
+  };
+  try {
+    store.getAuditArchiveStatus();
+    assert.equal(snapshotCalls, 1, 'standalone audit status is fenced');
+    snapshotCalls = 0;
+    const listed = store.listArchivedAuditLogs({ role: 'owner' } as never);
+    assert.equal(listed.ok, true);
+    assert.equal(snapshotCalls, 2,
+      'archive entries and their status are read under the outer shared snapshot (status re-enters the same fence)');
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('store close releases a retained uncertain-transaction lock for fresh-process recovery', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-close-lock-'));
   let injectUncertainCommit = false;

@@ -5822,13 +5822,16 @@ export class RecursiveEarthStore {
   }
 
   public getAuditArchiveStatus(): AuditArchiveStatus {
-    return readAuditArchiveSummary(
+    const readSnapshot = () => readAuditArchiveSummary(
       this.auditArchiveDir,
       this.state.audit_logs.length,
       this.lastAuditArchiveError,
       undefined,
       this.nativeAuditDirectory ?? undefined,
     );
+    return this.nativeStoreTransactions
+      ? this.runWithConsistentReadSnapshot(readSnapshot)
+      : readSnapshot();
   }
 
   public listArchivedAuditLogs(
@@ -5844,13 +5847,18 @@ export class RecursiveEarthStore {
     if (owner.role !== 'owner') {
       return { ok: false, error: 'Only Verified Original Owner may inspect archived audit logs.' };
     }
-    const readRes = readArchivedAuditEntries(this.auditArchiveDir, limit, this.nativeAuditDirectory ?? undefined);
-    return {
-      ok: true,
-      entries: readRes.entries,
-      errors: readRes.errors,
-      status: this.getAuditArchiveStatus(),
+    const readSnapshot = () => {
+      const readRes = readArchivedAuditEntries(this.auditArchiveDir, limit, this.nativeAuditDirectory ?? undefined);
+      return {
+        ok: true,
+        entries: readRes.entries,
+        errors: readRes.errors,
+        status: this.getAuditArchiveStatus(),
+      };
     };
+    return this.nativeStoreTransactions
+      ? this.runWithConsistentReadSnapshot(readSnapshot)
+      : readSnapshot();
   }
 
   public listHydrationConflicts(owner: EcosystemUser): HydrationConflictRecord[] {
