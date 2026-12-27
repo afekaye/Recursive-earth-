@@ -4579,7 +4579,6 @@ test('native encrypted import staging authenticates metadata and recovers pinned
     assert.equal(root.listEntries().some(entry => entry.name === staged.stageName), false);
   } finally {
     root.close();
-    fixture.store.close();
     if (previousSecret === undefined) delete process.env[secretName];
     else process.env[secretName] = previousSecret;
     fs.rmSync(fixture.root, { recursive: true, force: true });
