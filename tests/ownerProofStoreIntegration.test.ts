@@ -83,14 +83,14 @@ test('RecursiveEarthStore injects its exact primary coordinator and retained des
       expectedCurrentSha256: null,
       bytes: targetBytes,
     }), 'recorded');
-    assert.equal(ledger.status(auth.authorizationId).state, 'completed');
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'completed');
     assert.deepEqual(fs.readFileSync(path.join(root, 'owner-proof-protected-effect.json')), targetBytes);
 
     store.close();
     store = undefined;
     reopenedStore = new RecursiveEarthStore({ dataFile, backupRoot, nativePersistenceFactory: persistenceFactory() });
     const recoveredLedger = reopenedStore.getNativeOwnerProofLedger(signer);
-    assert.equal(recoveredLedger.status(auth.authorizationId).state, 'completed',
+    assert.equal((await recoveredLedger.status(auth.authorizationId)).state, 'completed',
       'proof receipt must remain readable after store close and fresh store construction');
     assert.deepEqual(fs.readFileSync(path.join(root, 'owner-proof-protected-effect.json')), targetBytes);
   } finally {
