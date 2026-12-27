@@ -97,6 +97,7 @@ import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryClean
 import { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
 import { CANONICAL_INNOVATION_JOURNAL_FILE, MAX_CANONICAL_JOURNAL_BYTES } from './innovationEngine/canonicalJournal.ts';
 import { CANONICAL_LEASE_HISTORY_FILE, MAX_CANONICAL_LEASE_HISTORY_BYTES } from './innovationEngine/canonicalLeaseHistory.ts';
+import { CANONICAL_EMERGENCY_STOP_OUTBOX_FILE, MAX_EMERGENCY_STOP_OUTBOX_BYTES } from './innovationEngine/canonicalEmergencyStopOutbox.ts';
 import {
   createDefaultAntiRePolicy,
   listProtectedIpSummaries,
@@ -2143,6 +2144,51 @@ export class RecursiveEarthStore {
       if ((error as { code?: unknown })?.code !== 'CONFLICT') {
         this.persistenceBlockedOnCorruption = true;
         this.lastPersistError = `Canonical lease history commit is uncertain: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Read the inert canonical emergency-stop outbox using the existing retained
+   * store descriptor. No pathname fallback or separate coordinator is allowed.
+   */
+  public readCanonicalEmergencyStopOutboxBytes(): Buffer | null {
+    if (this.lifecycleClosed) throw new Error('RecursiveEarthStore is closed.');
+    if (!this.nativeStoreDirectory || !this.nativeStoreTransactions) {
+      throw new Error('Canonical emergency-stop outbox requires the native shared store transaction coordinator.');
+    }
+    const snapshot = this.readNativeStoreFile(CANONICAL_EMERGENCY_STOP_OUTBOX_FILE, MAX_EMERGENCY_STOP_OUTBOX_BYTES);
+    return snapshot.existed ? Buffer.from(snapshot.bytes!) : null;
+  }
+
+  /**
+   * Compare-and-swap publication shares the exact NativeStoreTransactionCoordinator
+   * instance used by primary/.last-good, the canonical journal and lease history.
+   * An uncertain post-intent result poisons this store pending fresh-process recovery.
+   */
+  public commitCanonicalEmergencyStopOutboxBytes(bytes: Buffer, expectedCurrentSha256: string | null): void {
+    if (this.lifecycleClosed) throw new Error('RecursiveEarthStore is closed.');
+    if (this.persistenceBlockedOnCorruption) {
+      throw new Error('Store persistence is blocked pending fresh-process reconciliation.');
+    }
+    if (!this.nativeStoreDirectory || !this.nativeStoreTransactions) {
+      throw new Error('Canonical emergency-stop outbox requires the native shared store transaction coordinator.');
+    }
+    if (!Buffer.isBuffer(bytes) || bytes.length > MAX_EMERGENCY_STOP_OUTBOX_BYTES ||
+        (expectedCurrentSha256 !== null && !/^[a-f0-9]{64}$/.test(expectedCurrentSha256))) {
+      throw new Error('Canonical emergency-stop outbox commit arguments are invalid.');
+    }
+    try {
+      this.nativeStoreTransactions.commit([{
+        name: CANONICAL_EMERGENCY_STOP_OUTBOX_FILE,
+        bytes: Buffer.from(bytes),
+        expectedCurrentSha256,
+      }]);
+    } catch (error) {
+      if ((error as { code?: unknown })?.code !== 'CONFLICT') {
+        this.persistenceBlockedOnCorruption = true;
+        this.lastPersistError = `Canonical emergency-stop outbox commit is uncertain: ${error instanceof Error ? error.message : String(error)}`;
       }
       throw error;
     }
