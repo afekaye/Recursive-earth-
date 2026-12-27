@@ -193,7 +193,7 @@ function entry(directory: NativeReceiptDirectoryCapability, name: string): Nativ
   return directory.listEntries().find(item => item.name === name) ?? null;
 }
 
-function readFile(directory: NativeReceiptDirectoryCapability, name: string, maxBytes: number): Buffer | null {
+function readFile(directory: NativeReceiptDirectoryCapability, name: string, maxBytes: number,\n                 expected?: ExactFileIdentity, afterRename = false): Buffer | null {
   const metadata = entry(directory, name);
   if (!metadata) return null;
   if (metadata.type !== 'file') {
@@ -425,6 +425,20 @@ export class NativeCrossDirectoryTransactionCoordinator {
     this.acquire();
     try { this.recoverLocked(); }
     finally {
+      this.closeParticipants();
+      if (this.locked) {
+        try { this.root.unlock(); } finally { this.locked = false; }
+      }
+    }
+  }
+
+  /** All readers of participating recovery state must use this exclusive root gate. */
+  withConsistentRead<T>(read: () => T): T {
+    this.acquire();
+    try {
+      this.recoverLocked();
+      return read();
+    } finally {
       this.closeParticipants();
       if (this.locked) {
         try { this.root.unlock(); } finally { this.locked = false; }
