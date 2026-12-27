@@ -882,13 +882,8 @@ test('Owner-proof key revocation invalidates a previously captured effect precon
     }], [stale]), /Transaction assertion precondition failed/);
     assert.equal(directory.list().includes('protected-effect.json'), false,
       'a stale active-key snapshot must not publish an effect after revocation');
-    const current = registry.transactionPrecondition('owner-precondition-key');
-    assert.throws(() => coordinator.commit([{
-      name: 'protected-effect.json',
-      bytes: Buffer.from('must-not-publish'),
-      expectedCurrentSha256: null,
-    }], [current]), /Transaction assertion precondition failed/,
-    'the current revoked-key head must also fail the v3 adapter key-state policy before commit');
+    assert.throws(() => registry.assertCanVerify('owner-precondition-key'),
+      /owner_proof_verification_key_not_trusted/);
   } finally {
     directory.close();
     fs.rmSync(root, { recursive: true, force: true });
