@@ -116,6 +116,50 @@ async function authorizeOwnerArchiveRequest(
   });
 }
 
+/** Build a short-lived, request-bound scope for a route-level current-session recheck. */
+function createOwnerArchiveOperationScope(
+  operation: string,
+  archiveId: string,
+  targetIdentity: string,
+  requestBinding: unknown,
+): OwnerArchiveScope {
+  const now = Date.now();
+  const manifestSha256 = crypto.createHash('sha256')
+    .update(JSON.stringify(requestBinding))
+    .digest('hex');
+  return {
+    operation,
+    archiveId,
+    generation: 0,
+    manifestSha256,
+    targetIdentity,
+    expectedPredecessorSha256: null,
+    expiresAtMs: now + 30_000,
+    nonce: crypto.randomUUID(),
+    authorizationId: crypto.randomUUID(),
+  };
+}
+
+/** Fail closed when the middleware-bound Owner session is no longer current. */
+async function requireCurrentOwnerArchiveAuthorization(
+  req: AuthenticatedRequest,
+  res: Response,
+  scope: OwnerArchiveScope,
+): Promise<boolean> {
+  const authorization = await authorizeOwnerArchiveRequest(req, scope);
+  if (!authorization.ok) {
+    const unavailable = authorization.reason === 'user_unavailable' ||
+      authorization.reason === 'session_state_unavailable' ||
+      authorization.reason === 'identity_unavailable';
+    res.status(unavailable ? 503 : 403).json({
+      error: 'Current Owner session revalidation failed.',
+      reason: authorization.reason,
+    });
+    return false;
+  }
+  return true;
+}
+
 function getClientIp(req: Request): string {
   // Express resolves req.ip using only the explicitly trusted proxy chain.
   // Never trust the first raw X-Forwarded-For value supplied by a client.
@@ -1783,9 +1827,11 @@ async function startServer() {
     res.json(store.getBackupStatusSnapshot());
   });
 
-  app.post('/api/owner/backups/create', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+  app.post('/api/owner/backups/create', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 200) : undefined;
+    const scope = createOwnerArchiveOperationScope('backup_create', 'manual-backup-create', 'local-backup-directory', { note: note ?? null });
+    if (!(await requireCurrentOwnerArchiveAuthorization(req, res, scope))) return;
     const out = store.createManualBackup(owner, note);
     if (!out.ok || !out.backup) {
       res.status(500).json({ error: out.error || 'Failed to create local backup.' });
@@ -1798,9 +1844,11 @@ async function startServer() {
     });
   });
 
-  app.post('/api/owner/backups/:id/verify', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+  app.post('/api/owner/backups/:id/verify', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    const scope = createOwnerArchiveOperationScope('backup_verify', id, 'backup-manifest', { backupId: id });
+    if (!(await requireCurrentOwnerArchiveAuthorization(req, res, scope))) return;
     const out = store.verifyBackupById(id, owner);
     if (!out.report) {
       res.status(403).json({ error: out.error || 'Verification unavailable.' });
@@ -1817,9 +1865,11 @@ async function startServer() {
   // ---------------------------------------------------------------------------
   // Stage 1A-2: Owner-Exclusive Encrypted Off-Host Backup Export & Safe Import
   // ---------------------------------------------------------------------------
-  app.post('/api/owner/backups/export', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+  app.post('/api/owner/backups/export', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const passphrase = typeof req.body?.passphrase === 'string' ? req.body.passphrase : '';
+    const scope = createOwnerArchiveOperationScope('backup_export', 'encrypted-backup-export', 'encrypted-export-response', { passphraseProvided: Boolean(passphrase) });
+    if (!(await requireCurrentOwnerArchiveAuthorization(req, res, scope))) return;
     const out = store.exportEncryptedBackup(owner, passphrase);
     if (!out.ok || !out.bundle || !out.filename) {
       res.status(400).json({ error: out.error || 'Encrypted backup export failed.' });
@@ -1855,10 +1905,23 @@ async function startServer() {
         next();
       });
     },
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       const owner = req.authUser!;
       const passphrase = typeof req.body?.passphrase === 'string' ? req.body.passphrase : '';
       const bundleInput = req.body?.bundle;
+      const bundleRecord = bundleInput && typeof bundleInput === 'object' && !Array.isArray(bundleInput)
+        ? bundleInput as Record<string, unknown>
+        : {};
+      const integrityRecord = bundleRecord.integrity && typeof bundleRecord.integrity === 'object' && !Array.isArray(bundleRecord.integrity)
+        ? bundleRecord.integrity as Record<string, unknown>
+        : {};
+      const scope = createOwnerArchiveOperationScope('backup_import_preview', 'encrypted-import-preview', 'staged-import-directory', {
+        format: bundleRecord.format ?? null,
+        schema_version: bundleRecord.schema_version ?? null,
+        backup_id: bundleRecord.backup_id ?? null,
+        ciphertext_sha256: integrityRecord.ciphertext_sha256 ?? null,
+      });
+      if (!(await requireCurrentOwnerArchiveAuthorization(req, res, scope))) return;
       const out = store.previewEncryptedBackupImport(owner, bundleInput, passphrase);
       if (!out.ok || !out.preview) {
         res.status(out.busy ? 429 : 400).json({
@@ -1886,9 +1949,11 @@ async function startServer() {
     });
   });
 
-  app.delete('/api/owner/backups/import/:stageId', requireAuth, requireOwner, (req: AuthenticatedRequest, res) => {
+  app.delete('/api/owner/backups/import/:stageId', requireAuth, requireOwner, async (req: AuthenticatedRequest, res) => {
     const owner = req.authUser!;
     const stageId = Array.isArray(req.params.stageId) ? req.params.stageId[0] : req.params.stageId;
+    const scope = createOwnerArchiveOperationScope('backup_import_cancel', stageId, 'staged-import', { stageId });
+    if (!(await requireCurrentOwnerArchiveAuthorization(req, res, scope))) return;
     const cancelled = store.cancelStagedEncryptedImport(stageId, owner);
     res.json({ ok: cancelled, status: store.getBackupStatusSnapshot() });
   });
@@ -2392,12 +2457,18 @@ async function startServer() {
     '/api/owner/ecosystems/checkpoints/:id/restore',
     requireAuth,
     requireOwner,
-    (req: AuthenticatedRequest, res) => {
+    async (req: AuthenticatedRequest, res) => {
       const owner = req.authUser!;
       const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
       const force = req.body?.force === true;
       const confirmPhrase =
         typeof req.body?.confirm_phrase === 'string' ? req.body.confirm_phrase.trim() : undefined;
+      const scope = createOwnerArchiveOperationScope('checkpoint_restore', id, 'ecosystem-checkpoint', {
+        checkpointId: id,
+        force,
+        confirmationProvided: Boolean(confirmPhrase),
+      });
+      if (!(await requireCurrentOwnerArchiveAuthorization(req, res, scope))) return;
       const out = store.restoreEcosystemCheckpoint(id, owner, {
         force,
         confirm_phrase: confirmPhrase,
