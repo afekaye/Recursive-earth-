@@ -167,7 +167,14 @@ export class NativeParticipantJournalStore {
         return run();
       } finally {
         state.depth = 0;
-        this.participantDirectory.unlock();
+        try {
+          this.participantDirectory.unlock();
+        } catch (error) {
+          // The participant lock's release outcome is uncertain. Retain the
+          // enclosing global coordinator lock until fresh-process recovery.
+          this.poisonCoordinatorLock();
+          throw error;
+        }
       }
     });
   }
@@ -190,7 +197,16 @@ export class NativeParticipantJournalStore {
       // A durable global intent whose roll-forward failed is an unresolved
       // transaction fence. Keep the native lock pinned until capability/process
       // teardown; a fresh process must perform recovery.
-      if (!state.poisoned) this.coordinatorDirectory.unlock();
+      if (!state.poisoned) {
+        try {
+          this.coordinatorDirectory.unlock();
+        } catch (error) {
+          // Never allow another writer to enter after an ambiguous global
+          // unlock. The kernel lock is intentionally retained if still held.
+          state.poisoned = true;
+          throw error;
+        }
+      }
     }
   }
   runWithCoordinatorLock<T>(run: () => T): T { return this.withCoordinatorLock(run); }
