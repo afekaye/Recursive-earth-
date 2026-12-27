@@ -10250,33 +10250,49 @@ export class RecursiveEarthStore {
   }
 
   public getBackupStatusSnapshot(): BackupSystemStatus {
-    const dataFileExists = fs.existsSync(this.dataFile);
-    const lastGoodExists = fs.existsSync(this.lastGoodFile);
-    let dataFileBytes = 0;
-    let lastGoodBytes = 0;
-    try {
-      if (dataFileExists) dataFileBytes = fs.statSync(this.dataFile).size;
-      if (lastGoodExists) lastGoodBytes = fs.statSync(this.lastGoodFile).size;
-    } catch {
-      // Ignore stat errors
-    }
-    return {
-      data_file_exists: dataFileExists,
-      data_file_bytes: dataFileBytes,
-      last_good_exists: lastGoodExists,
-      last_good_bytes: lastGoodBytes,
-      last_persist_at: this.lastPersistAt,
-      last_persist_error: this.lastPersistError,
-      persistence_blocked_on_corruption: this.persistenceBlockedOnCorruption,
-      last_recovery_event: this.lastRecoveryEvent,
-      backups: listBackupManifests(this.localBackupDir, this.nativeBackupDirectory ?? undefined),
-      quarantined_files: listQuarantinedFiles(this.quarantineDir, this.nativeQuarantineDirectory ?? undefined),
-      last_encrypted_export_at: this.lastEncryptedExportAt,
-      last_encrypted_restore_at: this.lastEncryptedRestoreAt,
-      active_staged_imports_count: this.stagedEncryptedImports.size,
-      audit_archive_status: this.getAuditArchiveStatus(),
-      sync_conflicts_unresolved_count: (this.state.sync_conflicts || []).filter((c) => !c.resolved).length,
+    const readSnapshot = (): BackupSystemStatus => {
+      // In native mode, read both canonical state files through the retained
+      // descriptor capability. The enclosing shared snapshot fence prevents
+      // primary, backup, quarantine and audit writers from mixing generations.
+      const nativePrimary = this.nativeStoreTransactions
+        ? this.readNativeStoreFile(path.basename(this.dataFile))
+        : null;
+      const nativeLastGood = this.nativeStoreTransactions
+        ? this.readNativeStoreFile(path.basename(this.lastGoodFile))
+        : null;
+      const dataFileExists = nativePrimary ? nativePrimary.existed : fs.existsSync(this.dataFile);
+      const lastGoodExists = nativeLastGood ? nativeLastGood.existed : fs.existsSync(this.lastGoodFile);
+      let dataFileBytes = nativePrimary?.bytes?.length ?? 0;
+      let lastGoodBytes = nativeLastGood?.bytes?.length ?? 0;
+      if (!nativePrimary || !nativeLastGood) {
+        try {
+          if (!nativePrimary && dataFileExists) dataFileBytes = fs.statSync(this.dataFile).size;
+          if (!nativeLastGood && lastGoodExists) lastGoodBytes = fs.statSync(this.lastGoodFile).size;
+        } catch {
+          // Preserve the prior status contract: stat failures do not fail the status read.
+        }
+      }
+      return {
+        data_file_exists: dataFileExists,
+        data_file_bytes: dataFileBytes,
+        last_good_exists: lastGoodExists,
+        last_good_bytes: lastGoodBytes,
+        last_persist_at: this.lastPersistAt,
+        last_persist_error: this.lastPersistError,
+        persistence_blocked_on_corruption: this.persistenceBlockedOnCorruption,
+        last_recovery_event: this.lastRecoveryEvent,
+        backups: listBackupManifests(this.localBackupDir, this.nativeBackupDirectory ?? undefined),
+        quarantined_files: listQuarantinedFiles(this.quarantineDir, this.nativeQuarantineDirectory ?? undefined),
+        last_encrypted_export_at: this.lastEncryptedExportAt,
+        last_encrypted_restore_at: this.lastEncryptedRestoreAt,
+        active_staged_imports_count: this.stagedEncryptedImports.size,
+        audit_archive_status: this.getAuditArchiveStatus(),
+        sync_conflicts_unresolved_count: (this.state.sync_conflicts || []).filter((c) => !c.resolved).length,
+      };
     };
+    return this.nativeStoreTransactions
+      ? this.runWithConsistentReadSnapshot(readSnapshot)
+      : readSnapshot();
   }
 
   public createManualBackup(

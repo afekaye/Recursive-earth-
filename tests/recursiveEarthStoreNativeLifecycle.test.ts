@@ -330,3 +330,25 @@ test('native startup promotion of a missing .last-good generation uses the share
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('native backup status snapshot reads primary and last-good through the shared snapshot gate', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-store-backup-status-snapshot-'));
+  const store = new RecursiveEarthStore({
+    dataFile: path.join(root, 'recursive-earth-state.json'),
+    backupRoot: root,
+    nativePersistenceFactory: (paths) => createNativeStoreTestDependencies(paths),
+  });
+  try {
+    const snapshot = store.getBackupStatusSnapshot();
+    assert.equal(snapshot.data_file_exists, true);
+    assert.equal(snapshot.last_good_exists, true);
+    assert.ok(snapshot.data_file_bytes > 0);
+    assert.ok(snapshot.last_good_bytes > 0);
+    assert.ok(Array.isArray(snapshot.backups));
+    assert.ok(Array.isArray(snapshot.quarantined_files));
+  } finally {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
