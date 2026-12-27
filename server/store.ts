@@ -95,6 +95,7 @@ import type {
 } from './receiptArchive/nativeCapability.ts';
 import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
 import { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
+import { NativeOwnerProofLedger, type OwnerProofSigner } from './receiptArchive/ownerProofLifecycle.ts';
 import {
   createDefaultAntiRePolicy,
   listProtectedIpSummaries,
@@ -1884,6 +1885,7 @@ export interface NativeStorePersistenceDependencies {
   quarantineDirectory: NativeReceiptDirectoryCapability;
   auditArchiveDirectory?: NativeReceiptDirectoryCapability;
   displacedCheckpointDirectory?: NativeReceiptDirectoryCapability;
+  ownerProofDirectory?: NativeReceiptDirectoryCapability;
   onTransactionPhase?: (phase: import('./nativeStoreTransactionCoordinator.ts').NativeStoreTransactionPhase, index?: number) => void;
   beforeCapabilityClose?: (name: 'quarantine' | 'backup' | 'displaced' | 'staging' | 'store') => void;
 }
@@ -1894,6 +1896,7 @@ export interface NativeStorePersistencePaths {
   quarantineDirectoryPath: string;
   auditArchiveDirectoryPath?: string;
   displacedCheckpointDirectoryPath?: string;
+  ownerProofDirectoryPath?: string;
 }
 
 export type NativeStorePersistenceFactory = (
@@ -1909,6 +1912,7 @@ function createNativeStorePersistenceDependencies(
   let quarantineDirectory: NativeReceiptDirectoryCapability | null = null;
   let auditArchiveDirectory: NativeReceiptDirectoryCapability | null = null;
   let displacedCheckpointDirectory: NativeReceiptDirectoryCapability | null = null;
+  let ownerProofDirectory: NativeReceiptDirectoryCapability | null = null;
   try {
     backupDirectory = openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.backupDirectoryPath);
     quarantineDirectory = openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.quarantineDirectoryPath);
@@ -1918,16 +1922,20 @@ function createNativeStorePersistenceDependencies(
     displacedCheckpointDirectory = paths.displacedCheckpointDirectoryPath
       ? openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.displacedCheckpointDirectoryPath)
       : null;
+    ownerProofDirectory = paths.ownerProofDirectoryPath
+      ? openNativePrivateDirectory(storeDirectory, paths.storeDirectoryPath, paths.ownerProofDirectoryPath)
+      : null;
     return {
       storeDirectory,
       backupDirectory,
       quarantineDirectory,
       auditArchiveDirectory: auditArchiveDirectory ?? undefined,
       displacedCheckpointDirectory: displacedCheckpointDirectory ?? undefined,
+      ownerProofDirectory: ownerProofDirectory ?? undefined,
     };
   } catch (error) {
     const closeErrors: unknown[] = [];
-    for (const directory of [displacedCheckpointDirectory, auditArchiveDirectory, quarantineDirectory, backupDirectory, storeDirectory]) {
+    for (const directory of [ownerProofDirectory, displacedCheckpointDirectory, auditArchiveDirectory, quarantineDirectory, backupDirectory, storeDirectory]) {
       if (!directory) continue;
       try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
     }
@@ -1955,6 +1963,8 @@ export class RecursiveEarthStore {
   private readonly nativeAuditTransactions: NativeStoreTransactionCoordinator | null;
   private readonly nativeDisplacedCheckpointTransactions: NativeStoreTransactionCoordinator | null;
   private nativeDisplacedCheckpointDirectory: NativeReceiptDirectoryCapability | null = null;
+  private nativeOwnerProofDirectory: NativeReceiptDirectoryCapability | null = null;
+  private nativeOwnerProofLedger: NativeOwnerProofLedger | null = null;
   private nativeAuditDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeBackupDirectory: NativeReceiptDirectoryCapability | null = null;
   private nativeQuarantineDirectory: NativeReceiptDirectoryCapability | null = null;
@@ -2007,6 +2017,7 @@ export class RecursiveEarthStore {
           quarantineDirectoryPath: this.quarantineDir,
           auditArchiveDirectoryPath: this.auditArchiveDir,
           displacedCheckpointDirectoryPath: this.displacedCheckpointDir,
+          ownerProofDirectoryPath: path.join(backupRoot, 'owner-proofs'),
         })
       : null;
     this.nativeStoreDirectory = nativeDependencies?.storeDirectory ?? null;
@@ -2014,6 +2025,7 @@ export class RecursiveEarthStore {
     this.nativeQuarantineDirectory = nativeDependencies?.quarantineDirectory ?? null;
     this.nativeAuditDirectory = nativeDependencies?.auditArchiveDirectory ?? null;
     this.nativeDisplacedCheckpointDirectory = nativeDependencies?.displacedCheckpointDirectory ?? null;
+    this.nativeOwnerProofDirectory = nativeDependencies?.ownerProofDirectory ?? null;
     this.beforeNativeCapabilityClose = nativeDependencies?.beforeCapabilityClose;
     this.nativeStoreTransactions = this.nativeStoreDirectory
       ? new NativeStoreTransactionCoordinator(this.nativeStoreDirectory, nativeDependencies?.onTransactionPhase)
@@ -2036,7 +2048,7 @@ export class RecursiveEarthStore {
       this.state = this.loadFromDisk();
     } catch (startupError) {
       const closeErrors: unknown[] = [];
-      for (const directory of [this.nativeDisplacedCheckpointDirectory, this.nativeAuditDirectory, this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
+      for (const directory of [this.nativeOwnerProofDirectory, this.nativeDisplacedCheckpointDirectory, this.nativeAuditDirectory, this.nativeQuarantineDirectory, this.nativeBackupDirectory, this.nativeStoreDirectory]) {
         if (!directory) continue;
         try { directory.close(); } catch (closeError) { closeErrors.push(closeError); }
       }
@@ -2067,6 +2079,7 @@ export class RecursiveEarthStore {
     const capabilities = [
       ['quarantine', this.nativeQuarantineDirectory],
       ['backup', this.nativeBackupDirectory],
+      ['owner-proof', this.nativeOwnerProofDirectory],
       ['audit', this.nativeAuditDirectory],
       ['displaced', this.nativeDisplacedCheckpointDirectory],
       ['staging', this.nativeImportStagingDirectory],
@@ -2075,7 +2088,7 @@ export class RecursiveEarthStore {
     for (const [name, directory] of capabilities) {
       if (!directory || this.closedNativeCapabilities.has(directory)) continue;
       try {
-        if (name !== 'audit') this.beforeNativeCapabilityClose?.(name);
+        if (name !== 'audit' && name !== 'owner-proof') this.beforeNativeCapabilityClose?.(name);
         directory.close();
         this.closedNativeCapabilities.add(directory);
       } catch (error) {
@@ -10378,6 +10391,52 @@ export class RecursiveEarthStore {
       // Preserve the staged-import record when cleanup is uncertain.
       return false;
     }
+  }
+
+  /** Resolve the staged, already-verified import into a server-derived proof scope. */
+  public getStagedEncryptedImportOwnerProofScope(
+    stageId: string,
+    owner: EcosystemUser,
+  ): { ok: true; scope: Omit<import('./receiptArchive/ownerSessionAdapter.ts').OwnerArchiveScope, 'nonce' | 'authorizationId'> }
+    | { ok: false; error: string } {
+    if (owner.role !== 'owner') return { ok: false, error: 'owner_required' };
+    this.pruneExpiredStagedImports();
+    const staged = this.stagedEncryptedImports.get(stageId);
+    if (!staged || staged.expiresAtMs <= Date.now()) return { ok: false, error: 'staged_import_unavailable' };
+    const generation = Date.parse(staged.preview.created_at);
+    if (!Number.isSafeInteger(generation) || generation < 0 ||
+        !/^[a-f0-9]{64}$/.test(staged.payloadSha256) ||
+        staged.preview.verification.valid_and_recoverable !== true) {
+      return { ok: false, error: 'staged_import_scope_invalid' };
+    }
+    const expiresAtMs = Math.min(staged.expiresAtMs, Date.now() + 60_000);
+    if (expiresAtMs <= Date.now()) return { ok: false, error: 'staged_import_expired' };
+    return {
+      ok: true,
+      scope: {
+        operation: 'encrypted_backup_restore',
+        archiveId: staged.backupId,
+        generation,
+        manifestSha256: staged.payloadSha256,
+        expiresAtMs,
+      },
+    };
+  }
+
+  /** Native descriptor-backed Owner proof storage; never falls back to path-based persistence. */
+  public getNativeOwnerProofLedger(signer: OwnerProofSigner): NativeOwnerProofLedger {
+    if (this.lifecycleClosed || !this.nativeOwnerProofDirectory) {
+      throw new Error('native_owner_proof_storage_unavailable');
+    }
+    if (!this.nativeOwnerProofLedger) {
+      this.nativeOwnerProofLedger = new NativeOwnerProofLedger(
+        this.nativeOwnerProofDirectory,
+        signer,
+        Date.now,
+        new NativeStoreTransactionCoordinator(this.nativeOwnerProofDirectory),
+      );
+    }
+    return this.nativeOwnerProofLedger;
   }
 
   public confirmEncryptedBackupRestore(params: {
