@@ -140,7 +140,7 @@ test("lease history rejects invalid signatures, non-voter identities and duplica
 test("lease history enforces monotonic epochs and unique lease/quorum identities", async () => {
   const history = new CanonicalLeaseHistory(new MemoryStorage(), verifier);
   await history.appendGrantDurably(command(2));
-  await assert.rejects(history.appendGrantDurably(command(1)), /epoch_not_monotonic/);
+  await assert.rejects(history.appendGrantDurably(command(1)), /epoch_or_lease_identity_conflict/);
   const repeatedLease = { ...command(3), certificate: makeCertificate(3, "lease-2") };
   await assert.rejects(history.appendGrantDurably(repeatedLease), /epoch_or_lease_identity_conflict/);
 });
