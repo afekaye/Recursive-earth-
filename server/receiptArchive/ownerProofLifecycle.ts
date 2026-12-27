@@ -581,7 +581,8 @@ export class NativeOwnerProofLedger {
       const reserved = JSON.parse(reservedBytes.toString('utf8')) as {
         payload?: OwnerProofPayload; payloadSha256?: string;
       };
-      if (!reserved.payload || !SAFE_SHA256.test(reserved.payloadSha256 || '') ||
+      if (!reserved.payload || reserved.payload.formatVersion !== 2 ||
+          !SAFE_SHA256.test(reserved.payloadSha256 || '') ||
           sha256(encode(reserved.payload)) !== reserved.payloadSha256 ||
           reserved.payload.authorizationId !== authorizationId) return { state: 'corrupt' };
       const nonceBytes = this.readRecord(`.owner-proof-nonce-${sha256(reserved.payload.nonce)}.reserved`);
@@ -592,15 +593,16 @@ export class NativeOwnerProofLedger {
       if (nonce.authorizationId !== authorizationId || nonce.payloadSha256 !== reserved.payloadSha256) {
         return { state: 'corrupt' };
       }
+      const consumedBytes = this.readRecord(`${prefix}.consumed`);
       const issuedBytes = this.readRecord(`${prefix}.issued`);
-      if (!issuedBytes) return { state: 'reserved' };
+      // A consume marker without its signed issue record is an impossible chain.
+      if (!issuedBytes) return consumedBytes ? { state: 'corrupt' } : { state: 'reserved' };
       const issued = JSON.parse(issuedBytes.toString('utf8')) as {
         payload?: OwnerProofPayload; payloadSha256?: string; keyId?: string; signatureBase64?: string;
       };
       if (!issued.payload || issued.payloadSha256 !== reserved.payloadSha256 ||
           !SAFE_KEY_ID.test(issued.keyId || '') || typeof issued.signatureBase64 !== 'string' ||
           !encode(issued.payload).equals(encode(reserved.payload))) return { state: 'corrupt' };
-      const consumedBytes = this.readRecord(`${prefix}.consumed`);
       if (!consumedBytes) return { state: 'issued' };
       const consumed = JSON.parse(consumedBytes.toString('utf8')) as {
         payloadSha256?: string; consumedAtMs?: number;

@@ -225,6 +225,12 @@ test('local protected effect and Owner receipt commit under one journal with com
     });
     const proof = await ledger.reserveAndIssue(auth, 6);
     assert.equal(await ledger.consume(proof, auth), 'consumed');
+    assert.throws(() => ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
+      effectId: 'effect-local-wrong-target',
+      targetName: 'different-protected-state.json',
+      expectedCurrentSha256: expected,
+      bytes: nextBytes,
+    }), /owner_proof_effect_scope_mismatch/);
     assert.equal(ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
       effectId: 'effect-local-1',
       targetName: 'protected-state.json',
