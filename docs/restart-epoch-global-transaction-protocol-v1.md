@@ -15,13 +15,12 @@ This commit is the canonical record and state-gate foundation only. It does not 
 
 The next implementation steps are mandatory before any cross-directory protected operation can be enabled:
 
-1. Extend the operation manifest with immutable staged-payload names and add descriptor-relative staged-payload verification and readback; retain the current no-replace immutable participant record/journal publication.
-2. Implement restart epoch creation and participant reopening through an allowlisted trusted-root resolver; compare participant UUID, ABI v5 identity and policy digest, then capture ABI v4 mount identity anew for that epoch.
-3. Implement deterministic all-participant lock acquisition and a single global-intent protocol. Persist global intent before participant mutation; require each participant journal to CAS from its exact prior digest.
-4. Roll forward only. Treat exact result state as idempotent success, exact predecessor as eligible for apply, and any other state as conflict/uncertain. Preserve all evidence on missing, replaced or ambiguous participants.
-5. Publish and read back one receipt per participant, then a terminal global receipt covering the exact participant set. Never retire intent/stages before the terminal receipt is durable and verified.
-6. Add fresh-process termination tests at every file-sync, directory-sync, participant publish, participant receipt, global receipt and cleanup boundary. Verify replay idempotence and preservation of uncertain artifacts.
-7. Wire a mandatory startup recovery barrier before the store, HTTP routes, background workers or protected effects become available. Recovery failure must keep the process unavailable.
+1. Add the trusted-root participant resolver and restart-epoch registration path. Reopen only allowlisted roots, compare the exact durable participant ID/ABI v5 identity/policy, then capture ABI v4 mount identity for the current epoch.
+2. Wire the coordinator to the startup recovery barrier before store reads, HTTP routes, workers or protected effects become available.
+3. Prove the deterministic coordinator lock and per-participant transaction-lock ordering under concurrent processes; retain exact predecessor CAS at each participant.
+4. Expand fresh-process SIGKILL coverage across prepared payload publication, global intent, each participant-local transaction phase, applied journal, participant receipts and terminal global receipt. Preserve evidence on missing, replaced or ambiguous participants.
+5. Add evidence-preserving cleanup only after terminal global receipt readback; cleanup is not implemented and must remain disabled.
+
 
 ## Current integration restrictions
 
