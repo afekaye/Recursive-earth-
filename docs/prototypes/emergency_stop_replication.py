@@ -64,6 +64,9 @@ class EmergencyStopReplicationLedger:
             bounded_json_dumps(certificate, max_bytes=64 * 1024)
         except ValueError as exc:
             raise ReplicationEvidenceError("Replication certificate size or validity limit exceeded") from exc
+        unsigned_event = {key: value for key, value in stop_event.items() if key != "event_hash"}
+        if self.digest(unsigned_event) != event_hash:
+            raise ReplicationEvidenceError("Emergency-stop event hash does not match its immutable content")
         existing = self.by_stop_hash.get(event_hash)
         if existing:
             if existing["stop_operation_id"] != operation_id:
@@ -71,6 +74,8 @@ class EmergencyStopReplicationLedger:
             return existing
         if len(self.records) >= self.MAX_RECORDS:
             raise ReplicationEvidenceError("Replication evidence record-count limit exceeded")
+        if self.records and sequence <= self.records[-1]["stop_sequence"]:
+            raise ReplicationEvidenceError("Emergency-stop replication sequence must increase monotonically")
         intent = {"version": self.VERSION, "stop_operation_id": operation_id,
                   "stop_sequence": sequence, "stop_event_hash": event_hash,
                   "replicated_at": replicated_at}
@@ -102,16 +107,22 @@ class EmergencyStopReplicationLedger:
             raise ReplicationEvidenceError("Replication evidence schema or count is invalid")
         ledger = cls(verifier)
         previous_hash = "0" * 64
+        previous_sequence = 0
         fields = {"version", "stop_operation_id", "stop_sequence", "stop_event_hash",
                   "replicated_at", "intent_hash", "certificate", "previous_hash", "record_hash"}
         for index, record in enumerate(data["records"], 1):
             if not isinstance(record, dict) or set(record) != fields:
                 raise ReplicationEvidenceError("Replication receipt schema mismatch")
+            try:
+                bounded_json_dumps(record, max_bytes=128 * 1024)
+                bounded_json_dumps(record["certificate"], max_bytes=64 * 1024)
+            except ValueError as exc:
+                raise ReplicationEvidenceError("Replication receipt or certificate exceeds its byte budget") from exc
             if (isinstance(record["version"], bool) or not isinstance(record["version"], int)
                     or record["version"] != cls.VERSION
                     or isinstance(record["stop_sequence"], bool)
                     or not isinstance(record["stop_sequence"], int)
-                    or record["stop_sequence"] <= 0
+                    or record["stop_sequence"] <= previous_sequence
                     or isinstance(record["replicated_at"], bool)
                     or not isinstance(record["replicated_at"], int)
                     or record["previous_hash"] != previous_hash):
@@ -131,4 +142,5 @@ class EmergencyStopReplicationLedger:
             ledger.records.append(record)
             ledger.by_stop_hash[record["stop_event_hash"]] = record
             previous_hash = record["record_hash"]
+            previous_sequence = record["stop_sequence"]
         return ledger
