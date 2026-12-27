@@ -7,7 +7,7 @@ import type {
 const JOURNAL_NAME = '.re-cross-dir-journal.json';
 const RECEIPT_PREFIX = '.re-cross-dir-receipt-';
 const STAGE_PREFIX = '.re-cross-dir-stage-';
-const TOMBSTONE_PREFIX = '.re-cross-dir-tomb-';
+const TOMBSTONE_PREFIX = '.re-tombstone-';
 const MAX_JOURNAL_BYTES = 128 * 1024;
 // The current native file capability bounds one read call at 16 MiB.
 const MAX_FILE_BYTES = 16 * 1024 * 1024 - 1;
