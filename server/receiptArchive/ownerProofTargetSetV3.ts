@@ -255,7 +255,9 @@ export async function commitOwnerProofTargetSetV3(input: {
   input.keyRegistry.assertCanVerify(input.capability.keyId);
   assertCanonicalOwnerProofTargetSetUnchanged(input.canonical);
   try {
-    input.coordinator.commit(coordinatorEntries);
+    input.coordinator.commit(coordinatorEntries, [
+      input.keyRegistry.transactionPrecondition(input.capability.keyId),
+    ]);
     return 'recorded';
   } catch (error) {
     if ((error as { code?: unknown })?.code !== 'CONFLICT') throw error;
