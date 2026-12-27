@@ -1,0 +1,232 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { NativeCrossDirectoryTransactionCoordinator } from '../server/nativeCrossDirectoryTransactionCoordinator.ts';
+import {
+  loadNativeReceiptDescriptorAddon,
+  openNativeReceiptStoreDirectory,
+} from '../server/receiptArchive/nativeAddonLoader.ts';
+
+const addonPath = process.env.RE_NATIVE_DIRFD_ADDON;
+
+const childProgram = `
+  import { loadNativeReceiptDescriptorAddon, openNativeReceiptStoreDirectory } from './server/receiptArchive/nativeAddonLoader.ts';
+  import { NativeCrossDirectoryTransactionCoordinator } from './server/nativeCrossDirectoryTransactionCoordinator.ts';
+  const addon = loadNativeReceiptDescriptorAddon();
+  const root = openNativeReceiptStoreDirectory(addon, process.env.RE_CROSS_ROOT);
+  try {
+    const primary = root.openChild('primary');
+    const staging = root.openChild('staging');
+    const expected = primary.listEntries().find(entry => entry.name === 'state.json') ?? null;
+    const mode = process.env.RE_CROSS_MODE;
+    const coordinator = new NativeCrossDirectoryTransactionCoordinator(root, phase => {
+      if (process.env.RE_CROSS_CRASH_AT === phase) process.exit(86);
+    });
+    if (mode === 'commit' || mode === 'commit-twice') {
+      coordinator.commit([
+        { stageParticipant: 'staging', targetParticipant: 'primary', targetName: 'state.json',
+          bytes: Buffer.from('new-state-generation'), expectedPredecessor: expected },
+        { stageParticipant: 'staging', targetParticipant: 'backup', targetName: 'manifest.json',
+          bytes: Buffer.from('new-manifest-generation'), expectedPredecessor: null },
+      ]);
+      if (mode === 'commit-twice') {
+        const nextExpected = primary.listEntries().find(entry => entry.name === 'state.json') ?? null;
+        coordinator.commit([{
+          stageParticipant: 'staging', targetParticipant: 'primary', targetName: 'state.json',
+          bytes: Buffer.from('third-state-generation'), expectedPredecessor: nextExpected,
+        }]);
+      }
+    } else if (mode === 'read') {
+      const value = coordinator.withConsistentRead(() => {
+        const participant = root.openChild('primary');
+        try {
+          const file = participant.openRead('state.json');
+          try { return file.read(1024).toString('utf8'); }
+          finally { file.close(); }
+        } finally { participant.close(); }
+      });
+      process.stdout.write(value);
+    } else {
+      try { coordinator.recover(); }
+      catch (error) {
+        process.stderr.write(String(error?.code ?? error) + '\\n');
+        process.exitCode = 23;
+      }
+    }
+    primary.close();
+    staging.close();
+  } finally {
+    root.close();
+  }
+`;
+
+function rootPath(): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-cross-dir-transaction-'));
+  fs.chmodSync(root, 0o700);
+  return root;
+}
+
+function fixture(): string {
+  assert.ok(addonPath, 'native-dirfd workflow must provide RE_NATIVE_DIRFD_ADDON');
+  const rootPathValue = rootPath();
+  const addon = loadNativeReceiptDescriptorAddon();
+  const root = openNativeReceiptStoreDirectory(addon, rootPathValue);
+  try {
+    root.lockExclusive();
+    root.assertLocked();
+    root.mkdir('primary', 0o700);
+    root.mkdir('backup', 0o700);
+    root.mkdir('staging', 0o700);
+    const primary = root.openChild('primary');
+    try {
+      primary.lockExclusive();
+      primary.assertLocked();
+      const file = primary.createExclusive('state.json', 0o600);
+      try {
+        const written = file.write(Buffer.from('old-state-generation'));
+        assert.equal(written, Buffer.byteLength('old-state-generation'));
+        file.sync();
+      } finally { file.close(); }
+      primary.sync();
+      primary.unlock();
+    } finally { primary.close(); }
+    root.sync();
+    root.unlock();
+  } finally { root.close(); }
+  return rootPathValue;
+}
+
+function child(root: string, mode: 'commit' | 'commit-twice' | 'recover' | 'read', crashAt?: string) {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    RE_NATIVE_DIRFD_ADDON: addonPath!,
+    RE_CROSS_ROOT: root,
+    RE_CROSS_MODE: mode,
+  };
+  if (crashAt?.startsWith('native:')) {
+    env.RE_NATIVE_FAILPOINT = crashAt.slice('native:'.length);
+    delete env.RE_CROSS_CRASH_AT;
+  } else {
+    delete env.RE_NATIVE_CRASH_AT;
+    delete env.RE_NATIVE_FAILPOINT;
+    if (crashAt) env.RE_CROSS_CRASH_AT = crashAt;
+    else delete env.RE_CROSS_CRASH_AT;
+  }
+  return spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', childProgram], {
+    cwd: process.cwd(), encoding: 'utf8', timeout: 30_000, env,
+  });
+}
+
+function assertRecovered(root: string) {
+  assert.equal(fs.readFileSync(path.join(root, 'primary', 'state.json'), 'utf8'), 'new-state-generation');
+  assert.equal(fs.readFileSync(path.join(root, 'backup', 'manifest.json'), 'utf8'), 'new-manifest-generation');
+  const tombstones = fs.readdirSync(path.join(root, 'primary')).filter(name => name.startsWith('.re-tombstone-cross-dir-'));
+  assert.equal(tombstones.length, 1, 'old predecessor must be retained, not deleted');
+  assert.equal(fs.readFileSync(path.join(root, 'primary', tombstones[0]), 'utf8'), 'old-state-generation');
+}
+
+test('cross-directory transaction publishes multiple participants and retains replaced predecessor', { skip: !addonPath }, () => {
+  const root = fixture();
+  try {
+    const result = child(root, 'commit');
+    assert.equal(result.status, 0, result.stderr);
+    const recovered = child(root, 'recover');
+    assert.equal(recovered.status, 0, recovered.stderr);
+    const gatedRead = child(root, 'read');
+    assert.equal(gatedRead.status, 0, gatedRead.stderr);
+    assert.equal(gatedRead.stdout, 'new-state-generation');
+    assertRecovered(root);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('successive root generations preserve historical receipts while verifying latest targets', { skip: !addonPath }, () => {
+  const root = fixture();
+  try {
+    const result = child(root, 'commit-twice');
+    assert.equal(result.status, 0, result.stderr);
+    const recovered = child(root, 'recover');
+    assert.equal(recovered.status, 0, recovered.stderr);
+    assert.equal(fs.readFileSync(path.join(root, 'primary', 'state.json'), 'utf8'), 'third-state-generation');
+    assert.equal(fs.readFileSync(path.join(root, 'backup', 'manifest.json'), 'utf8'), 'new-manifest-generation');
+    const tombstones = fs.readdirSync(path.join(root, 'primary')).filter(name => name.startsWith('.re-tombstone-cross-dir-'));
+    assert.equal(tombstones.length, 2);
+    assert.deepEqual(tombstones.map(name => fs.readFileSync(path.join(root, 'primary', name), 'utf8')).sort(),
+      ['new-state-generation', 'old-state-generation']);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+for (const phase of [
+  'after_intent_durable',
+  'after_tombstone_move_returned',
+  'after_target_published_before_participant_sync',
+  'after_receipt_durable_before_journal_unlink',
+  'after_journal_unlinked_before_root_sync',
+]) {
+  test('fresh-process recovery after ' + phase, { skip: !addonPath }, () => {
+    const root = fixture();
+    try {
+      const crashed = child(root, 'commit', phase);
+      assert.equal(crashed.status, 86, crashed.stderr);
+      const recovery = child(root, 'recover');
+      assert.equal(recovery.status, 0, recovery.stderr);
+      assertRecovered(root);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+}
+
+for (const phase of [
+  'file_tombstone_after_rename_before_parent_fsync',
+  'file_tombstone_after_parent_fsync',
+]) {
+  test('native C fresh-process recovery at ' + phase, { skip: !addonPath }, () => {
+    const root = fixture();
+    try {
+      const crashed = child(root, 'commit', 'native:' + phase);
+      assert.equal(crashed.status, 86, crashed.stderr);
+      const recovery = child(root, 'recover');
+      assert.equal(recovery.status, 0, recovery.stderr);
+      assertRecovered(root);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+}
+
+test('stale expected predecessor is rejected before root intent publication', { skip: !addonPath }, () => {
+  const rootPathValue = fixture();
+  const addon = loadNativeReceiptDescriptorAddon();
+  const root = openNativeReceiptStoreDirectory(addon, rootPathValue);
+  const primary = root.openChild('primary');
+  const staging = root.openChild('staging');
+  try {
+    const expected = primary.listEntries().find(item => item.name === 'state.json');
+    assert.ok(expected);
+    fs.writeFileSync(path.join(rootPathValue, 'primary', 'state.json'), 'changed-before-intent');
+    const coordinator = new NativeCrossDirectoryTransactionCoordinator(root);
+    assert.throws(() => coordinator.commit([{
+      stageParticipant: 'staging', targetParticipant: 'primary', targetName: 'state.json',
+      bytes: Buffer.from('new-state-generation'), expectedPredecessor: expected,
+    }]), { code: 'CONFLICT' });
+    assert.equal(fs.readFileSync(path.join(rootPathValue, 'primary', 'state.json'), 'utf8'), 'changed-before-intent');
+    assert.equal(fs.existsSync(path.join(rootPathValue, '.re-cross-dir-journal.json')), false);
+  } finally {
+    primary.close();
+    staging.close();
+    root.close();
+    fs.rmSync(rootPathValue, { recursive: true, force: true });
+  }
+});
+
+test('foreign target replacement after durable intent fails closed and preserves evidence', { skip: !addonPath }, () => {
+  const root = fixture();
+  try {
+    const crashed = child(root, 'commit', 'after_intent_durable');
+    assert.equal(crashed.status, 86, crashed.stderr);
+    fs.writeFileSync(path.join(root, 'primary', 'state.json'), 'foreign-writer-bytes');
+    const recovery = child(root, 'recover');
+    assert.equal(recovery.status, 23, recovery.stderr);
+    assert.equal(fs.readFileSync(path.join(root, 'primary', 'state.json'), 'utf8'), 'foreign-writer-bytes');
+    assert.equal(fs.existsSync(path.join(root, '.re-cross-dir-journal.json')), true);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});

@@ -1028,9 +1028,11 @@ static int pinned_move_to_named_tombstone(re_dir *parent, const char *name,
     rc = (errno == ENOSYS || errno == EPERM || errno == EINVAL) ? ENOTSUP : errno;
   } else {
     if (directory) native_test_failpoint("directory_tombstone_after_rename_before_parent_fsync");
+    else native_test_failpoint("file_tombstone_after_rename_before_parent_fsync");
     int sync_rc;
     do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
     if (directory) native_test_failpoint("directory_tombstone_after_parent_fsync");
+    else native_test_failpoint("file_tombstone_after_parent_fsync");
     struct stat moved;
     if (fstatat(parent_fd, tombstone_name, &moved, AT_SYMLINK_NOFOLLOW) != 0 ||
         !same_inode_type(&pinned, &moved, directory)) {
