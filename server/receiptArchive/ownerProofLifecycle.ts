@@ -537,6 +537,14 @@ export class NativeOwnerProofLedger {
       return 'already_recorded';
     }
 
+    // A target that already equals the requested result but has no matching
+    // atomic receipt is ambiguous: it may predate this proof or belong to an
+    // unrelated writer. Never manufacture a receipt around an observed value.
+    const currentTarget = this.readRecord(effect.targetName);
+    if (currentTarget && sha256(currentTarget) === resultDigest) {
+      throw new Error('owner_proof_effect_receipt_pending_unknown');
+    }
+
     try {
       coordinator.commit([
         {

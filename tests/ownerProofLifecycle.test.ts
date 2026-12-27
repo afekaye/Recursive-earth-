@@ -257,6 +257,37 @@ test('local protected effect and Owner receipt commit under one journal with com
   }
 });
 
+test('an already-present desired target without its atomic receipt remains pending unknown', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-preexisting-target-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const ledger = new NativeOwnerProofLedger(directory, signer, Date.now, coordinator);
+    const desired = Buffer.from('already-present-target');
+    fs.writeFileSync(path.join(root, 'protected-state.json'), desired);
+    const auth = authorization({
+      authorizationId: 'authz-preexisting-target',
+      nonce: 'nonce-preexisting-target',
+      targetIdentity: 'protected-state.json',
+      expectedPredecessorSha256: null,
+      expiresAtMs: Date.now() + 30_000,
+    });
+    const proof = await ledger.reserveAndIssue(auth, 8);
+    assert.equal(await ledger.consume(proof, auth), 'consumed');
+    assert.throws(() => ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
+      effectId: 'effect-preexisting-target',
+      targetName: 'protected-state.json',
+      expectedCurrentSha256: null,
+      bytes: desired,
+    }), /owner_proof_effect_receipt_pending_unknown/);
+    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
+  } finally {
+    try { directory.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('fresh-process recovery completes a local protected effect and its receipt together', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-effect-crash-'));
   const addon = loadNativeReceiptDescriptorAddon();
