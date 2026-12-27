@@ -618,7 +618,7 @@ export class NativeOwnerProofLedger {
     }
   }
 
-  status(authorizationId: string): OwnerProofStatus {
+  async status(authorizationId: string): Promise<OwnerProofStatus> {
     const prefix = this.artifactPrefix(authorizationId);
     try {
       // Do not interpret a receipt while this coordinator has an unresolved
@@ -633,43 +633,91 @@ export class NativeOwnerProofLedger {
           !SAFE_SHA256.test(reserved.payloadSha256 || '') ||
           sha256(encode(reserved.payload)) !== reserved.payloadSha256 ||
           reserved.payload.authorizationId !== authorizationId) return { state: 'corrupt' };
+      const canonical = canonicalPayload({
+        ok: true,
+        ...reserved.payload,
+      } as OwnerSessionAuthorization, reserved.payload.policyVersion);
+      if (!encode(canonical).equals(encode(reserved.payload))) return { state: 'corrupt' };
+
       const nonceBytes = this.readRecord(`.owner-proof-nonce-${sha256(reserved.payload.nonce)}.reserved`);
       if (!nonceBytes) return { state: 'corrupt' };
       const nonce = JSON.parse(nonceBytes.toString('utf8')) as {
-        authorizationId?: string; payloadSha256?: string;
+        formatVersion?: number;
+        authorizationId?: string;
+        payloadSha256?: string;
+        reservedAtMs?: number;
+        reservationId?: string;
       };
-      if (nonce.authorizationId !== authorizationId || nonce.payloadSha256 !== reserved.payloadSha256) {
+      if (nonce.formatVersion !== 1 || nonce.authorizationId !== authorizationId ||
+          nonce.payloadSha256 !== reserved.payloadSha256 || !Number.isSafeInteger(nonce.reservedAtMs) ||
+          (nonce.reservationId !== undefined && !/^[0-9a-f-]{36}$/.test(nonce.reservationId))) {
         return { state: 'corrupt' };
       }
+
       const consumedBytes = this.readRecord(`${prefix}.consumed`);
       const issuedBytes = this.readRecord(`${prefix}.issued`);
       // A consume marker without its signed issue record is an impossible chain.
       if (!issuedBytes) return consumedBytes ? { state: 'corrupt' } : { state: 'reserved' };
       const issued = JSON.parse(issuedBytes.toString('utf8')) as {
-        payload?: OwnerProofPayload; payloadSha256?: string; keyId?: string; signatureBase64?: string;
+        payload?: OwnerProofPayload;
+        payloadSha256?: string;
+        keyId?: string;
+        signatureBase64?: string;
+        issuedAtMs?: number;
+        issueId?: string;
       };
       if (!issued.payload || issued.payloadSha256 !== reserved.payloadSha256 ||
           !SAFE_KEY_ID.test(issued.keyId || '') || typeof issued.signatureBase64 !== 'string' ||
+          !Number.isSafeInteger(issued.issuedAtMs) ||
+          issued.issuedAtMs! < reserved.payload.issuedAtMs ||
+          issued.issuedAtMs! > reserved.payload.expiresAtMs ||
+          (issued.issueId !== undefined && !/^[0-9a-f-]{36}$/.test(issued.issueId)) ||
           !encode(issued.payload).equals(encode(reserved.payload))) return { state: 'corrupt' };
-      if (!consumedBytes) return { state: 'issued' };
-      const consumed = JSON.parse(consumedBytes.toString('utf8')) as {
-        payloadSha256?: string; consumedAtMs?: number;
-      };
-      if (consumed.payloadSha256 !== reserved.payloadSha256 || !Number.isSafeInteger(consumed.consumedAtMs)) {
+      const signature = Buffer.from(issued.signatureBase64, 'base64');
+      if (signature.length === 0 || signature.length > 4096 ||
+          signature.toString('base64') !== issued.signatureBase64 ||
+          !(await this.signer.verify(encode(reserved.payload), signature, issued.keyId!))) {
         return { state: 'corrupt' };
       }
+      if (!consumedBytes) return { state: 'issued' };
+
+      const consumed = JSON.parse(consumedBytes.toString('utf8')) as {
+        payloadSha256?: string;
+        consumedAtMs?: number;
+        consumeId?: string;
+      };
+      if (consumed.payloadSha256 !== reserved.payloadSha256 ||
+          !Number.isSafeInteger(consumed.consumedAtMs) ||
+          consumed.consumedAtMs! < issued.issuedAtMs! ||
+          consumed.consumedAtMs! > reserved.payload.expiresAtMs ||
+          (consumed.consumeId !== undefined && !/^[0-9a-f-]{36}$/.test(consumed.consumeId))) {
+        return { state: 'corrupt' };
+      }
+
       const receiptBytes = this.readRecord(`${prefix}.receipt`);
       if (!receiptBytes) return { state: 'pending_unknown' };
       const receipt = JSON.parse(receiptBytes.toString('utf8')) as {
-        authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt; atomicCommit?: boolean;
+        authorizationId?: string;
+        payloadSha256?: string;
+        receipt?: OwnerProofEffectReceipt;
+        atomicCommit?: boolean;
       };
-      if (receipt.authorizationId !== authorizationId || receipt.payloadSha256 !== reserved.payloadSha256 ||
-          !receipt.receipt || !SAFE_SHA256.test(receipt.receipt.resultDigest) ||
-          receipt.receipt.targetIdentity !== reserved.payload.targetIdentity ||
-          receipt.receipt.expectedPredecessorSha256 !== reserved.payload.expectedPredecessorSha256) return { state: 'corrupt' };
+      const effectReceipt = receipt.receipt;
+      if (receipt.authorizationId !== authorizationId ||
+          receipt.payloadSha256 !== reserved.payloadSha256 ||
+          typeof receipt.atomicCommit !== 'boolean' ||
+          !effectReceipt || !SAFE_TARGET_ID.test(effectReceipt.effectId) ||
+          !SAFE_SHA256.test(effectReceipt.resultDigest) ||
+          effectReceipt.targetIdentity !== reserved.payload.targetIdentity ||
+          effectReceipt.expectedPredecessorSha256 !== reserved.payload.expectedPredecessorSha256 ||
+          !Number.isSafeInteger(effectReceipt.completedAtMs) ||
+          effectReceipt.completedAtMs < consumed.consumedAtMs! ||
+          (effectReceipt.outcome !== 'committed' && effectReceipt.outcome !== 'replayed')) {
+        return { state: 'corrupt' };
+      }
       // A separately appended receipt does not prove that the protected effect
       // and receipt committed atomically under the store coordinator.
-      return receipt.atomicCommit === true ? { state: 'completed' } : { state: 'pending_unknown' };
+      return receipt.atomicCommit ? { state: 'completed' } : { state: 'pending_unknown' };
     } catch {
       return { state: 'corrupt' };
     }
