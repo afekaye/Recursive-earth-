@@ -19,6 +19,12 @@ function resultSetSha256(journal: { operations: readonly unknown[] }): string {
   return sha256(JSON.stringify(journal.operations));
 }
 
+export type NativeGlobalTransactionPhase =
+  | 'after_global_intent_durable'
+  | 'after_participant_applied_journal_published'
+  | 'after_participant_receipt_published'
+  | 'after_terminal_global_receipt_published';
+
 /**
  * Roll-forward-only coordinator. Global intent is durably published before
  * the first participant journal is changed. Every participant is locked in
@@ -32,6 +38,7 @@ export class NativeGlobalTransactionCoordinator {
     private readonly globalStore: NativeParticipantJournalStore,
     participants: ReadonlyMap<string, NativeParticipantJournalStore>,
     private readonly policyDigestByParticipant: ReadonlyMap<string, string>,
+    private readonly onPhase?: (phase: NativeGlobalTransactionPhase, participantId?: string) => void,
   ) {
     this.participants = new Map(participants);
   }
@@ -43,6 +50,7 @@ export class NativeGlobalTransactionCoordinator {
       // coordinator lock before admitting another global transaction.
       this.recoverAll();
       const sealed = this.globalStore.writeGlobalIntent(body);
+      this.onPhase?.('after_global_intent_durable');
       return this.rollForward(validateGlobalIntent(sealed));
     });
   }
@@ -118,6 +126,7 @@ export class NativeGlobalTransactionCoordinator {
             throw new Error('global_transaction_applied_journal_digest_mismatch');
           }
           committed = store.appendJournal(committed, applied);
+          this.onPhase?.('after_participant_applied_journal_published', expected.participant_id);
         }
 
         committed = store.readLatestJournal(expected.participant_id);
@@ -148,6 +157,7 @@ export class NativeGlobalTransactionCoordinator {
           });
           participantReceipts.push(store.writeParticipantReceipt(receipt));
         }
+        this.onPhase?.('after_participant_receipt_published', expected.participant_id);
       }
 
       const receiptBody = {
@@ -164,6 +174,7 @@ export class NativeGlobalTransactionCoordinator {
       const globalReceipt = existingGlobal
         ? validateGlobalReceipt(existingGlobal)
         : this.globalStore.writeGlobalReceipt(receiptBody);
+      if (!existingGlobal) this.onPhase?.('after_terminal_global_receipt_published');
       assertGlobalReceiptCompletesIntent(intent, participantReceipts, globalReceipt);
       return globalReceipt;
     });
