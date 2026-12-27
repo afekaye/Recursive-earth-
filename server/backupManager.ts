@@ -2611,7 +2611,28 @@ export function archiveOverflowAuditEntries(
       onPhase?.('after_chunk_published_before_index');
     }
 
-    // Mandatory descriptor/path read-back verification before active logs are truncated
+    const newChunkMeta: AuditArchiveChunkMeta = {
+      chunk_id: chunkId,
+      filename,
+      created_at: now,
+      entry_count: validatedBatch.length,
+      sha256: expectedChunkSha,
+      oldest_created_at: sortedTimestamps[0] || now,
+      newest_created_at: sortedTimestamps[sortedTimestamps.length - 1] || now,
+    };
+    const totalArchived = chunks.reduce((sum, c) => sum + Number(c.entry_count || 0), 0) + dedupedBatch.length;
+    const nextIndex: AuditArchiveIndex = {
+      format: AUDIT_ARCHIVE_FORMAT,
+      updated_at: now,
+      total_archived_entries: totalArchived,
+      chunks: [...chunks, newChunkMeta],
+    };
+    const indexJson = JSON.stringify(nextIndex, null, 2);
+    const expectedIndexSha = sha256Hex(indexJson);
+    if (!nativeDirectory) atomicWriteFile(indexPath, indexJson);
+
+    // Read the immutable chunk and its committed index together. Native reads
+    // use the shared snapshot fence; legacy mode reads only after index publish.
     const readPublishedPair = () => ({
       chunkBytes: nativeDirectory
         ? readNativeBackupFile(nativeDirectory, filename, MAX_BACKUP_PLAINTEXT_BYTES)
@@ -2624,34 +2645,13 @@ export function archiveOverflowAuditEntries(
       ? nativeTransactions.runWithConsistentReadSnapshot(readPublishedPair)
       : readPublishedPair();
     const diskChunkBytes = publishedPair.chunkBytes;
-    const diskChunkSha = sha256Hex(diskChunkBytes);
-    if (diskChunkSha !== expectedChunkSha) {
+    if (sha256Hex(diskChunkBytes) !== expectedChunkSha) {
       throw new Error('Audit archive chunk SHA-256 verification failed after write.');
     }
-    const newChunkMeta: AuditArchiveChunkMeta = {
-      chunk_id: chunkId,
-      filename,
-      created_at: now,
-      entry_count: validatedBatch.length,
-      sha256: expectedChunkSha,
-      oldest_created_at: sortedTimestamps[0] || now,
-      newest_created_at: sortedTimestamps[sortedTimestamps.length - 1] || now,
-    };
     const readBackEntries = parseAuditArchiveChunkBytes(diskChunkBytes, newChunkMeta);
     if (readBackEntries.length !== validatedBatch.length) {
       throw new Error('Audit archive chunk read-back entry count mismatch.');
     }
-
-    const totalArchived = chunks.reduce((sum, c) => sum + Number(c.entry_count || 0), 0) + dedupedBatch.length;
-    const nextIndex: AuditArchiveIndex = {
-      format: AUDIT_ARCHIVE_FORMAT,
-      updated_at: now,
-      total_archived_entries: totalArchived,
-      chunks: [...chunks, newChunkMeta],
-    };
-    const indexJson = JSON.stringify(nextIndex, null, 2);
-    const expectedIndexSha = sha256Hex(indexJson);
-    if (!nativeDirectory) atomicWriteFile(indexPath, indexJson);
     const indexReadback = publishedPair.indexBytes;
     if (nativeDirectory) {
       const readbackIndex = parseAuditArchiveIndexValue(JSON.parse(indexReadback.toString('utf8')) as unknown);
