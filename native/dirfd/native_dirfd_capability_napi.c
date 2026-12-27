@@ -574,6 +574,28 @@ static napi_value dir_rmdir_pinned_tombstone(napi_env env, napi_callback_info in
   return pinned_remove_outcome_value(env, outcome);
 }
 
+static napi_value dir_get_mount_identity_v4(napi_env env, napi_callback_info info) {
+  napi_value self;
+  napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_dir *dir = NULL;
+  napi_unwrap(env, self, (void **)&dir);
+  re_mount_identity_v4 identity;
+  int rc = dir ? re_dir_get_mount_identity_v4(dir, &identity) : EINVAL;
+  if (rc) return throw_errno(env, rc, "STATX_MNT_ID_UNIQUE participant identity");
+  napi_value result, value;
+  if (napi_create_object(env, &result) != napi_ok ||
+      napi_create_uint32(env, identity.identity_abi_version, &value) != napi_ok ||
+      napi_set_named_property(env, result, "identityAbiVersion", value) != napi_ok ||
+      napi_create_bigint_uint64(env, identity.mnt_id_unique, &value) != napi_ok ||
+      napi_set_named_property(env, result, "mntIdUnique", value) != napi_ok ||
+      napi_get_boolean(env, (identity.flags & RE_MOUNT_ID_UNIQUE_VALID) != 0, &value) != napi_ok ||
+      napi_set_named_property(env, result, "mntIdUniqueValid", value) != napi_ok) {
+    napi_throw_error(env, "NATIVE_RESULT_FAILED", "Unable to serialize v4 mount identity.");
+    return NULL;
+  }
+  return result;
+}
+
 static napi_value dir_assert_private(napi_env env, napi_callback_info info) {
   napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
   re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
@@ -1040,6 +1062,7 @@ static napi_value init(napi_env env, napi_value exports) {
   if (!state) { napi_throw_error(env, "ENOMEM", "Unable to allocate addon state."); return NULL; }
   napi_property_descriptor dir_methods[] = {
     {"assertPrivate", 0, dir_assert_private, 0, 0, 0, napi_default, 0},
+    {"getMountIdentity", 0, dir_get_mount_identity_v4, 0, 0, 0, napi_default, 0},
     {"lockExclusive", 0, dir_lock_exclusive, 0, 0, 0, napi_default, 0},
     {"assertLocked", 0, dir_assert_locked, 0, 0, 0, napi_default, 0},
     {"unlock", 0, dir_unlock, 0, 0, 0, napi_default, 0},
