@@ -133,7 +133,7 @@ export class NativeParticipantJournalStore {
     }
   }
 
-  registerParticipant(record: ParticipantRecord): ParticipantRecord {
+  registerParticipant(record: ParticipantRecord, actualPolicySha256: string): ParticipantRecord {
     return this.withParticipantLock(() => {
       const checked = validateParticipantRecord(record);
       const identity = requireNativeDirectoryIdentityV5(this.participantDirectory);
@@ -143,17 +143,24 @@ export class NativeParticipantJournalStore {
         mode: identity.mode,
         uid: identity.uid,
         gid: identity.gid,
-      }, checked.policy_sha256);
+      }, actualPolicySha256);
       const bytes = encode(checked);
       const readback = this.publishImmutable(this.participantDirectory, 're-participant-v1.json', bytes);
       return decode(readback, validateParticipantRecord);
     });
   }
 
-  readParticipant(): ParticipantRecord | null {
+  readParticipant(actualPolicySha256: string): ParticipantRecord | null {
     return this.withParticipantLock(() => {
       const bytes = readOptional(this.participantDirectory, 're-participant-v1.json');
-      return bytes ? decode(bytes, validateParticipantRecord) : null;
+      if (!bytes) return null;
+      const record = decode(bytes, validateParticipantRecord);
+      const identity = requireNativeDirectoryIdentityV5(this.participantDirectory);
+      assertDurableParticipantIdentityMatches(record, {
+        dev64: identity.dev64.toString(), ino64: identity.ino64.toString(),
+        mode: identity.mode, uid: identity.uid, gid: identity.gid,
+      }, actualPolicySha256);
+      return record;
     });
   }
 
@@ -187,13 +194,16 @@ export class NativeParticipantJournalStore {
     const record = decode(recordBytes, validateParticipantRecord);
     if (record.participant_id !== participantId) throw new Error('native_participant_identity_mismatch');
     const names = this.participantDirectory.list().filter(name => /^re-journal-[0-9]{12}-[a-f0-9]{64}\.json$/.test(name)).sort();
-    if (names.length === 0) return null;
-    const last = names[names.length - 1];
-    const bytes = readOptional(this.participantDirectory, last);
-    if (!bytes) throw new Error('native_participant_journal_disappeared');
-    const journal = decode(bytes, validateParticipantJournal);
-    if (journal.participant_id !== participantId) throw new Error('native_participant_journal_owner_mismatch');
-    return journal;
+    let previous: ParticipantJournal | null = null;
+    for (const name of names) {
+      const bytes = readOptional(this.participantDirectory, name);
+      if (!bytes) throw new Error('native_participant_journal_disappeared');
+      const journal = decode(bytes, validateParticipantJournal);
+      if (journal.participant_id !== participantId) throw new Error('native_participant_journal_owner_mismatch');
+      assertParticipantJournalExtends(previous, journal);
+      previous = journal;
+    }
+    return previous;
   }
 
   readLatestJournal(participantId: string): ParticipantJournal | null {
