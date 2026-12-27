@@ -12,6 +12,7 @@ import { assertCanonicalOwnerProofTargetSetUnchanged, canonicalizeOwnerProofTarg
 import { commitOwnerProofTargetSetV3, issueOwnerProofTargetSetCapabilityV3 } from '../server/receiptArchive/ownerProofTargetSetV3.ts';
 import { NativeOwnerProofKeyRegistry } from '../server/receiptArchive/ownerProofKeyRegistry.ts';
 import { NativeOwnerProofTargetSetV3Ledger } from '../server/receiptArchive/ownerProofTargetSetV3Ledger.ts';
+import { SecretBackedOwnerProofSigner, type OwnerProofSecretProvider } from '../server/receiptArchive/ownerProofSecretSigner.ts';
 import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
 import type { OwnerSessionAuthorization } from '../server/receiptArchive/ownerSessionAdapter.ts';
 
@@ -1108,4 +1109,34 @@ test('v3 protected target and atomic receipt recover across every coordinator cr
       fs.rmSync(root, { recursive: true, force: true });
     }
   }
+});
+
+
+test('secret-backed OwnerProofSigner pins the active key, rejects implicit rotation and retains old verification keys', async () => {
+  const first = generateKeyPairSync('ed25519');
+  const second = generateKeyPairSync('ed25519');
+  const privatePem = (pair: typeof first) => pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  const publicPem = (pair: typeof first) => pair.publicKey.export({ type: 'spki', format: 'pem' }).toString();
+  let active = 'owner-key-1';
+  const privateKeys: Record<string, string> = { 'owner-key-1': privatePem(first), 'owner-key-2': privatePem(second) };
+  const publicKeys: Record<string, string> = { 'owner-key-1': publicPem(first), 'owner-key-2': publicPem(second) };
+  const provider: OwnerProofSecretProvider = {
+    getActiveKeyId: async () => active,
+    getPrivateKeyPem: async (id) => privateKeys[id] ?? null,
+    getPublicKeyPem: async (id) => publicKeys[id] ?? null,
+  };
+  const signer1 = await SecretBackedOwnerProofSigner.loadActive(provider);
+  const payload = Buffer.from('secret-backed-owner-proof');
+  const signature1 = await signer1.sign(payload);
+  assert.equal(await signer1.verify(payload, signature1, 'owner-key-1'), true);
+
+  active = 'owner-key-2';
+  await assert.rejects(signer1.sign(payload), /owner_proof_active_key_rotated/);
+  assert.equal(await signer1.verify(payload, signature1, 'owner-key-1'), true,
+    'retired-key verification remains possible while its public key is retained');
+
+  const signer2 = await SecretBackedOwnerProofSigner.loadActive(provider);
+  const signature2 = await signer2.sign(payload);
+  assert.equal(await signer2.verify(payload, signature2, 'owner-key-2'), true);
+  assert.equal(await signer2.verify(payload, signature1, 'owner-key-1'), true);
 });
