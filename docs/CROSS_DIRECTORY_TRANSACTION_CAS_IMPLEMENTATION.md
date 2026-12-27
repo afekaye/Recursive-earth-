@@ -12,7 +12,7 @@ This isolated branch adds a TypeScript root-journal coordinator using the existi
 - The root journal records all participants and operations, exact target component names, stage/tombstone names, content digest/length, and expected predecessor identity plus digest.
 - Cross-participant publication uses the existing Node-API `publishFileBetween` binding to the C descriptor-relative `re_dir_publish_file_between` primitive with no-replace semantics.
 - Replace-if-expected first verifies exact v3 file identity and content digest, pins the predecessor, and moves it to a retained tombstone. The new stage is then published create-only. Tombstones are retained; this coordinator does not garbage-collect or delete old recovery points.
-- A root completion receipt binds the journal digest and all participant operations. The receipt is synced before root-journal unlink.
+- A monotonic root generation is embedded in each journal and completion receipt. Receipts are retained in sequence; historical receipts validate predecessor tombstones, while only the latest receipt for each target validates the current target bytes. This permits successive commits to update the same participant without treating valid older receipts as stale corruption.\n- A root completion receipt binds the journal digest and all participant operations. The receipt is synced before root-journal unlink.
 - `recover()` and `withConsistentRead()` take the same root lock, complete recovery, and validate retained receipts before readers can proceed.
 
 ## Crash boundaries exercised
