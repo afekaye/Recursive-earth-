@@ -103,6 +103,10 @@ This inventory is a classification starting point, not a claim that every one of
 2. is strictly in-memory and cannot read or mutate governed on-disk participants; or
 3. is an external/network operation executed outside the root gate after durable local intent/receipt rules.
 
+## 2A. Exhaustive store symbol index
+
+The public RecursiveEarthStore method-symbol index and path-based filesystem call-site list are recorded in [ROOT_GATE_STORE_METHOD_INDEX.md](ROOT_GATE_STORE_METHOD_INDEX.md). It is tied to the exact store.ts blob SHA above and includes all public class method declarations found by the source scan. The symbol index does not by itself classify every method's runtime behavior; each method must still be verified against its body and call graph before migration.
+
 ## 3. Required root-gate API and lock protocol
 
 The current NativeCrossDirectoryTransactionCoordinator.withConsistentRead() and commit() APIs are not a complete integration by themselves. The next implementation seam should be an explicit transaction context:
