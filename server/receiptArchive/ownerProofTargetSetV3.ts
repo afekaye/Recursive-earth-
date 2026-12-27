@@ -1,4 +1,4 @@
-import { createHash, sign as cryptoSign, verify as cryptoVerify } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { NativeStoreTransactionCoordinator, NativeStoreTransactionEntry } from '../nativeStoreTransactionCoordinator.ts';
 import type { OwnerSessionAuthorization } from './ownerSessionAdapter.ts';
 import type { OwnerProofSigner } from './ownerProofLifecycle.ts';
@@ -149,13 +149,13 @@ export async function verifyOwnerProofTargetSetCapabilityV3(
   keyRegistry: NativeOwnerProofKeyRegistry,
   now: () => number = Date.now,
 ): Promise<void> {
-  keyRegistry.assertCanVerify(capability.keyId);
-  assertCanonicalOwnerProofTargetSetUnchanged(canonical);
   if (!capability || !capability.payload || !SAFE_ID.test(capability.keyId) ||
       !SAFE_SHA256.test(capability.payloadSha256) ||
       typeof capability.signatureBase64 !== 'string') {
     throw new Error('owner_proof_v3_capability_invalid');
   }
+  keyRegistry.assertCanVerify(capability.keyId);
+  assertCanonicalOwnerProofTargetSetUnchanged(canonical);
   assertPayloadMatches(capability.payload, authorization, canonical);
   const payloadBytes = encode(capability.payload);
   if (sha256(payloadBytes) !== capability.payloadSha256 ||
@@ -168,6 +168,7 @@ export async function verifyOwnerProofTargetSetCapabilityV3(
       !(await signer.verify(payloadBytes, signature, capability.keyId))) {
     throw new Error('owner_proof_v3_signature_verification_failed');
   }
+  keyRegistry.assertCanVerify(capability.keyId);
   assertCanonicalOwnerProofTargetSetUnchanged(canonical);
 }
 
@@ -251,6 +252,7 @@ export async function commitOwnerProofTargetSetV3(input: {
     bytes: receiptBytes,
     expectedCurrentSha256: null,
   });
+  input.keyRegistry.assertCanVerify(input.capability.keyId);
   assertCanonicalOwnerProofTargetSetUnchanged(input.canonical);
   try {
     input.coordinator.commit(coordinatorEntries);
