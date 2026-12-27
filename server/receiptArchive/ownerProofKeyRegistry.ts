@@ -122,7 +122,7 @@ export class NativeOwnerProofKeyRegistry {
         (record.state !== 'active' && record.state !== 'retired' && record.state !== 'revoked') ||
         !Number.isSafeInteger(record.generation) || (record.generation as number) < 1 ||
         !Number.isSafeInteger(record.changedAtMs) ||
-        !(record.previousRecordSha256 === null || SHA256.test(record.previousRecordSha256))) {
+        !(record.previousRecordSha256 === null || (typeof record.previousRecordSha256 === 'string' && SHA256.test(record.previousRecordSha256)))) {
       throw new Error('owner_proof_key_state_corrupt');
     }
     return Object.freeze(record as OwnerProofKeyStateRecord);
