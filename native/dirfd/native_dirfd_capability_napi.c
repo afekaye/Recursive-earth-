@@ -596,6 +596,37 @@ static napi_value dir_get_mount_identity_v4(napi_env env, napi_callback_info inf
   return result;
 }
 
+
+static napi_value dir_get_directory_identity_v5(napi_env env, napi_callback_info info) {
+  napi_value self;
+  napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
+  re_dir *dir = NULL;
+  napi_unwrap(env, self, (void **)&dir);
+  re_directory_identity_v5 identity;
+  int rc = dir ? re_dir_get_directory_identity_v5(dir, &identity) : EINVAL;
+  if (rc) return throw_errno(env, rc, "descriptor-bound participant directory identity v5");
+  napi_value result, value;
+  if (napi_create_object(env, &result) != napi_ok ||
+      napi_create_uint32(env, identity.identity_abi_version, &value) != napi_ok ||
+      napi_set_named_property(env, result, "identityAbiVersion", value) != napi_ok ||
+      napi_create_bigint_uint64(env, identity.dev, &value) != napi_ok ||
+      napi_set_named_property(env, result, "dev64", value) != napi_ok ||
+      napi_create_bigint_uint64(env, identity.ino, &value) != napi_ok ||
+      napi_set_named_property(env, result, "ino64", value) != napi_ok ||
+      napi_create_uint32(env, identity.mode, &value) != napi_ok ||
+      napi_set_named_property(env, result, "mode", value) != napi_ok ||
+      napi_create_uint32(env, identity.uid, &value) != napi_ok ||
+      napi_set_named_property(env, result, "uid", value) != napi_ok ||
+      napi_create_uint32(env, identity.gid, &value) != napi_ok ||
+      napi_set_named_property(env, result, "gid", value) != napi_ok ||
+      napi_get_boolean(env, (identity.flags & RE_DIRECTORY_IDENTITY_VALID) != 0, &value) != napi_ok ||
+      napi_set_named_property(env, result, "identityValid", value) != napi_ok) {
+    napi_throw_error(env, "NATIVE_RESULT_FAILED", "Unable to serialize v5 participant directory identity.");
+    return NULL;
+  }
+  return result;
+}
+
 static napi_value dir_assert_private(napi_env env, napi_callback_info info) {
   napi_value self; napi_get_cb_info(env, info, NULL, NULL, &self, NULL);
   re_dir *dir = NULL; napi_unwrap(env, self, (void **)&dir);
@@ -1063,6 +1094,7 @@ static napi_value init(napi_env env, napi_value exports) {
   napi_property_descriptor dir_methods[] = {
     {"assertPrivate", 0, dir_assert_private, 0, 0, 0, napi_default, 0},
     {"getMountIdentity", 0, dir_get_mount_identity_v4, 0, 0, 0, napi_default, 0},
+    {"getDirectoryIdentity", 0, dir_get_directory_identity_v5, 0, 0, 0, napi_default, 0},
     {"lockExclusive", 0, dir_lock_exclusive, 0, 0, 0, napi_default, 0},
     {"assertLocked", 0, dir_assert_locked, 0, 0, 0, napi_default, 0},
     {"unlock", 0, dir_unlock, 0, 0, 0, napi_default, 0},

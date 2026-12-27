@@ -154,6 +154,16 @@ try {
     'ordinary child directories on the same mount share the same unique mount ID');
   nestedMountDirectory.close();
 
+  const directoryIdentity = dir.getDirectoryIdentity();
+  assert.equal(directoryIdentity.identityAbiVersion, 5, 'descriptor-bound directory identity ABI v5 is emitted');
+  assert.equal(directoryIdentity.identityValid, true, 'directory identity validity is explicit');
+  assert.equal(typeof directoryIdentity.dev64, 'bigint', '64-bit device identity crosses Node-API as BigInt');
+  assert.equal(typeof directoryIdentity.ino64, 'bigint', '64-bit inode identity crosses Node-API as BigInt');
+  assert.equal((directoryIdentity.mode & 0o170000), 0o040000, 'identity is for a directory descriptor');
+  assert.deepEqual(dir.getDirectoryIdentity(), directoryIdentity,
+    'repeated fstat identity reads remain stable on the same retained descriptor');
+
+
 
   // Archive-only component API accepts valid Unicode while the original receipt
   // capability retains its unchanged ASCII allowlist.
@@ -273,6 +283,9 @@ try {
 
   fs.renameSync(archive, displaced);
   fs.symlinkSync(attacker, archive);
+  assert.deepEqual(dir.getDirectoryIdentity(), directoryIdentity,
+    'retained directory identity remains bound to the opened descriptor after pathname substitution');
+
   const after = dir.createExclusive('after-substitution.tmp');
   after.close();
   dir.unlink('after-substitution.tmp');
