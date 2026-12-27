@@ -33,7 +33,7 @@ It also injects a foreign target replacement after durable intent and requires r
 ## Important remaining gates
 
 - The existing native pinned-move primitive performs an identity check followed by descriptor-relative rename and validates the moved tombstone afterward. A hostile replacement in the narrow check-to-rename interval can be displaced into the tombstone before the mismatch is detected. The coordinator preserves it and refuses publication, but this is not yet a kernel-atomic compare-and-swap of the directory entry. A stronger native CAS primitive and deterministic syscall-race test are still required before claiming strict no-displacement semantics.
-- The current TypeScript metadata surface exposes device/inode and timestamps but not a mount-unique identity field. Participant mount identity therefore remains an explicit native ABI qualification gap.
+- Stage and target participants are required to share the same device before a cross-directory rename is attempted. The current TypeScript metadata surface exposes device/inode and timestamps but not a mount-unique identity field; bind mounts with the same device may still be distinct mount points, in which case the native rename fails closed with `EXDEV`. Participant mount identity therefore remains an explicit native ABI qualification gap.
 - All readers and single-directory writers must actually route through the root gate. This PR exposes `withConsistentRead`; it does not yet migrate every production store/backup/audit/Owner-proof reader and writer.
 - Native C/Node-API methods are existing primitives; this PR adds no new native syscall ABI. The new tests qualify their composition, not a new C implementation.
 - No independent Agent 2 review is included. CI success is not acceptance.
