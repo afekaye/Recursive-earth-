@@ -685,20 +685,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
     }
   }
 
-  private recoverLocked(): void {
-    const raw = readFile(this.root, JOURNAL_NAME, MAX_JOURNAL_BYTES);
-    if (raw) {
-      const journal = validateJournal(decodeCanonical(raw));
-      this.openJournalParticipants(journal);
-      this.applyJournal(journal);
-      this.writeReceipt(journal);
-      this.removeJournal();
-      this.onPhase?.('after_journal_unlinked_before_root_sync');
-      this.root.sync();
-      this.currentGeneration = journal.generation;
-      this.onPhase?.('after_root_sync');
-    }
-
+  private validateReceiptSet(skipTargetKeys = new Set<string>()): void {
     const receiptEntries = this.root.listEntries().filter(item => item.name.startsWith(RECEIPT_PREFIX));
     if (receiptEntries.length > MAX_RECEIPTS) {
       throw new NativeCrossDirectoryTransactionError('Completion receipt count exceeds the recovery limit', 'LIMIT');
@@ -730,10 +717,13 @@ export class NativeCrossDirectoryTransactionCoordinator {
     this.currentGeneration = receipts.length;
 
     const latestByReceipt = new Map<string, { receipt: Receipt; operations: OperationRecord[] }>();
-    for (const { receipt, operation } of latestByTarget.values()) {
-      const group = latestByReceipt.get(receipt.transaction_id) ?? { receipt, operations: [] };
-      group.operations.push(operation);
-      latestByReceipt.set(receipt.transaction_id, group);
+    for (const [targetKey, value] of latestByTarget.entries()) {
+      if (skipTargetKeys.has(targetKey)) continue;
+      const group = latestByReceipt.get(value.receipt.transaction_id) ?? {
+        receipt: value.receipt, operations: [],
+      };
+      group.operations.push(value.operation);
+      latestByReceipt.set(value.receipt.transaction_id, group);
     }
     for (const { receipt, operations } of latestByReceipt.values()) {
       this.openJournalParticipants(receipt);
@@ -746,6 +736,30 @@ export class NativeCrossDirectoryTransactionCoordinator {
       }
       this.closeParticipants();
     }
+  }
+
+  private recoverLocked(): void {
+    const raw = readFile(this.root, JOURNAL_NAME, MAX_JOURNAL_BYTES);
+    if (raw) {
+      const journal = validateJournal(decodeCanonical(raw));
+      const skipTargets = new Set(journal.operations.map(operation =>
+        operation.target_participant + '/' + operation.target_name));
+      this.validateReceiptSet(skipTargets);
+      const existingReceipt = entry(this.root, RECEIPT_PREFIX + journal.transaction_id + '.json');
+      const expectedGeneration = existingReceipt ? this.currentGeneration : this.currentGeneration + 1;
+      if (journal.generation !== expectedGeneration) {
+        throw new NativeCrossDirectoryTransactionError('Root journal generation does not follow durable completion receipts', 'CORRUPT');
+      }
+      this.openJournalParticipants(journal);
+      this.applyJournal(journal);
+      this.writeReceipt(journal);
+      this.removeJournal();
+      this.onPhase?.('after_journal_unlinked_before_root_sync');
+      this.root.sync();
+      this.currentGeneration = journal.generation;
+      this.onPhase?.('after_root_sync');
+    }
+    this.validateReceiptSet();
   }
 
   private closeParticipants(): void {
