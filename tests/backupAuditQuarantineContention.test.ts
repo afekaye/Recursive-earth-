@@ -115,8 +115,9 @@ test('a process crash releases a shared snapshot fence for a fresh cross-domain 
   );
   try {
     await waitForFile(ready, reader);
+    const crashedExit = childExit(reader);
     reader.kill('SIGKILL');
-    const crashed = await childExit(reader);
+    const crashed = await crashedExit;
     assert.equal(crashed.signal, 'SIGKILL');
     const writer = startChild(
       { mode: 'writer', root, domain: 'audit', ready, done },
