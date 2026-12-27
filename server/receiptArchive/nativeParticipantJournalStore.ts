@@ -194,6 +194,8 @@ export class NativeParticipantJournalStore {
     }
   }
   runWithCoordinatorLock<T>(run: () => T): T { return this.withCoordinatorLock(run); }
+  /** Hold the shared global coordinator fence across a complete multi-participant read. */
+  runWithConsistentReadSnapshot<T>(read: () => T): T { return this.withCoordinatorLock(read); }
 
   poisonCoordinatorLock(): void {
     const state = coordinatorState(this.coordinatorDirectory);
