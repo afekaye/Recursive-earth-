@@ -9,6 +9,11 @@ import {
   archiveOverflowAuditEntries,
   archiveDisplacedCheckpointRecords,
   createBackupBundle,
+  createEncryptedBackupBundle,
+  decryptAndVerifyEncryptedBackupInIsolation,
+  recoverNativeEncryptedImportStages,
+  readNativeEncryptedImportStagePayload,
+  removeNativeEncryptedImportStage,
   MAX_BACKUP_COMPRESSED_BYTES,
   MAX_BACKUP_PLAINTEXT_BYTES,
   readVerifiedBackupState,
@@ -4488,5 +4493,134 @@ test('native displaced checkpoint archive and exact manifest recover with bounde
   } finally {
     recoveryDirectory.close();
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('native encrypted import staging authenticates metadata and recovers pinned payload in a fresh process', () => {
+  const fixture = isolatedBackupState();
+  const stagingRoot = path.join(fixture.root, 'native-staging');
+  fs.mkdirSync(stagingRoot, { mode: 0o700 });
+  const secretName = 'RECURSIVE_EARTH_IMPORT_STAGING_SECRET';
+  const previousSecret = process.env[secretName];
+  process.env[secretName] = 'test-only-import-stage-authentication-secret-2026';
+  const native = loadNativeReceiptDescriptorAddon();
+  const root = native.openTrusted(stagingRoot);
+  const passphrase = 'test encrypted backup recovery phrase';
+  const validateState = (value: unknown): value is Record<string, unknown> =>
+    Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  try {
+    const bundle = createEncryptedBackupBundle({ state: fixture.state, passphrase });
+    const staged = decryptAndVerifyEncryptedBackupInIsolation({
+      bundleInput: bundle,
+      passphrase,
+      stagingRootDir: stagingRoot,
+      stagingDirectoryCapability: root,
+      stageExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      validateState,
+    });
+    assert.equal(staged.ok, true, staged.error);
+    assert.ok(staged.stageId);
+    assert.ok(staged.stageName);
+    assert.ok(staged.stageEntry);
+    assert.ok(staged.payloadSha256);
+    const pinned = readNativeEncryptedImportStagePayload({
+      root,
+      stageName: staged.stageName!,
+      expectedEntry: staged.stageEntry!,
+      expectedSha256: staged.payloadSha256!,
+    });
+    assert.equal(crypto.createHash('sha256').update(pinned).digest('hex'), staged.payloadSha256);
+
+    const childProgram = `
+      import { loadNativeReceiptDescriptorAddon } from './server/receiptArchive/nativeAddonLoader.ts';
+      import { recoverNativeEncryptedImportStages } from './server/backupManager.ts';
+      const args = JSON.parse(process.argv[1]);
+      const root = loadNativeReceiptDescriptorAddon().openTrusted(args.root);
+      try {
+        const result = recoverNativeEncryptedImportStages({
+          root,
+          validateState: value => Boolean(value && typeof value === 'object' && !Array.isArray(value)),
+        });
+        process.stdout.write(JSON.stringify({
+          recovered: result.recovered.map(item => ({
+            stageId: item.stageId,
+            backupId: item.backupId,
+            payloadSha256: item.payloadSha256,
+            stateValid: Boolean(item.state && typeof item.state === 'object'),
+          })),
+          errors: result.errors,
+        }));
+      } finally { root.close(); }
+    `;
+    const child = spawnSync(process.execPath, [
+      '--import', 'tsx', '--input-type=module', '-e', childProgram,
+      JSON.stringify({ root: stagingRoot }),
+    ], {
+      cwd: process.cwd(),
+      encoding: 'utf8',
+      timeout: 30_000,
+      env: { ...process.env, [secretName]: process.env[secretName] },
+    });
+    assert.equal(child.status, 0, child.stderr);
+    const recovered = JSON.parse(child.stdout) as {
+      recovered: Array<{ stageId: string; backupId: string; payloadSha256: string; stateValid: boolean }>;
+      errors: string[];
+    };
+    assert.deepEqual(recovered.errors, []);
+    assert.equal(recovered.recovered.length, 1);
+    assert.equal(recovered.recovered[0].stageId, staged.stageId);
+    assert.equal(recovered.recovered[0].backupId, bundle.backup_id);
+    assert.equal(recovered.recovered[0].payloadSha256, staged.payloadSha256);
+    assert.equal(recovered.recovered[0].stateValid, true);
+
+    removeNativeEncryptedImportStage(root, staged.stageName!, staged.stageEntry!);
+    assert.equal(root.listEntries().some(entry => entry.name === staged.stageName), false);
+  } finally {
+    root.close();
+    fixture.store.close();
+    if (previousSecret === undefined) delete process.env[secretName];
+    else process.env[secretName] = previousSecret;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('native encrypted import stage metadata tampering fails closed and preserves evidence', () => {
+  const fixture = isolatedBackupState();
+  const stagingRoot = path.join(fixture.root, 'native-staging-tamper');
+  fs.mkdirSync(stagingRoot, { mode: 0o700 });
+  const secretName = 'RECURSIVE_EARTH_IMPORT_STAGING_SECRET';
+  const previousSecret = process.env[secretName];
+  process.env[secretName] = 'test-only-import-stage-authentication-secret-2026';
+  const native = loadNativeReceiptDescriptorAddon();
+  const root = native.openTrusted(stagingRoot);
+  const passphrase = 'test encrypted backup recovery phrase';
+  const validateState = (value: unknown): value is Record<string, unknown> =>
+    Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  try {
+    const bundle = createEncryptedBackupBundle({ state: fixture.state, passphrase });
+    const staged = decryptAndVerifyEncryptedBackupInIsolation({
+      bundleInput: bundle,
+      passphrase,
+      stagingRootDir: stagingRoot,
+      stagingDirectoryCapability: root,
+      validateState,
+    });
+    assert.equal(staged.ok, true, staged.error);
+    const metadataPath = path.join(stagingRoot, staged.stageName!, '.staging-meta.json');
+    const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<string, unknown>;
+    metadata.backup_id = 'tampered-backup-id';
+    fs.writeFileSync(metadataPath, JSON.stringify(metadata));
+    const result = recoverNativeEncryptedImportStages({ root, validateState });
+    assert.equal(result.recovered.length, 0);
+    assert.equal(result.errors.length, 1);
+    assert.equal(root.listEntries().some(entry => entry.name === staged.stageName), true,
+      'unauthenticated evidence is preserved rather than recursively deleted');
+  } finally {
+    root.close();
+    fixture.store.close();
+    if (previousSecret === undefined) delete process.env[secretName];
+    else process.env[secretName] = previousSecret;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
