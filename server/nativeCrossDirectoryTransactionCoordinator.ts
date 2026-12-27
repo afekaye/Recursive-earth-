@@ -367,6 +367,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
         seenTargets.add(targetKey);
         const targetDir = this.participant(write.targetParticipant);
         const current = entry(targetDir, write.targetName);
+        let expectedPredecessorSha256: string | null = null;
         if (write.expectedPredecessor === null) {
           if (current) throw new NativeCrossDirectoryTransactionError('Create-only target already exists', 'CONFLICT');
         } else {
@@ -374,6 +375,11 @@ export class NativeCrossDirectoryTransactionCoordinator {
           if (!current || !sameFileIdentity(current, expected, false)) {
             throw new NativeCrossDirectoryTransactionError('Expected predecessor identity changed before intent', 'CONFLICT');
           }
+          const predecessorBytes = readFile(targetDir, write.targetName, MAX_FILE_BYTES, expected);
+          if (!predecessorBytes) {
+            throw new NativeCrossDirectoryTransactionError('Expected predecessor disappeared before intent', 'CONFLICT');
+          }
+          expectedPredecessorSha256 = sha256(predecessorBytes);
         }
         const stageName = `${STAGE_PREFIX}${transactionId}-${index}`;
         const tombstoneName = `${TOMBSTONE_PREFIX}${transactionId}-${index}`;
@@ -392,6 +398,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
           sha256: sha256(write.bytes),
           byte_length: write.bytes.length,
           expected_predecessor: write.expectedPredecessor ? exactFileIdentity(write.expectedPredecessor) : null,
+          expected_predecessor_sha256: expectedPredecessorSha256,
         });
       }
       this.onPhase?.('after_stages_synced');
@@ -472,10 +479,12 @@ export class NativeCrossDirectoryTransactionCoordinator {
         throw new NativeCrossDirectoryTransactionError(
           `Participant ${participant.name} identity changed; transaction evidence was preserved`, 'UNCERTAIN');
       }
-      const directory = this.root.openChild(participant.name);
-      this.root.assertChildIdentity(participant.name, directory);
-      directory.assertPrivate();
-      this.opened.set(participant.name, directory);
+      if (!this.opened.has(participant.name)) {
+        const directory = this.root.openChild(participant.name);
+        this.root.assertChildIdentity(participant.name, directory);
+        directory.assertPrivate();
+        this.opened.set(participant.name, directory);
+      }
     }
   }
 
@@ -494,9 +503,14 @@ export class NativeCrossDirectoryTransactionCoordinator {
     if (current?.type === 'file') {
       const bytes = readFile(target, operation.target_name, MAX_FILE_BYTES);
       if (bytes && bytes.length === operation.byte_length && sha256(bytes) === operation.sha256) {
-        if (operation.expected_predecessor && (!tombstone ||
-            !sameFileIdentity(tombstone, operation.expected_predecessor, true))) {
-          throw new NativeCrossDirectoryTransactionError('Published replacement lacks its pinned predecessor tombstone', 'UNCERTAIN');
+        if (operation.expected_predecessor) {
+          const predecessorBytes = tombstone
+            ? readFile(target, operation.tombstone_name, MAX_FILE_BYTES, operation.expected_predecessor, true)
+            : null;
+          if (!tombstone || !sameFileIdentity(tombstone, operation.expected_predecessor, true) ||
+              !predecessorBytes || sha256(predecessorBytes) !== operation.expected_predecessor_sha256) {
+            throw new NativeCrossDirectoryTransactionError('Published replacement lacks its pinned predecessor identity/digest', 'UNCERTAIN');
+          }
         }
         if (!operation.expected_predecessor && tombstone) {
           throw new NativeCrossDirectoryTransactionError('Create-only operation unexpectedly has a tombstone', 'UNCERTAIN');
@@ -513,6 +527,13 @@ export class NativeCrossDirectoryTransactionCoordinator {
       try {
         target.assertEntryIdentity(operation.target_name, pinned);
         pinned.assertIdentity(current);
+        const predecessorBytes = pinned.read(MAX_FILE_BYTES + 1);
+        if (predecessorBytes.length > MAX_FILE_BYTES ||
+            sha256(predecessorBytes) !== operation.expected_predecessor_sha256) {
+          throw new NativeCrossDirectoryTransactionError('Expected predecessor content digest changed before CAS', 'CONFLICT');
+        }
+        pinned.assertUnchanged();
+        target.assertEntryIdentity(operation.target_name, pinned);
         const moved = target.movePinnedToTombstone(operation.target_name, operation.tombstone_name, pinned);
         if (moved !== 'moved') {
           throw new NativeCrossDirectoryTransactionError(`Expected-predecessor CAS failed: ${moved}`, 'CONFLICT');
@@ -528,9 +549,13 @@ export class NativeCrossDirectoryTransactionCoordinator {
                (!tombstone || !sameFileIdentity(tombstone, operation.expected_predecessor, true))) {
       throw new NativeCrossDirectoryTransactionError('Expected predecessor is absent without its pinned tombstone', 'UNCERTAIN');
     }
-    if (operation.expected_predecessor && tombstone &&
-        !sameFileIdentity(tombstone, operation.expected_predecessor, true)) {
-      throw new NativeCrossDirectoryTransactionError('Predecessor tombstone identity changed', 'UNCERTAIN');
+    if (operation.expected_predecessor && tombstone) {
+      const predecessorBytes = readFile(target, operation.tombstone_name, MAX_FILE_BYTES,
+                                         operation.expected_predecessor, true);
+      if (!sameFileIdentity(tombstone, operation.expected_predecessor, true) ||
+          !predecessorBytes || sha256(predecessorBytes) !== operation.expected_predecessor_sha256) {
+        throw new NativeCrossDirectoryTransactionError('Predecessor tombstone identity or digest changed', 'UNCERTAIN');
+      }
     }
     const stage = entry(source, operation.stage_name);
     if (!stage || stage.type !== 'file') {
@@ -559,8 +584,12 @@ export class NativeCrossDirectoryTransactionCoordinator {
       }
       const tombstone = entry(target, operation.tombstone_name);
       if (operation.expected_predecessor) {
-        if (!tombstone || !sameFileIdentity(tombstone, operation.expected_predecessor, true)) {
-          throw new NativeCrossDirectoryTransactionError('Committed target predecessor tombstone is missing or changed', 'UNCERTAIN');
+        const predecessorBytes = tombstone
+          ? readFile(target, operation.tombstone_name, MAX_FILE_BYTES, operation.expected_predecessor, true)
+          : null;
+        if (!tombstone || !sameFileIdentity(tombstone, operation.expected_predecessor, true) ||
+            !predecessorBytes || sha256(predecessorBytes) !== operation.expected_predecessor_sha256) {
+          throw new NativeCrossDirectoryTransactionError('Committed target predecessor tombstone identity/digest is missing or changed', 'UNCERTAIN');
         }
       } else if (tombstone) {
         throw new NativeCrossDirectoryTransactionError('Create-only committed target has an unexpected tombstone', 'UNCERTAIN');
