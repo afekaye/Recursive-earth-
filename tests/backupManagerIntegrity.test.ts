@@ -4618,7 +4618,6 @@ test('native encrypted import stage metadata tampering fails closed and preserve
       'unauthenticated evidence is preserved rather than recursively deleted');
   } finally {
     root.close();
-    fixture.store.close();
     if (previousSecret === undefined) delete process.env[secretName];
     else process.env[secretName] = previousSecret;
     fs.rmSync(fixture.root, { recursive: true, force: true });
