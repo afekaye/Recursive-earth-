@@ -8,7 +8,7 @@ import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
 import test from 'node:test';
 import { loadNativeReceiptDescriptorAddon, openNativeReceiptStoreDirectory } from '../server/receiptArchive/nativeAddonLoader.ts';
 import { NativeOwnerProofLedger, type OwnerProofSigner } from '../server/receiptArchive/ownerProofLifecycle.ts';
-import { canonicalizeOwnerProofTargetSet } from '../server/receiptArchive/ownerProofTargetSet.ts';
+import { assertCanonicalOwnerProofTargetSetUnchanged, canonicalizeOwnerProofTargetSet } from '../server/receiptArchive/ownerProofTargetSet.ts';
 import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
 import type { OwnerSessionAuthorization } from '../server/receiptArchive/ownerSessionAdapter.ts';
 
@@ -723,4 +723,34 @@ test('multi-target Owner proof scope enforces the coordinator operation bound', 
     bytes: Buffer.from(String(index)),
   }));
   assert.throws(() => canonicalizeOwnerProofTargetSet(entries), /owner_proof_target_set_count_invalid/);
+});
+
+
+test('multi-target Owner proof snapshot detaches caller buffers and detects post-sign mutation', () => {
+  const callerBytes = Buffer.from('original');
+  const canonical = canonicalizeOwnerProofTargetSet([
+    { name: 'state.json', expectedCurrentSha256: null, bytes: callerBytes },
+  ]);
+  callerBytes.fill(0x78);
+  assert.equal(canonical.entries[0].bytes.toString(), 'original');
+  assertCanonicalOwnerProofTargetSetUnchanged(canonical);
+  canonical.entries[0].bytes.fill(0x79);
+  assert.throws(
+    () => assertCanonicalOwnerProofTargetSetUnchanged(canonical),
+    /owner_proof_target_set_snapshot_changed/,
+  );
+});
+
+test('multi-target Owner proof scope reserves every coordinator journal namespace', () => {
+  const bytes = Buffer.from('x');
+  for (const name of [
+    '.re-store-v2-stage-secret',
+    '.re-tombstone-v2-secret',
+    '.re-store-v2-receipt-secret',
+    're-store-transaction-v2.json',
+  ]) {
+    assert.throws(() => canonicalizeOwnerProofTargetSet([
+      { name, expectedCurrentSha256: null, bytes },
+    ]), /owner_proof_target_set_entry_invalid/);
+  }
 });
