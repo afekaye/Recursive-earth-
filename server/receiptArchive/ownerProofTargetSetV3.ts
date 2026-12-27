@@ -2,6 +2,7 @@ import { createHash, sign as cryptoSign, verify as cryptoVerify } from 'node:cry
 import type { NativeStoreTransactionCoordinator, NativeStoreTransactionEntry } from '../nativeStoreTransactionCoordinator.ts';
 import type { OwnerSessionAuthorization } from './ownerSessionAdapter.ts';
 import type { OwnerProofSigner } from './ownerProofLifecycle.ts';
+import type { NativeOwnerProofKeyRegistry } from './ownerProofKeyRegistry.ts';
 import {
   assertCanonicalOwnerProofTargetSetUnchanged,
   type CanonicalOwnerProofTargetSet,
@@ -117,13 +118,16 @@ export async function issueOwnerProofTargetSetCapabilityV3(
   authorization: OwnerSessionAuthorization,
   policyVersion: number,
   canonical: CanonicalOwnerProofTargetSet,
+  keyRegistry: NativeOwnerProofKeyRegistry,
 ): Promise<OwnerProofTargetSetCapabilityV3> {
+  keyRegistry.assertCanSign(signer.keyId);
   assertCanonicalOwnerProofTargetSetUnchanged(canonical);
   const payload = payloadFor(authorization, policyVersion, canonical);
   const payloadBytes = encode(payload);
   const payloadSha256 = sha256(payloadBytes);
   const signature = await signer.sign(payloadBytes);
-  // Async signers may yield; recheck the exact bytes before returning a signed capability.
+  // Async signing may yield across rotation/revocation; recheck both the target snapshot and key state.
+  keyRegistry.assertCanSign(signer.keyId);
   assertCanonicalOwnerProofTargetSetUnchanged(canonical);
   if (!Buffer.isBuffer(signature) || signature.length < 1 || signature.length > 4096 ||
       !SAFE_ID.test(signer.keyId)) {
@@ -142,8 +146,10 @@ export async function verifyOwnerProofTargetSetCapabilityV3(
   capability: OwnerProofTargetSetCapabilityV3,
   authorization: OwnerSessionAuthorization,
   canonical: CanonicalOwnerProofTargetSet,
+  keyRegistry: NativeOwnerProofKeyRegistry,
   now: () => number = Date.now,
 ): Promise<void> {
+  keyRegistry.assertCanVerify(capability.keyId);
   assertCanonicalOwnerProofTargetSetUnchanged(canonical);
   if (!capability || !capability.payload || !SAFE_ID.test(capability.keyId) ||
       !SAFE_SHA256.test(capability.payloadSha256) ||
@@ -177,6 +183,7 @@ export async function commitOwnerProofTargetSetV3(input: {
   capability: OwnerProofTargetSetCapabilityV3;
   authorization: OwnerSessionAuthorization;
   canonical: CanonicalOwnerProofTargetSet;
+  keyRegistry: NativeOwnerProofKeyRegistry;
   effectId: string;
   assertConsumed: (payloadSha256: string) => void;
   readRecord: (name: string) => Buffer | null;
@@ -185,7 +192,7 @@ export async function commitOwnerProofTargetSetV3(input: {
   const now = input.now ?? Date.now;
   if (!SAFE_ID.test(input.effectId)) throw new Error('owner_proof_v3_effect_id_invalid');
   await verifyOwnerProofTargetSetCapabilityV3(
-    input.signer, input.capability, input.authorization, input.canonical, now,
+    input.signer, input.capability, input.authorization, input.canonical, input.keyRegistry, now,
   );
   input.assertConsumed(input.capability.payloadSha256);
   // The final mutation-sensitive check is immediately adjacent to coordinator.commit.
