@@ -51,8 +51,12 @@ export class OwnerAuthorizedProofKeyLifecycle {
   }
 
   private assertNoPendingTransition(): void {
-    const pending = this.directory.listEntries().some((entry) =>
-      entry.name.startsWith('.owner-proof-key-audit-') && entry.name.endsWith('.intent'));
+    const names = new Set(this.directory.listEntries().map((entry) => entry.name));
+    const pending = [...names].some((name) => {
+      if (!name.startsWith('.owner-proof-key-audit-') || !name.endsWith('.intent')) return false;
+      const id = name.slice('.owner-proof-key-audit-'.length, -'.intent'.length);
+      return !names.has(`.owner-proof-key-audit-${id}.outcome`);
+    });
     if (pending) throw new Error('owner_proof_key_lifecycle_pending_audit_reconciliation');
   }
 
