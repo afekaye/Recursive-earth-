@@ -86,6 +86,14 @@ class CrossDirectoryRootCASTests(unittest.TestCase):
         self.assertEqual(again["status"], "ALREADY_COMMITTED")
         self.assertEqual(again["receipt_sha256"], result["receipt_sha256"])
 
+    def test_transaction_id_reuse_with_changed_intent_is_conflict(self):
+        g, r = self.cas()
+        self.root.commit([Operation("store", "state", b"v1", Expected.missing())],
+                         expected_generation=g, expected_receipt_sha256=r, transaction_id="tx-same")
+        with self.assertRaisesRegex(Conflict, "different canonical intent"):
+            self.root.commit([Operation("store", "state", b"v2", Expected.missing())],
+                             expected_generation=g, expected_receipt_sha256=r, transaction_id="tx-same")
+
     def test_competing_writers_exactly_one_root_cas_wins(self):
         g, r = self.cas()
         barrier = threading.Barrier(2); outcomes=[]
