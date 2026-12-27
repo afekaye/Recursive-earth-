@@ -89,3 +89,21 @@ This is a distinct, documented prototype deliverable with 13 passing determinist
 ## Next task
 
 **Cycle 221 — harden checkpoint-history recovery in the isolated journal model.** Reject checkpoints ahead of, behind, or inconsistent with the replayed event stream; validate every checkpoint against its event-prefix hash and materialized-state hash; add truncation, rollback, reorder and multi-checkpoint restart tests. Synthetic data only. No production integration.
+
+
+---
+
+## 27 December 2026 — bounded strict replay follow-up
+
+A separate follow-up branch, \`agent1/cycle220-control-journal-strict-replay-20261227\`, hardens the isolated Owner control journal without changing the original Cycle 220 branch.
+
+Added:
+- 1 MiB input ceiling, 10,000 event ceiling, depth 32, 50,000-node and 16 KiB string bounds.
+- Duplicate JSON object-key rejection and non-finite JSON number rejection.
+- Exact root and event schemas; unknown and missing fields are rejected.
+- Safe non-boolean integer validation for versions, sequence and timestamps.
+- Boolean-only health/quorum flags.
+- Bounded action/actor/reason/operation identifiers and object-only Owner/quorum receipt claims.
+- Append-side recursive receipt/certificate validation.
+
+New tests cover duplicate keys, non-finite values, exact schemas, boolean-as-integer, depth/byte ceilings and invalid append claims. A dedicated Python 3.13 workflow is included. This follow-up does **not** add durable emergency-stop replication or make the in-memory event journal production persistence. Those remain separate blockers.
