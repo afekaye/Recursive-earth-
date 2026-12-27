@@ -372,7 +372,7 @@ export class CanonicalLeaseHistory {
       if (last && (certificate.cluster_id !== last.certificate.cluster_id ||
           certificate.epoch <= last.certificate.epoch ||
           current.grants.some(grant => grant.certificate.lease_id === certificate.lease_id))) {
-        fail("lease_history_epoch_not_monotonic", "CONFLICT");
+        fail("lease_history_epoch_or_lease_identity_conflict", "CONFLICT");
       }
       const body = {
         format_version: 1 as const,
