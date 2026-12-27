@@ -222,7 +222,7 @@ test('foreign target replacement after durable intent fails closed and preserves
   const root = fixture();
   try {
     const crashed = child(root, 'commit', 'after_intent_durable');
-    assert.equal(crashed.status, 197, crashed.stderr);
+    assert.equal(crashed.status, 86, crashed.stderr);
     fs.writeFileSync(path.join(root, 'primary', 'state.json'), 'foreign-writer-bytes');
     const recovery = child(root, 'recover');
     assert.equal(recovery.status, 23, recovery.stderr);
