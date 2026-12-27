@@ -134,6 +134,14 @@ function component(name: string): void {
   }
 }
 
+function assertTargetComponent(name: string): void {
+  component(name);
+  if (name === JOURNAL_NAME || name.startsWith(RECEIPT_PREFIX) ||
+      name.startsWith(STAGE_PREFIX) || name.startsWith(TOMBSTONE_PREFIX)) {
+    throw new NativeCrossDirectoryTransactionError('Target name collides with reserved transaction namespace', 'INVALID');
+  }
+}
+
 function participantIdentity(entry: NativeReceiptEntryMetadata): ParticipantIdentity {
   if (entry.identityVersion !== 3 || entry.type !== 'directory' ||
       typeof entry.dev64 !== 'bigint' || typeof entry.ino64 !== 'bigint' ||
@@ -223,7 +231,7 @@ function readFile(directory: NativeReceiptDirectoryCapability, name: string, max
 function writeAndPublish(directory: NativeReceiptDirectoryCapability, stageName: string,
                          destinationName: string, bytes: Buffer): void {
   const staged = directory.createExclusive(stageName, 0o600);
-  try { staged.write(bytes); staged.sync(); }
+  try {\n    const written = staged.write(bytes);\n    if (written !== bytes.length) throw new NativeCrossDirectoryTransactionError('Short write while staging root journal or receipt', 'UNCERTAIN');\n    staged.sync();\n  }
   finally { staged.close(); }
   directory.sync();
   directory.publish(stageName, destinationName, true);
@@ -365,7 +373,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
       const seenTargets = new Set<string>();
       for (let index = 0; index < writes.length; index += 1) {
         const write = writes[index];
-        component(write.targetName);
+        assertTargetComponent(write.targetName);
         if (!Buffer.isBuffer(write.bytes) || write.bytes.length > MAX_FILE_BYTES) {
           throw new NativeCrossDirectoryTransactionError('Cross-directory write bytes exceed their limit', 'LIMIT');
         }
@@ -393,7 +401,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
         component(stageName); component(tombstoneName);
         const sourceDir = this.participant(write.stageParticipant);
         const staged = sourceDir.createExclusive(stageName, 0o600);
-        try { staged.write(write.bytes); staged.sync(); }
+        try {\n          const written = staged.write(write.bytes);\n          if (written !== write.bytes.length) throw new NativeCrossDirectoryTransactionError('Short write while staging participant payload', 'UNCERTAIN');\n          staged.sync();\n        }
         finally { staged.close(); }
         sourceDir.sync();
         operations.push({
@@ -470,7 +478,11 @@ export class NativeCrossDirectoryTransactionCoordinator {
     this.root.assertPrivate();
     this.root.lockExclusive();
     this.locked = true;
-    this.root.assertLocked();
+    try { this.root.assertLocked(); }
+    catch (error) {
+      try { this.root.unlock(); } finally { this.locked = false; }
+      throw error;
+    }
   }
 
   private participant(name: string): NativeReceiptDirectoryCapability {
