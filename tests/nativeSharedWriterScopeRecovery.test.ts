@@ -18,6 +18,10 @@ function waitForFile(file: string, timeoutMs = 10_000): void {
 
 function waitForExit(child: ReturnType<typeof spawn>): Promise<{ code: number | null; signal: NodeJS.Signals | null }> {
   return new Promise((resolve, reject) => {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      resolve({ code: child.exitCode, signal: child.signalCode });
+      return;
+    }
     child.once('error', reject);
     child.once('exit', (code, signal) => resolve({ code, signal }));
   });
