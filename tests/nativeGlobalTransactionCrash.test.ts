@@ -49,7 +49,8 @@ const childProgram = `
       const coordinator = new NativeGlobalTransactionCoordinator(
         globalStore, stores, policies, phase => crash(phase),
       );
-      coordinator.execute(args.intent);
+      const { intent_sha256: _intentDigest, ...intentBody } = args.intent;
+      coordinator.execute(intentBody);
     } else if (args.mode === 'local') {
       const item = args.participants[0];
       const store = stores.get(item.participantId);
