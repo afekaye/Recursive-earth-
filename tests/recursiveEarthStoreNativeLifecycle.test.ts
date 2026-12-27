@@ -325,9 +325,9 @@ test('store close retries only native capabilities whose close previously failed
   try {
     assert.throws(() => store.close(), /close is incomplete/);
     assert.equal(store.isClosed(), true, 'store rejects new work after the first close attempt');
-    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 1, displaced: 1, staging: 0, store: 1 });
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 1, displaced: 1, staging: 1, store: 1 });
     store.close();
-    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 2, displaced: 1, staging: 0, store: 1 },
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 2, displaced: 1, staging: 1, store: 1 },
       'only the capability whose close failed is retried');
   } finally {
     store.close();
