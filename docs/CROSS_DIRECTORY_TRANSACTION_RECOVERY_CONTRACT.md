@@ -184,3 +184,72 @@ archive merely because a newer participant is missing.
 This document is a design contract, not an implementation or verification
 claim. PR #320 only adds a per-directory displaced archive/manifest transaction.
 It does not satisfy the cross-directory contract above.
+
+
+## 9. Expected-predecessor semantics and root-generation CAS (required before implementation)
+
+The transaction intent must bind not only the desired new bytes, but also the exact state each operation is permitted to replace. A target name and desired digest alone are insufficient: another writer may change the target after intent creation or before recovery.
+
+### 9.1 Explicit operation forms
+
+Every journal operation MUST declare exactly one operation form:
+
+- \`publish_new\`: target must be absent at intent validation and immediately before publication. Publication is no-replace. An existing target is a conflict, even if its bytes happen to match, unless the same transaction's durable completion receipt proves the operation already committed.
+- \`replace_if_expected\`: intent carries the exact expected predecessor identity and digest. Immediately before replacement, recovery revalidates both. A mismatch is a conflict; recovery must not overwrite the changed target.
+- \`move_pinned\`: source carries exact identity and digest; destination must be absent or match a separately declared expected predecessor. Source and destination parent capabilities are pinned and identity-checked.
+- \`unlink_pinned\`: removal is permitted only when the named object still matches the journaled exact identity and digest. An absent target is idempotent success only when the durable receipt proves this transaction already removed that exact predecessor; otherwise absence is uncertain/conflicting.
+- \`assert_only\`: no mutation; the target must match the exact expected identity and digest at validation and commit.
+
+The operation schema rejects unknown fields, missing predecessor declarations, ambiguous nulls, unsafe names, non-integral identity components, and operation/type mismatches. A create-only operation must encode an explicit \`expected: absent\`; omission is not equivalent to absence.
+
+### 9.2 Root journal generation and compare-and-swap
+
+The root authority maintains a monotonically increasing safe-integer generation and a digest of the last committed root receipt. Every transaction intent binds:
+
+1. unique transaction ID;
+2. \`expected_root_generation\` and \`expected_root_receipt_sha256\`;
+3. \`next_root_generation = expected_root_generation + 1\`;
+4. complete participant identities and operation predecessor states;
+5. canonical journal digest and bounded operation/byte totals.
+
+Under the root lock, intent publication performs compare-and-swap against the currently durable root generation and receipt digest. A stale writer is rejected before any target publication. Only one unresolved root journal may exist per authority. Reuse of a transaction ID is idempotent only when the complete canonical intent is byte-identical; same ID with different claims is a hard conflict.
+
+Recovery rechecks the root predecessor generation and receipt before rolling forward. If the root receipt already proves the next generation committed, recovery verifies every participant target against the receipt and completes journal cleanup. If the receipt proves the predecessor generation, recovery may roll forward only while every target still matches its declared predecessor or this transaction's intended new state. Any third state is a conflict and must retain all evidence. Recovery never treats an unrelated target with matching bytes as proof of ownership.
+
+### 9.3 Publication and recovery decision table
+
+| Journal operation | Current target state | Permitted action |
+|---|---|---|
+| \`publish_new\` | absent, matching stage exists | publish no-replace |
+| \`publish_new\` | exact new target and durable transaction receipt exists | verify as already committed |
+| \`publish_new\` | any other existing target | conflict; preserve journal/stage |
+| \`replace_if_expected\` | exact predecessor identity + digest | replace using pinned operation |
+| \`replace_if_expected\` | exact intended new target + matching receipt | verify as already committed |
+| \`replace_if_expected\` | absent, replaced, or digest differs | conflict/uncertain; preserve evidence |
+| \`move_pinned\` | exact source and permitted destination state | move pinned object, then sync both parents |
+| \`move_pinned\` | source absent without matching completion receipt | uncertain; preserve tombstones/evidence |
+| \`unlink_pinned\` | exact predecessor object | tombstone/remove pinned object |
+| \`unlink_pinned\` | absent with receipt binding exact predecessor | verify already removed |
+| \`unlink_pinned\` | absent without receipt or a different object present | uncertain/conflict |
+| \`assert_only\` | exact expected identity + digest | continue without mutation |
+| \`assert_only\` | any mismatch | abort before publication |
+
+### 9.4 Required race and crash tests
+
+Before the design is accepted for implementation, add deterministic tests for:
+
+- two writers with the same expected root generation: exactly one may publish intent; the loser must fail before touching participant targets;
+- two writers with distinct transaction IDs but the same target predecessor: no lost update and no last-writer-wins behavior;
+- a target changed after intent durability but before publication: recovery detects the predecessor mismatch and preserves evidence;
+- a target replaced by an object with identical bytes but different identity: identity mismatch is not silently accepted;
+- duplicate transaction ID with identical intent: idempotent recovery; duplicate ID with altered digest, predecessor, participant or operation: hard conflict;
+- reader racing each publication boundary: reader sees only the prior or committed root generation, never a mixed participant set;
+- crash after all participant syncs, after completion receipt sync, after journal unlink and before root-directory sync;
+- participant directory replacement, mount identity change, and a stale participant capability;
+- retry after uncertain move/unlink with the source basename absent but a tombstone still present.
+
+The test harness must use fresh OS processes for crash/restart cases and deterministic barriers for writer/reader races. In-process unit tests alone are insufficient for the crash contract.
+
+### 9.5 Acceptance rule
+
+This addendum is a design constraint, not implementation evidence. PR #320's per-directory archive/manifest transaction remains scoped to one directory. PR #321 and this addendum do not establish cross-directory atomicity until the root authority, predecessor CAS, reader gate, recovery protocol, and fresh-process tests are implemented and independently reviewed.
