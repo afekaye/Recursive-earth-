@@ -339,6 +339,10 @@ export class NativeOwnerProofLedger {
       }));
       return candidate;
     } catch (error) {
+      // A proven no-replace conflict may mean another exact issuance won.
+      // Never inspect or return a partially published target after an
+      // uncertain journal outcome; that requires coordinator recovery first.
+      if ((error as { code?: unknown })?.code !== 'CONFLICT') throw error;
       const persisted = await this.readIssuedCapability(prefix, payload, payloadBytes, payloadSha256);
       if (persisted) return persisted;
       throw error;
@@ -613,6 +617,9 @@ export class NativeOwnerProofLedger {
   status(authorizationId: string): OwnerProofStatus {
     const prefix = this.artifactPrefix(authorizationId);
     try {
+      // Do not interpret a receipt while this coordinator has an unresolved
+      // journal or a retained recovery fence.
+      this.transactionCoordinator.recover();
       const reservedBytes = this.readRecord(`${prefix}.reserved`);
       if (!reservedBytes) return { state: 'absent' };
       const reserved = JSON.parse(reservedBytes.toString('utf8')) as {
