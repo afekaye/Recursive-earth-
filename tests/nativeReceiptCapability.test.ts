@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   assertNativeReceiptDirectoryCapability,
+  assertNativeMountIdentityV4Unchanged,
   isNativeReceiptDescriptorAddon,
   isNativeReceiptDirectoryCapability,
   isNativeReceiptFileCapability,
+  isNativeReceiptMountIdentityV4Capability,
+  requireNativeMountIdentityV4,
+  type NativeMountIdentityV4,
   type NativeReceiptDirectoryCapability,
   type NativeReceiptFileCapability
 } from "../server/receiptArchive/nativeCapability.ts";
@@ -84,6 +88,56 @@ test("native descriptor addon requires both synchronous store and asynchronous a
     openTrustedAsync: async () => directory
   }), true);
   assert.equal(isNativeReceiptDescriptorAddon({ openTrustedAsync: async () => directory }), false);
+});
+
+test("ABI v4 mount identity capability is explicitly detected and legacy adapters fail closed", () => {
+  const identity: NativeMountIdentityV4 = {
+    identityAbiVersion: 4,
+    mntIdUnique: 41n,
+    mntIdUniqueValid: true
+  };
+  const mountAware: NativeReceiptDirectoryCapability = {
+    ...directory,
+    getMountIdentity: () => identity
+  };
+  assert.equal(isNativeReceiptMountIdentityV4Capability(mountAware), true);
+  assert.deepEqual(requireNativeMountIdentityV4(mountAware), identity);
+  assert.equal(isNativeReceiptMountIdentityV4Capability(directory), false);
+  assert.throws(() => requireNativeMountIdentityV4(directory), /lacks a valid STATX_MNT_ID_UNIQUE/);
+});
+
+test("ABI v4 participant revalidation compares the live descriptor mount identity exactly", () => {
+  let current: NativeMountIdentityV4 = {
+    identityAbiVersion: 4,
+    mntIdUnique: 9007199254740997n,
+    mntIdUniqueValid: true
+  };
+  const mountAware: NativeReceiptDirectoryCapability = {
+    ...directory,
+    getMountIdentity: () => current
+  };
+  const captured = requireNativeMountIdentityV4(mountAware);
+  assert.equal(assertNativeMountIdentityV4Unchanged(mountAware, captured).mntIdUnique, captured.mntIdUnique);
+  current = { ...current, mntIdUnique: 9007199254740998n };
+  assert.throws(
+    () => assertNativeMountIdentityV4Unchanged(mountAware, captured),
+    /native_participant_mount_identity_changed/
+  );
+});
+
+test("ABI v4 mount identity snapshots reject malformed or non-BigInt expected values", () => {
+  const mountAware: NativeReceiptDirectoryCapability = {
+    ...directory,
+    getMountIdentity: () => ({ identityAbiVersion: 4, mntIdUnique: 7n, mntIdUniqueValid: true })
+  };
+  assert.throws(
+    () => assertNativeMountIdentityV4Unchanged(mountAware, {
+      identityAbiVersion: 4,
+      mntIdUnique: 7 as unknown as bigint,
+      mntIdUniqueValid: true
+    }),
+    /Expected native participant mount identity is invalid/
+  );
 });
 
 import { removePinnedDirectoryTree } from "../server/receiptArchive/nativeDirectoryCleanup.ts";
