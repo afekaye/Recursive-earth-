@@ -1995,6 +1995,8 @@ export class RecursiveEarthStore {
       backupId: string;
       stagedDir: string;
       stagedFilePath: string;
+      stageName?: string;
+      stageEntry?: NativeReceiptEntryMetadata;
       payloadSha256: string;
       expiresAtMs: number;
       preview: StagedImportPreview;
@@ -10473,7 +10475,7 @@ export class RecursiveEarthStore {
     for (const [stageId, entry] of this.stagedEncryptedImports.entries()) {
       if (entry.expiresAtMs <= now && !entry.preserveForRecovery) {
         try {
-          this.removeStagedImportDirectory(entry.stagedDir);
+          this.removeStagedImportDirectory(entry.stagedDir, entry.stageName, entry.stageEntry);
           this.stagedEncryptedImports.delete(stageId);
         } catch {
           // Keep the entry and its path so a later reconciliation can retry by re-enumerating descriptors.
@@ -10489,7 +10491,7 @@ export class RecursiveEarthStore {
       if (!oldestRetirable) break;
       const [oldestKey, oldest] = oldestRetirable;
       try {
-        this.removeStagedImportDirectory(oldest.stagedDir);
+        this.removeStagedImportDirectory(oldest.stagedDir, oldest.stageName, oldest.stageEntry);
         this.stagedEncryptedImports.delete(oldestKey);
       } catch {
         break;
@@ -10570,14 +10572,16 @@ export class RecursiveEarthStore {
 
       let stagingDirectoryCapability: NativeReceiptDirectoryCapability | undefined;
       if (this.nativeStoreDirectory) {
-        fs.mkdirSync(this.importStagingDir, { recursive: true, mode: 0o700 });
         stagingDirectoryCapability = this.getNativeImportStagingDirectory();
       }
+      const stagedAt = new Date().toISOString();
+      const expiresAtMs = Date.now() + 15 * 60 * 1000;
       const isolated = decryptAndVerifyEncryptedBackupInIsolation<RecursiveEarthState>({
         bundleInput,
         passphrase,
         stagingRootDir: this.importStagingDir,
         stagingDirectoryCapability,
+        stageExpiresAt: new Date(expiresAtMs).toISOString(),
         validateState: isValidLoadedState,
       });
 
@@ -10604,9 +10608,7 @@ export class RecursiveEarthStore {
       }
 
       const diff = buildBackupImportDiff(this.state, isolated.state);
-      const stagedAt = new Date().toISOString();
-      const expiresAtMs = Date.now() + 15 * 60 * 1000;
-      const stageId = `stg_${crypto.randomUUID()}`;
+      const stageId = isolated.stageId || `stg_${crypto.randomUUID()}`;
       const preview: StagedImportPreview = {
         stage_id: stageId,
         backup_id: isolated.bundle.backup_id,
@@ -10626,6 +10628,8 @@ export class RecursiveEarthStore {
         backupId: isolated.bundle.backup_id,
         stagedDir: isolated.stagedDir,
         stagedFilePath: isolated.stagedFilePath,
+        stageName: isolated.stageName,
+        stageEntry: isolated.stageEntry,
         payloadSha256: isolated.payloadSha256,
         expiresAtMs,
         preview,
@@ -10654,7 +10658,7 @@ export class RecursiveEarthStore {
     const entry = this.stagedEncryptedImports.get(stageId);
     if (!entry) return false;
     try {
-      this.removeStagedImportDirectory(entry.stagedDir);
+      this.removeStagedImportDirectory(entry.stagedDir, entry.stageName, entry.stageEntry);
       this.stagedEncryptedImports.delete(stageId);
       return true;
     } catch {
@@ -10781,13 +10785,28 @@ export class RecursiveEarthStore {
       // in the restore candidate without mutating the exact rollback snapshot.
       restoreAuditHistory = JSON.parse(JSON.stringify(this.state.audit_logs || [])) as AuditLogEntry[];
 
-      if (!fs.existsSync(staged.stagedFilePath)) {
-        throw new Error('Staged isolated backup file is missing from temporary storage.');
+      let stagedBytes: Buffer;
+      if (this.nativeStoreDirectory) {
+        if (!staged.stageName || !staged.stageEntry) {
+          throw new Error('Native staged import lacks its retained directory identity.');
+        }
+        stagedBytes = readNativeEncryptedImportStagePayload({
+          root: this.getNativeImportStagingDirectory(),
+          stageName: staged.stageName,
+          expectedEntry: staged.stageEntry,
+          expectedSha256: staged.payloadSha256,
+        });
+      } else {
+        if (!fs.existsSync(staged.stagedFilePath) ||
+            hashFileSha256Sync(staged.stagedFilePath) !== staged.payloadSha256) {
+          throw new Error('Staged payload is missing or its SHA-256 verification failed before restoration.');
+        }
+        stagedBytes = fs.readFileSync(staged.stagedFilePath);
       }
-      if (hashFileSha256Sync(staged.stagedFilePath) !== staged.payloadSha256) {
+      if (sha256Hex(stagedBytes) !== staged.payloadSha256) {
         throw new Error('Staged payload SHA-256 verification failed before restoration.');
       }
-      const stagedRaw = fs.readFileSync(staged.stagedFilePath, 'utf-8');
+      const stagedRaw = stagedBytes.toString('utf8');
       const restoredCandidate = JSON.parse(stagedRaw) as unknown;
       const structCheck = hasValidBackupStructure(restoredCandidate);
       if (!structCheck.ok || !isValidLoadedState(restoredCandidate)) {
@@ -11036,7 +11055,7 @@ export class RecursiveEarthStore {
         staged.preserveForRecovery = true;
       } else {
         try {
-          this.removeStagedImportDirectory(staged.stagedDir);
+          this.removeStagedImportDirectory(staged.stagedDir, staged.stageName, staged.stageEntry);
           this.stagedEncryptedImports.delete(stageId);
         } catch (cleanupError) {
           // Commit succeeded but cleanup did not: retain a recovery hold so
