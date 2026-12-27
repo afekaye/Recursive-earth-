@@ -72,7 +72,7 @@ jobs:
           RE_NATIVE_DIRFD_ADDON: ${{ github.workspace }}/build/native/native_dirfd_capability.node
         run: bun run tsx --test tests/nativeAddonLoader.integration.test.ts tests/nativeBackupOperations.integration.test.ts
       - name: Compile test-only Node-API addon with native crash failpoints
-        run: cc -shared -fPIC -DRE_TESTING -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability_testing.node
+        run: cc -shared -fPIC -DRE_TESTING -DRE_NATIVE_TEST_FAILPOINTS -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability_testing.node
       - name: Exercise cross-directory root-journal CAS and fresh-process crash recovery
         env:
           RE_NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability_testing.node
