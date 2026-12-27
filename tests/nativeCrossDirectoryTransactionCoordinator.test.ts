@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { NativeCrossDirectoryTransactionCoordinator } from '../server/nativeCrossDirectoryTransactionCoordinator.ts';
+import { requireNativeMountIdentityV4 } from '../server/receiptArchive/nativeCapability.ts';
 import {
   loadNativeReceiptDescriptorAddon,
   openNativeReceiptStoreDirectory,
@@ -245,8 +246,8 @@ test('bind mounts of the same filesystem have distinct unique mount identities w
   const source = addon.openTrusted(sourcePath);
   const bind = addon.openTrusted(bindPath);
   try {
-    const sourceMount = source.getMountIdentity();
-    const bindMount = bind.getMountIdentity();
+    const sourceMount = requireNativeMountIdentityV4(source);
+    const bindMount = requireNativeMountIdentityV4(bind);
     assert.equal(sourceMount.identityAbiVersion, 4);
     assert.equal(bindMount.identityAbiVersion, 4);
     assert.equal(sourceMount.mntIdUniqueValid, true);
