@@ -63,6 +63,9 @@ export class NativeGlobalTransactionCoordinator {
           // Once intent publication succeeds, any incomplete roll-forward is a
           // durable uncertainty. Retain the global lock and all participant locks
           // until capability/process teardown; recovery must run in a fresh process.
+          for (const participantId of proposed.participants.map(item => item.participant_id)) {
+            this.participants.get(participantId)?.poisonParticipantLock();
+          }
           this.globalStore.poisonCoordinatorLock();
           throw error;
         }
@@ -132,6 +135,7 @@ export class NativeGlobalTransactionCoordinator {
     const intent = validateGlobalIntent(rawIntent);
     return this.globalStore.runWithCoordinatorLock(() =>
       this.withParticipantLocks(intent.participants.map(item => item.participant_id), () => {
+      try {
       // A terminal receipt makes this intent historical and complete. Participant
       // journals may legitimately have advanced since then, so validate the
       // terminal receipt chain before inspecting the current journal head.
@@ -242,6 +246,13 @@ export class NativeGlobalTransactionCoordinator {
       if (!existingGlobal) this.onPhase?.('after_terminal_global_receipt_published');
       assertGlobalReceiptCompletesIntent(intent, participantReceipts, globalReceipt);
       return globalReceipt;
+      } catch (error) {
+        for (const participantId of intent.participants.map(item => item.participant_id)) {
+          this.participants.get(participantId)?.poisonParticipantLock();
+        }
+        this.globalStore.poisonCoordinatorLock();
+        throw error;
+      }
     }));
   }
 }
