@@ -302,7 +302,19 @@ export class NativeParticipantJournalStore {
       const checked = validateParticipantJournal(prepared);
       if (checked.phase !== 'prepared') throw new Error('native_participant_prepared_phase_required');
       assertParticipantJournalExtends(previous, checked);
-      const coordinator = new NativeStoreTransactionCoordinator(this.participantDirectory, this.onLocalTransactionPhase);
+      const participantLock = participantState(this.participantDirectory);
+      if (participantLock.depth < 1) {
+        throw new Error('native_participant_transaction_requires_owned_lock');
+      }
+      // Global roll-forward already owns the participant flock in canonical
+      // participant-ID order. Reuse that verified ownership rather than
+      // attempting a second flock acquisition on the same directory inode.
+      const coordinator = new NativeStoreTransactionCoordinator(
+        this.participantDirectory,
+        this.onLocalTransactionPhase,
+        undefined,
+        true,
+      );
       try {
         // Recovery and publication execute under the global-first shared scope.
         coordinator.recover();
