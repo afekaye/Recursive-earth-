@@ -93,6 +93,8 @@ class InnovationJournal:
         self.events, self.tasks, self.leases = [], {}, {}
         self.operations, self.idempotency, self.checkpoints = {}, {}, []
         self.paused = False
+        self.lease_history = None
+        self.lease_certificate_verifier = None
 
     @staticmethod
     def canonical(value):
@@ -103,7 +105,12 @@ class InnovationJournal:
         return hashlib.sha256(cls.canonical(value).encode()).hexdigest()
 
     def grant_lease(self, task_id, holder, epoch, expires_at, certificate_id, acknowledgements):
-        if holder not in self.members or epoch <= 0 or not certificate_id:
+        if self.lease_history is not None:
+            raise JournalError("Lease-history-bound journal requires grant_lease_with_history")
+        self._grant_lease_unchecked(task_id, holder, epoch, expires_at, certificate_id, acknowledgements)
+
+    def _grant_lease_unchecked(self, task_id, holder, epoch, expires_at, certificate_id, acknowledgements):
+        if holder not in self.members or isinstance(epoch, bool) or not isinstance(epoch, int) or epoch <= 0 or not certificate_id:
             raise JournalError("Invalid lease holder, epoch or certificate")
         if len(set(acknowledgements)) != len(acknowledgements):
             raise JournalError("Quorum acknowledgements must be distinct")
@@ -119,6 +126,44 @@ class InnovationJournal:
             "expires_at": expires_at, "certificate_id": certificate_id,
             "acknowledgements": list(acknowledgements),
         }
+
+    def bind_lease_history(self, history, verifier):
+        if (tuple(history.members) != tuple(self.members) or history.quorum != self.quorum):
+            raise JournalError("Lease history voter configuration differs from canonical journal")
+        if set(history.current) != set(self.leases):
+            raise JournalError("Current leases differ from durable lease history")
+        for task_id, lease in self.leases.items():
+            historical = history.current[task_id]
+            for field in ("task_id", "holder", "epoch", "expires_at", "certificate_id", "acknowledgements"):
+                if lease.get(field) != historical.get(field):
+                    raise JournalError("Current lease differs from latest historical grant")
+        try:
+            for event in self.events:
+                history.validate_event_lease({
+                    "task_id": event["task_id"], "layer": event["layer"],
+                    "epoch": event["epoch"], "at": event["at"],
+                })
+        except ValueError as exc:
+            raise JournalError("Canonical event is not covered by verified lease history: " + str(exc)) from exc
+        self.lease_history = history
+        self.lease_certificate_verifier = verifier
+
+    def grant_lease_with_history(self, task_id, holder, epoch, issued_at, expires_at,
+                                 certificate_id, acknowledgements, certificate):
+        if self.lease_history is None or self.lease_certificate_verifier is None:
+            raise JournalError("Verified lease history must be bound before history-backed grant")
+        from lease_history_validator import LeaseHistoryLedger
+        try:
+            trial = LeaseHistoryLedger.restore_json(
+                self.lease_history.export_json(), self.lease_certificate_verifier)
+            trial.grant(task_id, holder, epoch, issued_at, expires_at,
+                        certificate_id, acknowledgements, certificate)
+        except ValueError as exc:
+            raise JournalError("Lease-history grant rejected: " + str(exc)) from exc
+        # Both validations complete before the canonical current-lease view changes.
+        self._grant_lease_unchecked(task_id, holder, epoch, expires_at,
+                                    certificate_id, acknowledgements)
+        self.lease_history = trial
 
     def _check_lease(self, task_id, layer, epoch, now):
         if self.paused:
@@ -161,6 +206,13 @@ class InnovationJournal:
         if from_state is None and len(self.tasks) >= MAX_TASKS:
             raise JournalError("Journal task limit exceeded")
         self._check_lease(task_id, layer, epoch, now)
+        if self.lease_history is not None:
+            try:
+                self.lease_history.validate_event_lease({
+                    "task_id": task_id, "layer": layer, "epoch": epoch, "at": now,
+                })
+            except ValueError as exc:
+                raise JournalError("Canonical append rejected by lease history: " + str(exc)) from exc
         if from_state is None:
             if task_id in self.tasks or to_state != "CREATED":
                 raise ConflictError("Task already exists or invalid creation state")
@@ -267,16 +319,19 @@ class InnovationJournal:
 
     def export_json(self):
         try:
-            return bounded_json_dumps({
+            document = {
                 "version": self.VERSION, "members": self.members, "quorum": self.quorum,
                 "events": self.events, "leases": self.leases,
                 "checkpoints": self.checkpoints, "paused": self.paused,
-            }, max_bytes=MAX_JOURNAL_BYTES)
+            }
+            if self.lease_history is not None:
+                document["lease_history"] = json.loads(self.lease_history.export_json())
+            return bounded_json_dumps(document, max_bytes=MAX_JOURNAL_BYTES)
         except ValueError as exc:
             raise JournalError("Journal export size limit exceeded") from exc
 
     @classmethod
-    def restore_json(cls, raw):
+    def restore_json(cls, raw, lease_certificate_verifier=None):
         if not isinstance(raw, str):
             raise JournalError("Journal input must be text")
         try:
@@ -293,8 +348,10 @@ class InnovationJournal:
         if not isinstance(data, dict):
             raise JournalError("Journal root must be an object")
         root_fields = {"version", "members", "quorum", "events", "leases", "checkpoints", "paused"}
-        if set(data) != root_fields:
+        if set(data) not in (root_fields, root_fields | {"lease_history"}):
             raise JournalError("Journal root schema mismatch")
+        if "lease_history" in data and lease_certificate_verifier is None:
+            raise JournalError("Lease-history verifier is required to restore a bound canonical journal")
         if (isinstance(data["version"], bool) or not isinstance(data["version"], int)
                 or data["version"] != cls.VERSION):
             raise JournalError("Unsupported journal version")
@@ -472,4 +529,13 @@ class InnovationJournal:
                 raise JournalError("Invalid restored quorum lease")
         journal.checkpoints = checkpoints
         journal.paused = data["paused"]
+        if "lease_history" in data:
+            from lease_history_validator import LeaseHistoryLedger
+            try:
+                history_raw = bounded_json_dumps(data["lease_history"],
+                                                 max_bytes=LeaseHistoryLedger.MAX_HISTORY_BYTES)
+                history = LeaseHistoryLedger.restore_json(history_raw, lease_certificate_verifier)
+                journal.bind_lease_history(history, lease_certificate_verifier)
+            except ValueError as exc:
+                raise JournalError("Canonical journal lease-history restore failed: " + str(exc)) from exc
         return journal
