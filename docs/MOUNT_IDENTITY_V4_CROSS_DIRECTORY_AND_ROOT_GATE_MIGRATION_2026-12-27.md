@@ -35,7 +35,7 @@ Format-v1 cross-directory journals/receipts are not silently upgraded. They fail
 
 A capability-gated test now accepts `RE_BIND_MOUNT_IDENTITY_ROOT`, containing pre-provisioned `source/` and `bind/` directories that are two bind-mounted views of the same filesystem. It asserts equal device IDs and different valid ABI-v4 unique mount IDs.
 
-The test is skipped when the native addon or provisioned bind-mount fixture is unavailable. **A skipped test is not a pass.** No privileged bind-mount execution is claimed in this checkpoint. Qualification remains open until the test passes on a Linux runner with the required mount capability and the CI artifact records the environment/kernel details.
+The native Linux descriptor workflow now provisions a temporary same-filesystem bind mount with `sudo mount --bind` and passes its fixture path to the test. The workflow step fails if mount setup or the v4 distinction assertion fails; it does not convert a privileged setup failure into a pass. The test remains locally skippable when no fixture is provided, so only the exact-head CI job with the fixture provisioned counts as bind-mount qualification. The first run after this workflow change is pending; no pass is claimed until that exact-head step completes successfully.
 
 ## 4. Cross-directory coordinator call-site status
 
