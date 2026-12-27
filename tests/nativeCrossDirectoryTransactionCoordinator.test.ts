@@ -123,7 +123,7 @@ function child(root: string, mode: 'commit' | 'commit-twice' | 'recover' | 'read
 function assertRecovered(root: string) {
   assert.equal(fs.readFileSync(path.join(root, 'primary', 'state.json'), 'utf8'), 'new-state-generation');
   assert.equal(fs.readFileSync(path.join(root, 'backup', 'manifest.json'), 'utf8'), 'new-manifest-generation');
-  const tombstones = fs.readdirSync(path.join(root, 'primary')).filter(name => name.startsWith('.re-cross-dir-tomb-'));
+  const tombstones = fs.readdirSync(path.join(root, 'primary')).filter(name => name.startsWith('.re-tombstone-cross-dir-'));
   assert.equal(tombstones.length, 1, 'old predecessor must be retained, not deleted');
   assert.equal(fs.readFileSync(path.join(root, 'primary', tombstones[0]), 'utf8'), 'old-state-generation');
 }
@@ -151,7 +151,7 @@ test('successive root generations preserve historical receipts while verifying l
     assert.equal(recovered.status, 0, recovered.stderr);
     assert.equal(fs.readFileSync(path.join(root, 'primary', 'state.json'), 'utf8'), 'third-state-generation');
     assert.equal(fs.readFileSync(path.join(root, 'backup', 'manifest.json'), 'utf8'), 'new-manifest-generation');
-    const tombstones = fs.readdirSync(path.join(root, 'primary')).filter(name => name.startsWith('.re-cross-dir-tomb-'));
+    const tombstones = fs.readdirSync(path.join(root, 'primary')).filter(name => name.startsWith('.re-tombstone-cross-dir-'));
     assert.equal(tombstones.length, 2);
     assert.deepEqual(tombstones.map(name => fs.readFileSync(path.join(root, 'primary', name), 'utf8')).sort(),
       ['new-state-generation', 'old-state-generation']);
