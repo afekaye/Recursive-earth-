@@ -86,11 +86,11 @@ export class NativeOwnerProofTargetSetV3Ledger {
     const payloadBytes = this.validateCapability(capability);
     const payload = capability.payload;
     if (payload.expiresAtMs <= this.now()) throw new Error('owner_proof_v3_expired');
-    this.keyRegistry.assertCanVerify(capability.keyId);
+    this.keyRegistry.assertCanSign(capability.keyId);
     if (!(await this.signer.verify(payloadBytes, Buffer.from(capability.signatureBase64, 'base64'), capability.keyId))) {
       throw new Error('owner_proof_v3_signature_verification_failed');
     }
-    this.keyRegistry.assertCanVerify(capability.keyId);
+    this.keyRegistry.assertCanSign(capability.keyId);
     const prefix = this.prefix(payload.authorizationId);
     const reservation = encode({
       formatVersion: 3,
