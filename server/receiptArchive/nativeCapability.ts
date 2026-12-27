@@ -25,6 +25,17 @@ export interface NativeMountIdentityV4 {
   mntIdUniqueValid: true;
 }
 
+/** Durable root-directory identity read from the retained descriptor with fstat; mount ID remains a separate live-epoch value. */
+export interface NativeDirectoryDescriptorIdentityV5 {
+  identityAbiVersion: 5;
+  dev64: bigint;
+  ino64: bigint;
+  mode: number;
+  uid: number;
+  gid: number;
+  identityValid: true;
+}
+
 export interface NativeReceiptFileCapability {
   assertIdentity(expected: NativeReceiptEntryMetadata): void;
   read(maxBytes: number): Buffer;
@@ -44,6 +55,8 @@ export type NativePinnedMoveOutcome = 'moved' | 'stale' | 'absent' | 'uncertain'
 export interface NativeReceiptDirectoryCapability {
   /** Optional on legacy v3 adapters; required before enabling mount-identity-dependent transactions. */
   getMountIdentity?(): NativeMountIdentityV4;
+  /** Optional on legacy adapters; required to persist and revalidate a participant root across restart epochs. */
+  getDirectoryIdentity?(): NativeDirectoryDescriptorIdentityV5;
   assertPrivate(): void;
   lockExclusive(): void;
   assertLocked(): void;
@@ -127,6 +140,58 @@ export function assertNativeMountIdentityV4Unchanged(
   const actual = requireNativeMountIdentityV4(directory);
   if (actual.mntIdUnique !== expected.mntIdUnique) {
     throw new Error("native_participant_mount_identity_changed");
+  }
+  return actual;
+}
+
+
+export interface NativeReceiptDirectoryIdentityV5Capability extends NativeReceiptDirectoryCapability {
+  getDirectoryIdentity(): NativeDirectoryDescriptorIdentityV5;
+}
+
+export function isNativeReceiptDirectoryIdentityV5Capability(
+  value: unknown,
+): value is NativeReceiptDirectoryIdentityV5Capability {
+  return isNativeReceiptDirectoryCapability(value) &&
+    typeof (value as NativeReceiptDirectoryCapability).getDirectoryIdentity === "function";
+}
+
+export function requireNativeDirectoryIdentityV5(
+  directory: NativeReceiptDirectoryCapability,
+): NativeDirectoryDescriptorIdentityV5 {
+  const identity = directory.getDirectoryIdentity?.();
+  if (!identity || identity.identityAbiVersion !== 5 || identity.identityValid !== true ||
+      typeof identity.dev64 !== "bigint" || typeof identity.ino64 !== "bigint" ||
+      identity.dev64 < 0n || identity.ino64 < 0n ||
+      !Number.isInteger(identity.mode) || (identity.mode & 0o170000) !== 0o040000 ||
+      !Number.isInteger(identity.uid) || identity.uid < 0 || identity.uid > 0xffffffff ||
+      !Number.isInteger(identity.gid) || identity.gid < 0 || identity.gid > 0xffffffff) {
+    throw new Error("Native participant lacks a valid descriptor-bound directory identity ABI v5.");
+  }
+  return identity;
+}
+
+/**
+ * Compare durable directory identity after reopening a participant from its
+ * trusted root. Capture a new ABI v4 mount ID separately for the current live
+ * epoch; never store that mount ID in the restart-stable participant identity.
+ */
+export function assertNativeDirectoryIdentityV5Unchanged(
+  directory: NativeReceiptDirectoryCapability,
+  expected: NativeDirectoryDescriptorIdentityV5,
+): NativeDirectoryDescriptorIdentityV5 {
+  if (!expected || expected.identityAbiVersion !== 5 || expected.identityValid !== true ||
+      typeof expected.dev64 !== "bigint" || typeof expected.ino64 !== "bigint" ||
+      expected.dev64 < 0n || expected.ino64 < 0n ||
+      !Number.isInteger(expected.mode) || (expected.mode & 0o170000) !== 0o040000 ||
+      !Number.isInteger(expected.uid) || expected.uid < 0 || expected.uid > 0xffffffff ||
+      !Number.isInteger(expected.gid) || expected.gid < 0 || expected.gid > 0xffffffff) {
+    throw new Error("Expected native participant directory identity is invalid.");
+  }
+  const actual = requireNativeDirectoryIdentityV5(directory);
+  if (actual.dev64 !== expected.dev64 || actual.ino64 !== expected.ino64 ||
+      actual.mode !== expected.mode || actual.uid !== expected.uid || actual.gid !== expected.gid) {
+    throw new Error("native_participant_directory_identity_changed");
   }
   return actual;
 }
