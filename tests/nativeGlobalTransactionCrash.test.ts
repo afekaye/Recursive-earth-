@@ -359,7 +359,7 @@ test('SIGKILL releases participant and coordinator kernel locks to a blocked fre
         successorFile,
       }),
     ], { cwd: process.cwd(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
-    successor.stderr.setEncoding('utf8').on('data', chunk => { successorStderr += chunk; });
+    successor.stderr?.setEncoding('utf8').on('data', chunk => { successorStderr += chunk; });
     successorClosed = new Promise(resolve => {
       successor!.once('close', (code, signal) => resolve({ code, signal }));
     });
