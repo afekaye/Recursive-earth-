@@ -52,6 +52,9 @@ class CandidateApprovalTests(unittest.TestCase):
     def test_rejects_non_boolean_pause(self):
         c=copy.deepcopy(self.candidate);c["paused"]=1
         with self.assertRaisesRegex(ApprovalError,"paused must be boolean"): self.verify(candidate=c)
+    def test_rejects_non_string_members_without_type_error(self):
+        c=copy.deepcopy(self.candidate);c["members"]=[{"not":"hashable"}]
+        with self.assertRaisesRegex(ApprovalError,"members must be non-empty strings"):self.verify(candidate=c)
     def test_rejects_boolean_schema_version(self):
         c=copy.deepcopy(self.candidate);c["migration"]["source_schema_version"]=True
         with self.assertRaisesRegex(ApprovalError,"source_schema_version"): self.verify(candidate=c)
