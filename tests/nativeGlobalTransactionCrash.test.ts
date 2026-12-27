@@ -56,6 +56,20 @@ const childProgram = `
       );
       const { intent_sha256: _intentDigest, ...intentBody } = args.intent;
       coordinator.execute(intentBody);
+    } else if (args.mode === 'snapshot') {
+      globalStore.runWithConsistentReadSnapshot(() => {
+        const readHeads = () => args.participants.map(item =>
+          stores.get(item.participantId).readLatestJournal(item.participantId)?.journal_sha256 ?? null,
+        );
+        const before = readHeads();
+        fs.writeFileSync(args.readyFile, JSON.stringify(before));
+        const pause = new Int32Array(new SharedArrayBuffer(4));
+        while (!fs.existsSync(args.releaseFile)) Atomics.wait(pause, 0, 0, 5);
+        const after = readHeads();
+        if (JSON.stringify(after) !== JSON.stringify(before)) {
+          throw new Error('mixed_generation_observed_inside_consistent_snapshot');
+        }
+      });
     } else if (args.mode === 'local') {
       const item = args.participants[0];
       const store = stores.get(item.participantId);
@@ -311,8 +325,10 @@ test('simultaneous global/local writers serialize on the participant directory u
       } else {
         assert.equal(globalReceipt, false, 'losing global writer must not publish a terminal receipt');
         assert.equal(actual, Buffer.from(localArgs.participants[0].localPayload, 'base64').toString('utf8'));
-        assert.throws(() => recover(f), /global_transaction_predecessor_cas_conflict/,
-          'restart recovery must keep the stale global intent fail-closed after the local winner');
+        assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
+          `re-global-intent-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), false,
+          'stale global intent must be rejected before durable publication');
+        assert.deepEqual(recover(f), [], 'no stale intent should remain for restart recovery');
       }
     } finally {
       f.cleanup();
@@ -339,8 +355,10 @@ test('global and local writers fail closed in either serialization order', () =>
         const local = runChild(localArgs);
         assert.equal(local.status, 0, local.stderr);
         const global = runChild(globalArgs);
-        assert.notEqual(global.status, 0, 'global writer must reject the stale participant journal predecessor');
+        assert.notEqual(global.status, 0, 'global writer must reject the stale participant journal predecessor before intent publication');
         assert.equal(fs.readFileSync(path.join(f.participants[0].root, f.participants[0].targetName), 'utf8'), 'local-result');
+        assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
+          `re-global-intent-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), false);
         assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
           `re-global-receipt-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), false);
       } else {
