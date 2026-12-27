@@ -6,6 +6,7 @@ import json
 from innovation_engine_journal_model import InnovationJournal
 from journal_v2_migration import MigrationError, validate_v2_candidate
 from lease_history_validator import LeaseCertificateVerifier
+from bounded_validation import bounded_json_dumps, bounded_json_loads
 
 
 class DualReadError(ValueError):
@@ -17,7 +18,7 @@ def _sha256(raw: bytes) -> str:
 
 
 def _canonical(value) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return bounded_json_dumps(value, max_bytes=16 * 1024 * 1024)
 
 
 def _v1_projection(candidate):
@@ -29,7 +30,15 @@ def verify_rollback_source(raw_v1: str, manifest: dict) -> str:
     if not isinstance(raw_v1, str) or not isinstance(manifest, dict):
         raise DualReadError("Rollback source or manifest is invalid")
     expected = manifest.get("source_sha256")
-    actual = _sha256(raw_v1.encode("utf-8"))
+    try:
+        raw_bytes = raw_v1.encode("utf-8")
+        if len(raw_bytes) > InnovationJournal.MAX_JOURNAL_BYTES:
+            raise DualReadError("Rollback source byte limit exceeded")
+        bounded_json_loads(raw_v1, max_bytes=InnovationJournal.MAX_JOURNAL_BYTES,
+                           max_depth=32, max_items=250_000)
+    except (ValueError, UnicodeEncodeError) as exc:
+        raise DualReadError("Rollback source is not bounded strict JSON: " + str(exc)) from exc
+    actual = _sha256(raw_bytes)
     if actual != expected:
         raise DualReadError("Original version-1 source bytes changed")
     return raw_v1
@@ -40,9 +49,14 @@ def prepare_dual_read_review(raw_v1: str, candidate_v2: dict,
     if not isinstance(raw_v1, str):
         return {"status": "QUARANTINED_NO_CUTOVER", "reason": "Source is not text",
                 "cutover_performed": False, "rollback_available": False}
-    source_sha = _sha256(raw_v1.encode("utf-8"))
     try:
-        source = json.loads(raw_v1)
+        source_bytes = raw_v1.encode("utf-8")
+        if len(source_bytes) > InnovationJournal.MAX_JOURNAL_BYTES:
+            raise DualReadError("Dual-read source byte limit exceeded")
+        source_sha = _sha256(source_bytes)
+        bounded_json_dumps(candidate_v2, max_bytes=16 * 1024 * 1024)
+        source = bounded_json_loads(raw_v1, max_bytes=InnovationJournal.MAX_JOURNAL_BYTES,
+                                    max_depth=32, max_items=250_000)
         source_journal = InnovationJournal.restore_json(raw_v1)
         validate_v2_candidate(candidate_v2, verifier)
         migration = candidate_v2["migration"]
