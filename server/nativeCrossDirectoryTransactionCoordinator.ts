@@ -78,6 +78,8 @@ interface JournalBody {
   format_version: 2;
   /** Trusted boot/mount-namespace epoch supplied by the service launcher; stable across process restarts, changes across reboot. */
   mount_epoch: string;
+  /** Unique mount identity of the root journal authority itself. */
+  root_mount_id_unique: string;
   generation: number;
   transaction_id: string;
   created_at: string;
@@ -259,9 +261,10 @@ function validateJournal(value: unknown): Journal {
   }
   const item = value as Record<string, unknown>;
   const fields = ['format_version', 'generation', 'transaction_id', 'created_at', 'participants', 'operations', 'journal_sha256'];
-  if (Object.keys(item).sort().join('|') !== fields.concat('mount_epoch').sort().join('|') ||
+  if (Object.keys(item).sort().join('|') !== fields.concat('mount_epoch', 'root_mount_id_unique').sort().join('|') ||
       item.format_version !== 2 || typeof item.mount_epoch !== 'string' ||
       !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(item.mount_epoch) ||
+      typeof item.root_mount_id_unique !== 'string' || !/^(0|[1-9][0-9]*)$/.test(item.root_mount_id_unique) ||
       !Number.isSafeInteger(item.generation) || (item.generation as number) < 1 ||
       typeof item.transaction_id !== 'string' ||
       !/^[a-f0-9-]{36}$/.test(item.transaction_id) || typeof item.created_at !== 'string' ||
@@ -334,6 +337,7 @@ function validateJournal(value: unknown): Journal {
   }
   const body: JournalBody = {
     format_version: 2, mount_epoch: item.mount_epoch as string,
+    root_mount_id_unique: item.root_mount_id_unique as string,
     generation: item.generation as number,
     transaction_id: item.transaction_id, created_at: item.created_at,
     participants, operations,
@@ -465,6 +469,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
       this.onPhase?.('after_stages_synced');
       const body: JournalBody = {
         format_version: 2, mount_epoch: this.mountEpoch,
+        root_mount_id_unique: requireNativeMountIdentityV4(this.root).mntIdUnique.toString(),
         generation: this.currentGeneration + 1,
         transaction_id: transactionId, created_at: new Date().toISOString(),
         participants, operations,
@@ -542,6 +547,14 @@ export class NativeCrossDirectoryTransactionCoordinator {
   private openJournalParticipants(journal: Journal): void {
     if (journal.mount_epoch !== this.mountEpoch) {
       throw new NativeCrossDirectoryTransactionError('Journal mount epoch differs from the trusted current boot epoch; recovery is blocked and evidence is preserved', 'UNCERTAIN');
+    }
+    let currentRootMountIdentity: ReturnType<typeof requireNativeMountIdentityV4>;
+    try { currentRootMountIdentity = requireNativeMountIdentityV4(this.root); }
+    catch (error) {
+      throw new NativeCrossDirectoryTransactionError(`Root journal authority lacks required mount identity v4: ${String(error)}`, 'UNCERTAIN');
+    }
+    if (currentRootMountIdentity.mntIdUnique.toString() !== journal.root_mount_id_unique) {
+      throw new NativeCrossDirectoryTransactionError('Root journal authority mount identity changed; recovery evidence was preserved', 'UNCERTAIN');
     }
     for (const participant of journal.participants) {
       const metadata = entry(this.root, participant.name);
