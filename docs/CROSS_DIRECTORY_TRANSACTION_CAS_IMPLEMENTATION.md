@@ -1,0 +1,38 @@
+# Cross-directory transaction coordinator v2 — implementation candidate
+
+**Base:** PR #321 exact head `e41e2a0cd8948b742a39675f47ff3597e05bef60`.
+
+This isolated branch adds a TypeScript root-journal coordinator using the existing native C/Node-API descriptor capabilities. It is a prototype/release-gate candidate, not a production rollout.
+
+## Transaction shape
+
+- The retained store-root directory capability is the single exclusive transaction/read gate.
+- Every participant is opened as a child of that root; participant names are canonicalized and participant device/inode/mode identities are recorded in the root journal.
+- Staged bytes are written and synced in their staging participant before the root journal is published and the root directory synced.
+- The root journal records all participants and operations, exact target component names, stage/tombstone names, content digest/length, and expected predecessor identity plus digest.
+- Cross-participant publication uses the existing Node-API `publishFileBetween` binding to the C descriptor-relative `re_dir_publish_file_between` primitive with no-replace semantics.
+- Replace-if-expected first verifies exact v3 file identity and content digest, pins the predecessor, and moves it to a retained tombstone. The new stage is then published create-only. Tombstones are retained; this coordinator does not garbage-collect or delete old recovery points.
+- A root completion receipt binds the journal digest and all participant operations. The receipt is synced before root-journal unlink.
+- `recover()` and `withConsistentRead()` take the same root lock, complete recovery, and validate retained receipts before readers can proceed.
+
+## Crash boundaries exercised
+
+The new native integration suite runs each interrupted transaction in one OS process and recovery in a fresh OS process:
+
+1. After root intent durability.
+2. After predecessor tombstone rename but before participant-directory sync.
+3. After target publication but before participant-directory sync.
+4. After completion receipt durability but before journal unlink.
+5. After journal unlink but before root-directory sync.
+
+It also injects a foreign target replacement after durable intent and requires recovery to fail closed while preserving the foreign bytes and root journal. A successful replace must retain the predecessor tombstone and its original bytes.
+
+## Important remaining gates
+
+- The existing native pinned-move primitive performs an identity check followed by descriptor-relative rename and validates the moved tombstone afterward. A hostile replacement in the narrow check-to-rename interval can be displaced into the tombstone before the mismatch is detected. The coordinator preserves it and refuses publication, but this is not yet a kernel-atomic compare-and-swap of the directory entry. A stronger native CAS primitive and deterministic syscall-race test are still required before claiming strict no-displacement semantics.
+- The current TypeScript metadata surface exposes device/inode and timestamps but not a mount-unique identity field. Participant mount identity therefore remains an explicit native ABI qualification gap.
+- All readers and single-directory writers must actually route through the root gate. This PR exposes `withConsistentRead`; it does not yet migrate every production store/backup/audit/Owner-proof reader and writer.
+- Native C/Node-API methods are existing primitives; this PR adds no new native syscall ABI. The new tests qualify their composition, not a new C implementation.
+- No independent Agent 2 review is included. CI success is not acceptance.
+
+No existing PR head is rewritten. No merge, deployment, production database/Supabase operation, backup deletion, protected-data change or RECOIN transaction is performed.
