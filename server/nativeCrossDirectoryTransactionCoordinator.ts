@@ -373,8 +373,8 @@ export class NativeCrossDirectoryTransactionCoordinator {
         directory.assertPrivate();
         this.opened.set(name, directory);
         directory.lockExclusive();
-        directory.assertLocked();
         this.lockedParticipants.add(name);
+        directory.assertLocked();
         return { name, identity };
       });
       const operations: OperationRecord[] = [];
@@ -515,8 +515,8 @@ export class NativeCrossDirectoryTransactionCoordinator {
         directory.assertPrivate();
         this.opened.set(participant.name, directory);
         directory.lockExclusive();
-        directory.assertLocked();
         this.lockedParticipants.add(participant.name);
+        directory.assertLocked();
       }
     }
   }
