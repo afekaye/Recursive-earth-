@@ -153,7 +153,7 @@ function participantIdentity(entry: NativeReceiptEntryMetadata, directory: Nativ
       !Number.isInteger(entry.mode)) {
     throw new NativeCrossDirectoryTransactionError('Participant lacks exact native directory entry identity', 'CORRUPT');
   }
-  let mountIdentity;
+  let mountIdentity: ReturnType<typeof requireNativeMountIdentityV4>;
   try { mountIdentity = requireNativeMountIdentityV4(directory); }
   catch (error) {
     throw new NativeCrossDirectoryTransactionError(`Participant lacks required STATX_MNT_ID_UNIQUE ABI v4 identity: ${String(error)}`, 'UNCERTAIN');
@@ -396,8 +396,8 @@ export class NativeCrossDirectoryTransactionCoordinator {
           throw new NativeCrossDirectoryTransactionError(`Participant directory ${name} is absent or unsafe`, 'INVALID');
         }
         const directory = this.root.openChild(name);
-        const identity = participantIdentity(metadata, directory);
         this.root.assertChildIdentity(name, directory);
+        const identity = participantIdentity(metadata, directory);
         directory.assertPrivate();
         this.opened.set(name, directory);
         directory.lockExclusive();
@@ -553,7 +553,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
         const directory = this.root.openChild(participant.name);
         this.root.assertChildIdentity(participant.name, directory);
         directory.assertPrivate();
-        let actualMountIdentity;
+        let actualMountIdentity: ReturnType<typeof requireNativeMountIdentityV4>;
         try { actualMountIdentity = requireNativeMountIdentityV4(directory); }
         catch (error) {
           try { directory.close(); } catch { /* preserve fail-closed identity error */ }
