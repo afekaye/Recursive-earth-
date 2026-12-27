@@ -14,7 +14,7 @@ attacker_dir="$test_root/attacker"
 ready_fifo="$test_root/ready.fifo"
 release_fifo="$test_root/release.fifo"
 helper="/tmp/native_dirfd_broker_namespace_race_test"
-log="$test_root/broker.log"
+log="/tmp/native_dirfd_broker_race_${suffix}.log"
 
 cleanup() {
   if [[ -n "$broker_pid" ]]; then
@@ -24,6 +24,7 @@ cleanup() {
   if [[ "$service_created" == "1" ]]; then sudo userdel "$service_user" >/dev/null 2>&1 || true; fi
   if [[ "$app_created" == "1" ]]; then sudo userdel "$app_user" >/dev/null 2>&1 || true; fi
   sudo rm -rf -- "$test_root" "$helper"
+  rm -f -- "$log"
 }
 trap cleanup EXIT
 
@@ -50,12 +51,12 @@ cc -std=c11 -Wall -Wextra -Werror -O2 -pthread \
   "$repo_root/tests/native/native_dirfd_broker_namespace_race_test.c" \
   -o "$helper"
 
+mkfifo "$ready_fifo" "$release_fifo"
+chmod 0666 "$ready_fifo" "$release_fifo"
 sudo chown root:root "$test_root"
 sudo chmod 0755 "$test_root"
 sudo install -d -o "$service_user" -g "$service_user" -m 0700 "$archive_dir"
 sudo install -d -o "$app_user" -g "$app_user" -m 0700 "$attacker_dir"
-mkfifo "$ready_fifo" "$release_fifo"
-chmod 0666 "$ready_fifo" "$release_fifo"
 
 sudo -u "$service_user" -- "$helper" "$archive_dir" seed
 printf '%s' "foreign-replacement-must-not-enter" | sudo -u "$app_user" -- tee "$attacker_dir/replacement.dat" >/dev/null
