@@ -147,8 +147,8 @@ for (const phase of [
 }
 
 for (const phase of [
-  'after_tombstone_rename_before_parent_fsync',
-  'after_tombstone_rename_after_parent_fsync',
+  'file_tombstone_after_rename_before_parent_fsync',
+  'file_tombstone_after_parent_fsync',
 ]) {
   test('native C fresh-process recovery at ' + phase, { skip: !addonPath }, () => {
     const root = fixture();
