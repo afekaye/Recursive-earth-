@@ -10281,7 +10281,7 @@ export class RecursiveEarthStore {
         last_persist_error: this.lastPersistError,
         persistence_blocked_on_corruption: this.persistenceBlockedOnCorruption,
         last_recovery_event: this.lastRecoveryEvent,
-        backups: listBackupManifests(this.localBackupDir, this.nativeBackupDirectory ?? undefined, this.nativeBackupTransactions ?? undefined),
+        backups: listBackupManifests(this.localBackupDir, this.nativeBackupDirectory ?? undefined),
         quarantined_files: listQuarantinedFiles(this.quarantineDir, this.nativeQuarantineDirectory ?? undefined),
         last_encrypted_export_at: this.lastEncryptedExportAt,
         last_encrypted_restore_at: this.lastEncryptedRestoreAt,
