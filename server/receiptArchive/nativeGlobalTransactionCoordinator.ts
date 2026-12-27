@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   assertGlobalReceiptCompletesIntent,
   createParticipantReceipt,
+  deriveAppliedParticipantJournal,
   validateGlobalIntent,
   validateGlobalReceipt,
   type GlobalIntent,
@@ -77,8 +78,9 @@ export class NativeGlobalTransactionCoordinator {
           );
           if (!prepared) throw new Error('global_transaction_prepared_journal_missing');
           if (prepared.sequence !== (committed?.sequence ?? 0) + 1 ||
-              prepared.previous_journal_sha256 !== (committed?.journal_sha256 ?? null)) {
-            throw new Error('global_transaction_prepared_journal_predecessor_mismatch');
+              prepared.previous_journal_sha256 !== (committed?.journal_sha256 ?? null) ||
+              deriveAppliedParticipantJournal(prepared).journal_sha256 !== expected.next_journal_sha256) {
+            throw new Error('global_transaction_prepared_journal_predecessor_or_result_mismatch');
           }
           const applied = store.applyPreparedJournal(committed, prepared);
           if (applied.journal_sha256 !== expected.next_journal_sha256) {
