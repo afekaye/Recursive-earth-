@@ -190,7 +190,8 @@ test('Owner effect receipt retry preserves the first durable completion record',
     const nonceReplayCapability = await issueOwnerProofTargetSetCapabilityV3(
       signer, nonceReplayAuth, 3, canonical, keyRegistry,
     );
-    await assert.rejects(ledger.reserveAndIssue(nonceReplayCapability), /CONFLICT|conflict/,
+    await assert.rejects(ledger.reserveAndIssue(nonceReplayCapability), (error: unknown) =>
+      (error as { code?: unknown }).code === 'CONFLICT',
       'a nonce reservation cannot be rebound to a second authorization/payload');
     const receipt = {
       effectId: 'restore-effect-retry',
