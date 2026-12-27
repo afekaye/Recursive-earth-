@@ -863,3 +863,34 @@ test('Owner proof key lifecycle is durable, monotonic and fail-closed across reo
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('Owner-proof key revocation invalidates a previously captured effect precondition under the transaction lock', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-key-precondition-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const registry = new NativeOwnerProofKeyRegistry(directory, coordinator, () => 1_900_000_000_000);
+    registry.registerActive('owner-precondition-key');
+    const stale = registry.transactionPrecondition('owner-precondition-key');
+    registry.revoke('owner-precondition-key', 1);
+    assert.throws(() => coordinator.commit([{
+      name: 'protected-effect.json',
+      bytes: Buffer.from('must-not-publish'),
+      expectedCurrentSha256: null,
+    }], [stale]), /Transaction assertion precondition failed/);
+    assert.equal(directory.list().includes('protected-effect.json'), false,
+      'a stale active-key snapshot must not publish an effect after revocation');
+    const current = registry.transactionPrecondition('owner-precondition-key');
+    assert.throws(() => coordinator.commit([{
+      name: 'protected-effect.json',
+      bytes: Buffer.from('must-not-publish'),
+      expectedCurrentSha256: null,
+    }], [current]), /Transaction assertion precondition failed/,
+    'the current revoked-key head must also fail the v3 adapter key-state policy before commit');
+  } finally {
+    directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
