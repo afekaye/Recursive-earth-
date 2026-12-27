@@ -12,7 +12,7 @@ export interface OwnerProofSigner {
 }
 
 export interface OwnerProofPayload {
-  readonly formatVersion: 1;
+  readonly formatVersion: 2;
   readonly policyVersion: number;
   readonly authorizationId: string;
   readonly nonce: string;
@@ -23,6 +23,9 @@ export interface OwnerProofPayload {
   readonly archiveId: string;
   readonly generation: number;
   readonly manifestSha256: string;
+  readonly targetIdentity: string;
+  readonly expectedPredecessorSha256: string | null;
+  readonly issuedAtMs: number;
   readonly expiresAtMs: number;
 }
 
@@ -36,6 +39,7 @@ export interface OwnerProofCapability {
 export interface OwnerProofEffectReceipt {
   readonly effectId: string;
   readonly targetIdentity: string;
+  readonly expectedPredecessorSha256: string | null;
   readonly resultDigest: string;
   readonly completedAtMs: number;
   readonly outcome: 'committed' | 'replayed';
@@ -47,6 +51,7 @@ export type OwnerProofStatus =
 const MAX_PROOF_RECORD_BYTES = 64 * 1024;
 const SAFE_SHA256 = /^[a-f0-9]{64}$/;
 const SAFE_KEY_ID = /^[A-Za-z0-9._:-]{1,160}$/;
+const SAFE_TARGET_ID = /^[A-Za-z0-9._:-]{1,160}$/;
 
 function sha256(value: string | Buffer): string {
   return createHash('sha256').update(value).digest('hex');
@@ -64,14 +69,18 @@ function canonicalPayload(
     (authorization.provider !== 'local_hmac_session' && authorization.provider !== 'supabase_verified_session') ||
     typeof authorization.operation !== 'string' || !authorization.operation.trim() ||
     typeof authorization.archiveId !== 'string' || !authorization.archiveId.trim() ||
+    !SAFE_TARGET_ID.test(authorization.targetIdentity) ||
+    (authorization.expectedPredecessorSha256 !== null && !SAFE_SHA256.test(authorization.expectedPredecessorSha256)) ||
     !Number.isSafeInteger(policyVersion) || policyVersion < 1 ||
     !Number.isSafeInteger(authorization.generation) || authorization.generation < 0 ||
+    !Number.isSafeInteger(authorization.issuedAtMs) ||
     !Number.isSafeInteger(authorization.expiresAtMs) ||
+    authorization.issuedAtMs >= authorization.expiresAtMs ||
     !SAFE_SHA256.test(authorization.sessionBindingSha256) ||
     !SAFE_SHA256.test(authorization.manifestSha256)
   ) throw new Error('owner_proof_authorization_invalid');
   return {
-    formatVersion: 1,
+    formatVersion: 2,
     policyVersion,
     authorizationId: authorization.authorizationId,
     nonce: authorization.nonce,
@@ -82,6 +91,9 @@ function canonicalPayload(
     archiveId: authorization.archiveId,
     generation: authorization.generation,
     manifestSha256: authorization.manifestSha256.toLowerCase(),
+    targetIdentity: authorization.targetIdentity,
+    expectedPredecessorSha256: authorization.expectedPredecessorSha256,
+    issuedAtMs: authorization.issuedAtMs,
     expiresAtMs: authorization.expiresAtMs,
   };
 }
@@ -380,7 +392,8 @@ export class NativeOwnerProofLedger {
     authorizationId: string,
     receipt: OwnerProofEffectReceipt,
   ): 'recorded' | 'already_recorded' {
-    if (!receipt || !receipt.effectId || !receipt.targetIdentity ||
+    if (!receipt || !receipt.effectId || !SAFE_TARGET_ID.test(receipt.targetIdentity) ||
+        (receipt.expectedPredecessorSha256 !== null && !SAFE_SHA256.test(receipt.expectedPredecessorSha256)) ||
         !SAFE_SHA256.test(receipt.resultDigest) || !Number.isSafeInteger(receipt.completedAtMs) ||
         (receipt.outcome !== 'committed' && receipt.outcome !== 'replayed')) {
       throw new Error('owner_proof_effect_receipt_invalid');
@@ -393,12 +406,25 @@ export class NativeOwnerProofLedger {
         typeof consumed.consumedAtMs !== 'number' || !Number.isSafeInteger(consumed.consumedAtMs) || receipt.completedAtMs < consumed.consumedAtMs) {
       throw new Error('owner_proof_consumption_corrupt');
     }
-    const record = encode({ authorizationId, payloadSha256: consumed.payloadSha256, receipt });
+    const reservedBytes = this.readRecord(`${prefix}.reserved`);
+    if (!reservedBytes) throw new Error('owner_proof_reservation_missing');
+    const reservation = JSON.parse(reservedBytes.toString('utf8')) as {
+      payload?: OwnerProofPayload; payloadSha256?: string;
+    };
+    if (!reservation.payload || reservation.payloadSha256 !== consumed.payloadSha256 ||
+        sha256(encode(reservation.payload)) !== consumed.payloadSha256 ||
+        reservation.payload.authorizationId !== authorizationId ||
+        reservation.payload.targetIdentity !== receipt.targetIdentity ||
+        reservation.payload.expectedPredecessorSha256 !== receipt.expectedPredecessorSha256) {
+      throw new Error('owner_proof_effect_scope_mismatch');
+    }
+    const record = encode({ authorizationId, payloadSha256: consumed.payloadSha256, receipt, atomicCommit: false });
     const created = this.writeImmutable(`${prefix}.receipt`, record, (existingBytes) => {
       let existing: {
         authorizationId?: string;
         payloadSha256?: string;
         receipt?: OwnerProofEffectReceipt;
+        atomicCommit?: boolean;
       };
       try {
         existing = JSON.parse(existingBytes.toString('utf8')) as typeof existing;
@@ -408,9 +434,11 @@ export class NativeOwnerProofLedger {
       const prior = existing.receipt;
       if (existing.authorizationId !== authorizationId ||
           existing.payloadSha256 !== consumed.payloadSha256 ||
+          existing.atomicCommit !== false ||
           !prior ||
           prior.effectId !== receipt.effectId ||
           prior.targetIdentity !== receipt.targetIdentity ||
+          prior.expectedPredecessorSha256 !== receipt.expectedPredecessorSha256 ||
           prior.resultDigest !== receipt.resultDigest ||
           prior.outcome !== receipt.outcome ||
           !Number.isSafeInteger(prior.completedAtMs) ||
@@ -464,28 +492,44 @@ export class NativeOwnerProofLedger {
         !Number.isSafeInteger(consumed.consumedAtMs)) {
       throw new Error('owner_proof_consumption_corrupt');
     }
+    const reservedBytes = this.readRecord(`${prefix}.reserved`);
+    if (!reservedBytes) throw new Error('owner_proof_reservation_missing');
+    const reservation = JSON.parse(reservedBytes.toString('utf8')) as {
+      payload?: OwnerProofPayload; payloadSha256?: string;
+    };
+    if (!reservation.payload || reservation.payloadSha256 !== consumed.payloadSha256 ||
+        sha256(encode(reservation.payload)) !== consumed.payloadSha256 ||
+        reservation.payload.authorizationId !== authorizationId ||
+        reservation.payload.targetIdentity !== effect.targetName ||
+        reservation.payload.expectedPredecessorSha256 !== effect.expectedCurrentSha256) {
+      throw new Error('owner_proof_effect_scope_mismatch');
+    }
 
     const resultDigest = sha256(effect.bytes);
-    const targetIdentity = `${effect.targetName}:${effect.expectedCurrentSha256 ?? 'absent'}`;
+    const targetIdentity = effect.targetName;
     const receipt: OwnerProofEffectReceipt = {
       effectId: effect.effectId,
       targetIdentity,
+      expectedPredecessorSha256: effect.expectedCurrentSha256,
       resultDigest,
       completedAtMs: this.now(),
       outcome: 'committed',
     };
     const receiptName = `${prefix}.receipt`;
-    const receiptBytes = encode({ authorizationId, payloadSha256: consumed.payloadSha256, receipt });
+    const receiptBytes = encode({ authorizationId, payloadSha256: consumed.payloadSha256, receipt, atomicCommit: true });
     const existingReceipt = this.readRecord(receiptName);
     if (existingReceipt) {
-      let existing: { authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt };
+      let existing: { authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt; atomicCommit?: boolean };
       try { existing = JSON.parse(existingReceipt.toString('utf8')) as typeof existing; }
       catch { throw new Error('owner_proof_effect_receipt_corrupt'); }
       const prior = existing.receipt;
       if (existing.authorizationId !== authorizationId ||
           existing.payloadSha256 !== consumed.payloadSha256 ||
+          existing.atomicCommit !== true ||
           !prior || prior.effectId !== effect.effectId ||
-          prior.targetIdentity !== targetIdentity || prior.resultDigest !== resultDigest ||
+          prior.targetIdentity !== targetIdentity ||
+          prior.expectedPredecessorSha256 !== effect.expectedCurrentSha256 ||
+          prior.resultDigest !== resultDigest ||
           prior.outcome !== 'committed' || !Number.isSafeInteger(prior.completedAtMs) ||
           prior.completedAtMs < consumed.consumedAtMs!) {
         throw new Error('owner_proof_effect_receipt_conflict');
@@ -510,14 +554,16 @@ export class NativeOwnerProofLedger {
     } catch (error) {
       const winner = this.readRecord(receiptName);
       if (winner) {
-        let existing: { authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt };
+        let existing: { authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt; atomicCommit?: boolean };
         try { existing = JSON.parse(winner.toString('utf8')) as typeof existing; }
         catch { throw error; }
         const prior = existing.receipt;
         if (existing.authorizationId === authorizationId &&
             existing.payloadSha256 === consumed.payloadSha256 &&
+            existing.atomicCommit === true &&
             prior?.effectId === effect.effectId &&
             prior.targetIdentity === targetIdentity &&
+            prior.expectedPredecessorSha256 === effect.expectedCurrentSha256 &&
             prior.resultDigest === resultDigest &&
             prior.outcome === 'committed' &&
             Number.isSafeInteger(prior.completedAtMs) &&
@@ -565,11 +611,15 @@ export class NativeOwnerProofLedger {
       const receiptBytes = this.readRecord(`${prefix}.receipt`);
       if (!receiptBytes) return { state: 'pending_unknown' };
       const receipt = JSON.parse(receiptBytes.toString('utf8')) as {
-        authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt;
+        authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt; atomicCommit?: boolean;
       };
       if (receipt.authorizationId !== authorizationId || receipt.payloadSha256 !== reserved.payloadSha256 ||
-          !receipt.receipt || !SAFE_SHA256.test(receipt.receipt.resultDigest)) return { state: 'corrupt' };
-      return { state: 'completed' };
+          !receipt.receipt || !SAFE_SHA256.test(receipt.receipt.resultDigest) ||
+          receipt.receipt.targetIdentity !== reserved.payload.targetIdentity ||
+          receipt.receipt.expectedPredecessorSha256 !== reserved.payload.expectedPredecessorSha256) return { state: 'corrupt' };
+      // A separately appended receipt does not prove that the protected effect
+      // and receipt committed atomically under the store coordinator.
+      return receipt.atomicCommit === true ? { state: 'completed' } : { state: 'pending_unknown' };
     } catch {
       return { state: 'corrupt' };
     }
@@ -599,5 +649,10 @@ export async function revalidateAndConsumeOwnerProof(
 ): Promise<'consumed' | 'already_consumed'> {
   const authorization = await authorizeOwnerArchiveSession(context, scope, sessionDependencies);
   if (!authorization.ok) throw new Error(`owner_proof_revalidation_denied:${authorization.reason}`);
-  return ledger.consume(capability, authorization);
+  return ledger.consume(capability, {
+    ...authorization,
+    // Preserve the original signed issuance instant while revalidating all
+    // current actor, provider, session, role, revocation and scope facts.
+    issuedAtMs: capability.payload.issuedAtMs,
+  });
 }

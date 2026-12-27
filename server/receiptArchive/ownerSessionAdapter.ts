@@ -20,6 +20,8 @@ export interface OwnerArchiveScope {
   readonly archiveId: string;
   readonly generation: number;
   readonly manifestSha256: string;
+  readonly targetIdentity: string;
+  readonly expectedPredecessorSha256: string | null;
   readonly expiresAtMs: number;
   readonly nonce: string;
   readonly authorizationId: string;
@@ -47,6 +49,9 @@ export interface OwnerSessionAuthorization {
   readonly archiveId: string;
   readonly generation: number;
   readonly manifestSha256: string;
+  readonly targetIdentity: string;
+  readonly expectedPredecessorSha256: string | null;
+  readonly issuedAtMs: number;
   readonly expiresAtMs: number;
   readonly nonce: string;
   readonly authorizationId: string;
@@ -95,6 +100,8 @@ export async function authorizeOwnerArchiveSession(
     !Number.isSafeInteger(scope.generation) ||
     scope.generation < 0 ||
     !SHA256_HEX.test(scope.manifestSha256) ||
+    !SAFE_ID.test(scope.targetIdentity) ||
+    (scope.expectedPredecessorSha256 !== null && !SHA256_HEX.test(scope.expectedPredecessorSha256)) ||
     !SAFE_ID.test(scope.nonce) ||
     !SAFE_ID.test(scope.authorizationId) ||
     !Number.isSafeInteger(scope.expiresAtMs)
@@ -166,6 +173,9 @@ export async function authorizeOwnerArchiveSession(
     archiveId: scope.archiveId,
     generation: scope.generation,
     manifestSha256: scope.manifestSha256.toLowerCase(),
+    targetIdentity: scope.targetIdentity,
+    expectedPredecessorSha256: scope.expectedPredecessorSha256,
+    issuedAtMs: now,
     expiresAtMs: scope.expiresAtMs,
     nonce: scope.nonce,
     authorizationId: scope.authorizationId,

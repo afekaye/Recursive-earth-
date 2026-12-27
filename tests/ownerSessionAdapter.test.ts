@@ -13,6 +13,8 @@ const scope: OwnerArchiveScope = {
   archiveId: 'archive-main',
   generation: 7,
   manifestSha256: 'a'.repeat(64),
+  targetIdentity: 'archive-target',
+  expectedPredecessorSha256: null,
   expiresAtMs: NOW + 30_000,
   nonce: 'nonce-7',
   authorizationId: 'authz-7',
@@ -47,6 +49,9 @@ test('authorizes a current local Owner and returns a domain-separated session bi
   assert.equal(result.provider, 'local_hmac_session');
   assert.match(result.sessionBindingSha256, /^[a-f0-9]{64}$/);
   assert.equal(result.manifestSha256, 'a'.repeat(64));
+  assert.equal(result.targetIdentity, scope.targetIdentity);
+  assert.equal(result.expectedPredecessorSha256, null);
+  assert.equal(result.issuedAtMs, NOW);
   assert.equal(result.expiresAtMs, scope.expiresAtMs);
 });
 
