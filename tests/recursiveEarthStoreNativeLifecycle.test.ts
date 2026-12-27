@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { registerGracefulShutdown } from '../server/gracefulShutdown.ts';
 import { RecursiveEarthStore } from '../server/store.ts';
+import { createEncryptedBackupBundle, decryptAndVerifyEncryptedBackupInIsolation } from '../server/backupManager.ts';
 import { createNativeStoreTestDependencies } from './helpers/nativeStoreTestDependencies.ts';
 
 test('RecursiveEarthStore native dependency factory is injectable and close is idempotent', () => {
@@ -184,8 +185,10 @@ test('expired native staged imports are removed post-order through pinned descri
   });
   type StageRecord = {
     stageId: string; backupId: string; stagedDir: string; stagedFilePath: string;
+    stageName: string; stageEntry: any;
     payloadSha256: string; expiresAtMs: number; preview: object;
   };
+  const stagingCapability = (store as unknown as { nativeImportStagingDirectory: { listEntries(): any[] } }).nativeImportStagingDirectory;
   const internals = store as unknown as {
     stagedEncryptedImports: Map<string, StageRecord>;
     pruneExpiredStagedImports(): void;
@@ -199,8 +202,11 @@ test('expired native staged imports are removed post-order through pinned descri
     fs.writeFileSync(stagedFilePath, '{"safe":true}', { mode: 0o600 });
     fs.writeFileSync(path.join(stagedDir, '.staging-meta.json'), '{"owned":true}', { mode: 0o600 });
     fs.writeFileSync(path.join(nestedDir, 'nested.txt'), 'nested', { mode: 0o600 });
+    const stagedName = path.basename(stagedDir);
+    const stagedEntry = stagingCapability.listEntries().find(entry => entry.name === stagedName)!;
     internals.stagedEncryptedImports.set('stg_expired_native', {
       stageId: 'stg_expired_native', backupId: 'backup-test', stagedDir, stagedFilePath,
+      stageName: stagedName, stageEntry: stagedEntry,
       payloadSha256: 'a'.repeat(64), expiresAtMs: Date.now() - 1, preview: {},
     });
     internals.pruneExpiredStagedImports();
@@ -209,9 +215,11 @@ test('expired native staged imports are removed post-order through pinned descri
 
     const unsafeDir = fs.mkdtempSync(path.join(stagingRoot, 're-import-stage-unsafe-'));
     fs.symlinkSync('/etc/passwd', path.join(unsafeDir, 'unexpected-link'));
+    const unsafeName = path.basename(unsafeDir);
+    const unsafeEntry = stagingCapability.listEntries().find(entry => entry.name === unsafeName)!;
     internals.stagedEncryptedImports.set('stg_unsafe_native', {
       stageId: 'stg_unsafe_native', backupId: 'backup-test', stagedDir: unsafeDir,
-      stagedFilePath: path.join(unsafeDir, 'missing.json'), payloadSha256: 'b'.repeat(64),
+      stagedFilePath: path.join(unsafeDir, 'missing.json'), stageName: unsafeName, stageEntry: unsafeEntry, payloadSha256: 'b'.repeat(64),
       expiresAtMs: Date.now() - 1, preview: {},
     });
     internals.pruneExpiredStagedImports();
@@ -317,9 +325,9 @@ test('store close retries only native capabilities whose close previously failed
   try {
     assert.throws(() => store.close(), /close is incomplete/);
     assert.equal(store.isClosed(), true, 'store rejects new work after the first close attempt');
-    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 1, displaced: 1, staging: 0, store: 1 });
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 1, displaced: 1, staging: 1, store: 1 });
     store.close();
-    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 2, displaced: 1, staging: 0, store: 1 },
+    assert.deepEqual(closeAttempts, { quarantine: 1, backup: 2, displaced: 1, staging: 1, store: 1 },
       'only the capability whose close failed is retried');
   } finally {
     store.close();
@@ -379,6 +387,72 @@ test('native backup status snapshot reads primary and last-good through the shar
     assert.ok(Array.isArray(snapshot.quarantined_files));
   } finally {
     store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('native store startup reconstructs authenticated encrypted import sessions after process restart', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-import-stage-startup-recovery-'));
+  const secretName = 'RECURSIVE_EARTH_IMPORT_STAGING_SECRET';
+  const previousSecret = process.env[secretName];
+  process.env[secretName] = 'test-only-import-stage-authentication-secret-2026';
+  const options = {
+    dataFile: path.join(root, 'recursive-earth-state.json'),
+    backupRoot: root,
+    nativePersistenceFactory: (paths: Parameters<typeof createNativeStoreTestDependencies>[0]) =>
+      createNativeStoreTestDependencies(paths),
+  };
+  let store: RecursiveEarthStore | undefined;
+  let recoveredStore: RecursiveEarthStore | undefined;
+  try {
+    store = new RecursiveEarthStore(options);
+    const internals = store as unknown as {
+      state: unknown;
+      nativeImportStagingDirectory: NonNullable<unknown>;
+    };
+    const stagingCapability = internals.nativeImportStagingDirectory as {
+      assertPrivate(): void;
+    };
+    const bundle = createEncryptedBackupBundle({
+      state: internals.state,
+      passphrase: 'test encrypted backup recovery phrase',
+    });
+    const staged = decryptAndVerifyEncryptedBackupInIsolation({
+      bundleInput: bundle,
+      passphrase: 'test encrypted backup recovery phrase',
+      stagingRootDir: path.join(root, 'staging'),
+      stagingDirectoryCapability: stagingCapability as never,
+      stageExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      validateState: (value: unknown): value is Record<string, unknown> =>
+        Boolean(value && typeof value === 'object' && !Array.isArray(value)),
+    });
+    assert.equal(staged.ok, true, staged.error);
+    assert.ok(staged.stageId);
+    store.close();
+    store = undefined;
+
+    recoveredStore = new RecursiveEarthStore(options);
+    const recovered = (recoveredStore as unknown as {
+      stagedEncryptedImports: Map<string, {
+        stageId: string;
+        backupId: string;
+        payloadSha256: string;
+        preserveForRecovery?: boolean;
+        preview: { verification: { valid_and_recoverable: boolean } };
+      }>;
+    }).stagedEncryptedImports.get(staged.stageId!);
+    assert.ok(recovered, 'authenticated stage is reconstructed into the fresh store process');
+    assert.equal(recovered.stageId, staged.stageId);
+    assert.equal(recovered.backupId, bundle.backup_id);
+    assert.equal(recovered.payloadSha256, staged.payloadSha256);
+    assert.equal(recovered.preserveForRecovery, true);
+    assert.equal(recovered.preview.verification.valid_and_recoverable, true);
+  } finally {
+    try { store?.close(); } catch { /* preserve test assertion */ }
+    try { recoveredStore?.close(); } catch { /* preserve test assertion */ }
+    if (previousSecret === undefined) delete process.env[secretName];
+    else process.env[secretName] = previousSecret;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

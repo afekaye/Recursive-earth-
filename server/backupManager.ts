@@ -3,7 +3,7 @@ import os from 'os';
 import path from 'path';
 import zlib from 'zlib';
 import crypto from 'crypto';
-import type { NativeReceiptDirectoryCapability } from './receiptArchive/nativeCapability.ts';
+import type { NativeReceiptDirectoryCapability, NativeReceiptEntryMetadata } from './receiptArchive/nativeCapability.ts';
 import type { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
 import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
 import { publishNativeBackupFile, readNativeBackupFile, quarantineNativeBackupFile } from './receiptArchive/nativeBackupOperations.ts';
@@ -1243,7 +1243,7 @@ export function cleanupAbandonedStagingDirs(params: {
 }
 
 const FORBIDDEN_EXPORT_KEY_REGEX =
-  /^(active_?session_?tokens?|session_?tokens?|api_?keys?|gemini_?api_?key|service_?role_?key|supabase_?service_?role_?key|supabase_?anon_?key|signing_?secrets?|vault_?secrets?|server_?credentials|access_?tokens?|refresh_?tokens?|private_?keys?|env_?secrets?)$/i;
+  /^(active_?session_?tokens?|session_?tokens?|api_?keys?|gemini_?api_?key|service_?role_?key|supabase_?service_?role_?key|supabase_?anon_?key|signing_?secrets?|vault_?secrets?|server_?credentials|access_?tokens?|refresh_?tokens?|private_?keys?|env_?secrets?|import_?staging_?secrets?)$/i;
 
 const RUNTIME_ENV_SECRET_NAMES = [
   'GEMINI_API_KEY',
@@ -1255,6 +1255,7 @@ const RUNTIME_ENV_SECRET_NAMES = [
   'RECURSIVE_EARTH_OWNER_PASSCODE',
   'RECURSIVE_EARTH_IP_VAULT_SECRET',
   'RECURSIVE_EARTH_SIGNING_SECRET',
+  'RECURSIVE_EARTH_IMPORT_STAGING_SECRET',
 ] as const;
 
 function stripForbiddenExportKeys(value: unknown): unknown {
@@ -1328,6 +1329,385 @@ function deriveScryptKey(
     p: params.p,
     maxmem: SCRYPT_MAXMEM,
   });
+}
+
+
+type NativeImportStageDirectoryIdentity = {
+  dev64: string;
+  ino64: string;
+  mode: number;
+  uid: number;
+  gid: number;
+};
+
+type NativeEncryptedImportStageMetadataV1 = {
+  format_version: 1;
+  stage_id: string;
+  stage_name: string;
+  backup_id: string;
+  created_at: string;
+  verified_at: string;
+  schema_version: string;
+  encrypted_bytes: number;
+  payload_file: 'decrypted-state.json';
+  payload_bytes: number;
+  payload_sha256: string;
+  expires_at: string;
+  counts: BackupRecordCounts;
+  root_identity: NativeImportStageDirectoryIdentity;
+  stage_identity: NativeImportStageDirectoryIdentity;
+  mac_sha256: string;
+};
+
+export type RecoveredNativeEncryptedImportStage<T> = {
+  stageId: string;
+  stageName: string;
+  stageEntry: NativeReceiptEntryMetadata;
+  backupId: string;
+  createdAt: string;
+  schemaVersion: string;
+  encryptedBytes: number;
+  payloadSha256: string;
+  expiresAtMs: number;
+  verification: BackupVerificationReport;
+  state: T;
+};
+
+function nativeImportStageMacKey(): Buffer {
+  const secret = process.env.RECURSIVE_EARTH_IMPORT_STAGING_SECRET?.trim();
+  if (!secret || Buffer.byteLength(secret, 'utf8') < 32) {
+    throw new Error('RECURSIVE_EARTH_IMPORT_STAGING_SECRET must contain at least 32 UTF-8 bytes for authenticated native import staging.');
+  }
+  return crypto.createHmac('sha256', secret)
+    .update('recursive-earth/native-encrypted-import-stage/v1', 'utf8')
+    .digest();
+}
+
+function nativeImportStageIdentity(directory: NativeReceiptDirectoryCapability): NativeImportStageDirectoryIdentity {
+  const identity = directory.getDirectoryIdentity?.();
+  if (!identity || identity.identityAbiVersion !== 5 || identity.identityValid !== true ||
+      typeof identity.dev64 !== 'bigint' || typeof identity.ino64 !== 'bigint') {
+    throw new Error('native_import_stage_directory_identity_v5_required');
+  }
+  return {
+    dev64: identity.dev64.toString(),
+    ino64: identity.ino64.toString(),
+    mode: identity.mode,
+    uid: identity.uid,
+    gid: identity.gid,
+  };
+}
+
+function assertNativeImportStageIdentity(
+  directory: NativeReceiptDirectoryCapability,
+  expected: NativeImportStageDirectoryIdentity,
+): void {
+  const actual = nativeImportStageIdentity(directory);
+  if (actual.dev64 !== expected.dev64 || actual.ino64 !== expected.ino64 ||
+      actual.mode !== expected.mode || actual.uid !== expected.uid || actual.gid !== expected.gid) {
+    throw new Error('native_import_stage_directory_identity_changed');
+  }
+}
+
+function readNativeImportStageFile(
+  directory: NativeReceiptDirectoryCapability,
+  name: string,
+  maxBytes: number,
+): { bytes: Buffer; entry: NativeReceiptEntryMetadata } {
+  const entry = directory.listEntries().find(item => item.name === name);
+  if (!entry || entry.type !== 'file' || entry.size < 0 || entry.size > maxBytes) {
+    throw new Error('native_import_stage_file_missing_or_invalid');
+  }
+  const file = directory.openReadArchive(name, entry);
+  try {
+    directory.assertEntryIdentity(name, file);
+    const chunks: Buffer[] = [];
+    let total = 0;
+    while (total <= maxBytes) {
+      const chunk = file.read(Math.min(1024 * 1024, maxBytes + 1 - total));
+      if (chunk.byteLength === 0) break;
+      total += chunk.byteLength;
+      if (total > maxBytes) throw new Error('native_import_stage_file_size_limit');
+      chunks.push(chunk);
+    }
+    file.assertUnchanged();
+    directory.assertEntryIdentity(name, file);
+    const bytes = Buffer.concat(chunks, total);
+    if (bytes.byteLength !== entry.size) throw new Error('native_import_stage_file_size_changed');
+    return { bytes, entry };
+  } finally {
+    file.close();
+  }
+}
+
+function publishNativeImportStageFile(
+  directory: NativeReceiptDirectoryCapability,
+  name: string,
+  bytes: Buffer,
+): void {
+  const temporaryName = `.re-import-stage-tmp-${crypto.randomUUID()}`;
+  const file = directory.createExclusive(temporaryName, 0o600);
+  let closed = false;
+  try {
+    let offset = 0;
+    while (offset < bytes.byteLength) {
+      const written = file.write(bytes.subarray(offset));
+      if (!Number.isSafeInteger(written) || written <= 0 || written > bytes.byteLength - offset) {
+        throw new Error('native_import_stage_short_write');
+      }
+      offset += written;
+    }
+    file.sync();
+    file.close();
+    closed = true;
+    directory.sync();
+    directory.publish(temporaryName, name, true);
+    directory.sync();
+    const readback = readNativeImportStageFile(directory, name, bytes.byteLength);
+    if (!readback.bytes.equals(bytes)) throw new Error('native_import_stage_publication_readback_mismatch');
+  } finally {
+    if (!closed) file.close();
+    // A temporary file is intentionally preserved after uncertain publication.
+  }
+}
+
+function signNativeImportStageMetadata(
+  metadata: Omit<NativeEncryptedImportStageMetadataV1, 'mac_sha256'>,
+): NativeEncryptedImportStageMetadataV1 {
+  const key = nativeImportStageMacKey();
+  try {
+    const mac = crypto.createHmac('sha256', key).update(JSON.stringify(metadata), 'utf8').digest('hex');
+    return { ...metadata, mac_sha256: mac };
+  } finally {
+    key.fill(0);
+  }
+}
+
+function verifyNativeImportStageMetadata(
+  metadata: NativeEncryptedImportStageMetadataV1,
+): boolean {
+  const { mac_sha256, ...body } = metadata;
+  if (!/^[a-f0-9]{64}$/.test(mac_sha256)) return false;
+  const key = nativeImportStageMacKey();
+  try {
+    const expected = crypto.createHmac('sha256', key).update(JSON.stringify(body), 'utf8').digest();
+    const actual = Buffer.from(mac_sha256, 'hex');
+    return actual.byteLength === expected.byteLength && crypto.timingSafeEqual(actual, expected);
+  } finally {
+    key.fill(0);
+  }
+}
+
+function createNativeEncryptedImportStage(params: {
+  root: NativeReceiptDirectoryCapability;
+  payload: Buffer;
+  backupId: string;
+  createdAt: string;
+  verifiedAt: string;
+  schemaVersion: string;
+  encryptedBytes: number;
+  counts: BackupRecordCounts;
+  expiresAt: string;
+}): { stageId: string; stageName: string; stageEntry: NativeReceiptEntryMetadata; payloadSha256: string } {
+  params.root.assertPrivate();
+  const rootIdentity = nativeImportStageIdentity(params.root);
+  const stageId = `stg_${crypto.randomUUID()}`;
+  const stageName = `re-import-stage-${stageId.slice(4)}`;
+  params.root.mkdir(stageName, 0o700);
+  params.root.sync();
+  const stageDirectory = params.root.openChild(stageName);
+  try {
+    stageDirectory.assertPrivate();
+    const stageIdentity = nativeImportStageIdentity(stageDirectory);
+    const payloadSha256 = sha256Hex(params.payload);
+    publishNativeImportStageFile(stageDirectory, 'decrypted-state.json', params.payload);
+    const metadataBody: Omit<NativeEncryptedImportStageMetadataV1, 'mac_sha256'> = {
+      format_version: 1,
+      stage_id: stageId,
+      stage_name: stageName,
+      backup_id: params.backupId,
+      created_at: params.createdAt,
+      verified_at: params.verifiedAt,
+      schema_version: params.schemaVersion,
+      encrypted_bytes: params.encryptedBytes,
+      payload_file: 'decrypted-state.json',
+      payload_bytes: params.payload.byteLength,
+      payload_sha256: payloadSha256,
+      expires_at: params.expiresAt,
+      counts: params.counts,
+      root_identity: rootIdentity,
+      stage_identity: stageIdentity,
+    };
+    publishNativeImportStageFile(
+      stageDirectory,
+      '.staging-meta.json',
+      Buffer.from(JSON.stringify(signNativeImportStageMetadata(metadataBody)), 'utf8'),
+    );
+    const rootEntry = params.root.listEntries().find(item => item.name === stageName);
+    if (!rootEntry || rootEntry.type !== 'directory') throw new Error('native_import_stage_root_entry_missing_after_publish');
+    return { stageId, stageName, stageEntry: rootEntry, payloadSha256 };
+  } finally {
+    stageDirectory.close();
+  }
+}
+
+/**
+ * Revalidate native staging after process restart. The HMAC binds the stage
+ * identity, parent identity, payload digest, bundle identity and expiry; reads
+ * stay pinned to opened descriptors. Invalid or uncertain entries are reported
+ * but never deleted here.
+ */
+export function recoverNativeEncryptedImportStages<T>(params: {
+  root: NativeReceiptDirectoryCapability;
+  validateState: (value: unknown) => value is T;
+}): { recovered: RecoveredNativeEncryptedImportStage<T>[]; errors: string[] } {
+  params.root.assertPrivate();
+  const rootIdentity = nativeImportStageIdentity(params.root);
+  const recovered: RecoveredNativeEncryptedImportStage<T>[] = [];
+  const errors: string[] = [];
+  for (const entry of params.root.listEntries()) {
+    if (!entry.name.startsWith('re-import-stage-')) continue;
+    if (entry.type !== 'directory') {
+      errors.push(`Refusing unexpected import staging entry type: ${entry.name}`);
+      continue;
+    }
+    let stageDirectory: NativeReceiptDirectoryCapability | undefined;
+    try {
+      stageDirectory = params.root.openChildArchive(entry.name, entry);
+      stageDirectory.assertPrivate();
+      const metadataBytes = readNativeImportStageFile(stageDirectory, '.staging-meta.json', 64 * 1024).bytes;
+      const parsed: unknown = JSON.parse(metadataBytes.toString('utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('native_import_stage_metadata_invalid');
+      const metadata = parsed as NativeEncryptedImportStageMetadataV1;
+      if (metadata.format_version !== 1 || metadata.stage_name !== entry.name ||
+          !/^stg_[0-9a-f-]{36}$/.test(metadata.stage_id) ||
+          entry.name !== `re-import-stage-${metadata.stage_id.slice(4)}` ||
+          metadata.payload_file !== 'decrypted-state.json' ||
+          !Number.isSafeInteger(metadata.payload_bytes) || metadata.payload_bytes < 1 ||
+          metadata.payload_bytes > MAX_IMPORT_PLAINTEXT_BYTES ||
+          !Number.isSafeInteger(metadata.encrypted_bytes) || metadata.encrypted_bytes < 1 ||
+          metadata.encrypted_bytes > MAX_IMPORT_CIPHERTEXT_BYTES ||
+          !/^[a-f0-9]{64}$/.test(metadata.payload_sha256) ||
+          !Number.isFinite(Date.parse(metadata.expires_at)) ||
+          !verifyNativeImportStageMetadata(metadata)) {
+        throw new Error('native_import_stage_metadata_authentication_failed');
+      }
+      assertNativeImportStageIdentity(params.root, metadata.root_identity);
+      if (JSON.stringify(rootIdentity) !== JSON.stringify(metadata.root_identity)) {
+        throw new Error('native_import_stage_root_identity_changed');
+      }
+      assertNativeImportStageIdentity(stageDirectory, metadata.stage_identity);
+      const payload = readNativeImportStageFile(stageDirectory, metadata.payload_file, MAX_IMPORT_PLAINTEXT_BYTES).bytes;
+      if (payload.byteLength !== metadata.payload_bytes || sha256Hex(payload) !== metadata.payload_sha256) {
+        throw new Error('native_import_stage_payload_integrity_failed');
+      }
+      const state: unknown = JSON.parse(payload.toString('utf8'));
+      const structure = hasValidBackupStructure(state);
+      if (!structure.ok || !structure.counts || !params.validateState(state)) {
+        throw new Error('native_import_stage_state_revalidation_failed');
+      }
+      const counts = metadata.counts;
+      const actual = structure.counts;
+      if (counts.users !== actual.users || counts.sectors !== actual.sectors ||
+          counts.descendants !== actual.descendants || counts.version_history_total !== actual.version_history_total ||
+          counts.ucre_records !== actual.ucre_records || counts.recoin_wallets !== actual.recoin_wallets ||
+          counts.recoin_ledger !== actual.recoin_ledger || counts.ecosystem_checkpoints !== actual.ecosystem_checkpoints ||
+          counts.audit_logs !== actual.audit_logs) {
+        throw new Error('native_import_stage_count_revalidation_failed');
+      }
+      const verifiedAt = metadata.verified_at;
+      const verification: BackupVerificationReport = {
+        backup_id: metadata.backup_id,
+        verified_at: verifiedAt,
+        valid_and_recoverable: true,
+        manifest_ok: true,
+        archive_exists: true,
+        archive_checksum_ok: true,
+        decompress_ok: true,
+        state_checksum_ok: true,
+        json_parse_ok: true,
+        tmpdir_roundtrip_ok: true,
+        structure_invariants_ok: true,
+        counts_match_manifest: true,
+        reconstructed_counts: actual,
+        checks: [
+          { name: 'native_stage_metadata_hmac', passed: true, detail: 'Authenticated staging metadata verified after process restart.' },
+          { name: 'native_stage_directory_identity', passed: true, detail: 'Parent and stage directory identities match authenticated metadata.' },
+          { name: 'native_stage_payload_sha256', passed: true, detail: 'Pinned staged payload read and SHA-256 verification passed.' },
+          { name: 'native_stage_state_revalidation', passed: true, detail: 'Recovered staged state passes structure, domain and count validation.' },
+        ],
+        errors: [],
+      };
+      recovered.push({
+        stageId: metadata.stage_id,
+        stageName: entry.name,
+        stageEntry: entry,
+        backupId: metadata.backup_id,
+        createdAt: metadata.created_at,
+        schemaVersion: metadata.schema_version,
+        encryptedBytes: metadata.encrypted_bytes,
+        payloadSha256: metadata.payload_sha256,
+        expiresAtMs: Date.parse(metadata.expires_at),
+        verification,
+        state: state as T,
+      });
+    } catch (error) {
+      errors.push(`Unable to revalidate staged import ${entry.name}: ${error instanceof Error ? error.message : 'unknown error'}`);
+    } finally {
+      try { stageDirectory?.close(); } catch (error) {
+        errors.push(`Unable to close staged import descriptor ${entry.name}: ${error instanceof Error ? error.message : 'unknown error'}`);
+      }
+    }
+  }
+  return { recovered, errors };
+}
+
+export function readNativeEncryptedImportStagePayload(params: {
+  root: NativeReceiptDirectoryCapability;
+  stageName: string;
+  expectedEntry: NativeReceiptEntryMetadata;
+  expectedSha256: string;
+}): Buffer {
+  params.root.assertPrivate();
+  if (params.expectedEntry.name !== params.stageName || params.expectedEntry.type !== 'directory') {
+    throw new Error('native_import_stage_expected_directory_identity_invalid');
+  }
+  const stageDirectory = params.root.openChildArchive(params.stageName, params.expectedEntry);
+  try {
+    const metadataBytes = readNativeImportStageFile(stageDirectory, '.staging-meta.json', 64 * 1024).bytes;
+    const metadata = JSON.parse(metadataBytes.toString('utf8')) as NativeEncryptedImportStageMetadataV1;
+    if (!verifyNativeImportStageMetadata(metadata) ||
+        metadata.format_version !== 1 ||
+        metadata.stage_name !== params.stageName ||
+        !/^stg_[0-9a-f-]{36}$/.test(metadata.stage_id) ||
+        params.stageName !== `re-import-stage-${metadata.stage_id.slice(4)}` ||
+        metadata.payload_file !== 'decrypted-state.json' ||
+        !Number.isSafeInteger(metadata.payload_bytes) || metadata.payload_bytes < 1 ||
+        metadata.payload_bytes > MAX_IMPORT_PLAINTEXT_BYTES ||
+        metadata.payload_sha256 !== params.expectedSha256) {
+      throw new Error('native_import_stage_metadata_authentication_failed');
+    }
+    assertNativeImportStageIdentity(params.root, metadata.root_identity);
+    assertNativeImportStageIdentity(stageDirectory, metadata.stage_identity);
+    const payload = readNativeImportStageFile(stageDirectory, metadata.payload_file, MAX_IMPORT_PLAINTEXT_BYTES).bytes;
+    if (payload.byteLength !== metadata.payload_bytes || sha256Hex(payload) !== params.expectedSha256) {
+      throw new Error('native_import_stage_payload_integrity_failed');
+    }
+    return payload;
+  } finally {
+    stageDirectory.close();
+  }
+}
+
+export function removeNativeEncryptedImportStage(
+  root: NativeReceiptDirectoryCapability,
+  stageName: string,
+  expectedEntry: NativeReceiptEntryMetadata,
+): void {
+  if (expectedEntry.name !== stageName || expectedEntry.type !== 'directory') {
+    throw new Error('native_import_stage_cleanup_expected_identity_invalid');
+  }
+  removePinnedDirectoryTree(root, stageName, expectedEntry);
 }
 
 export function createEncryptedBackupBundle<T>(params: {
@@ -1407,6 +1787,8 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
   passphrase: string;
   stagingRootDir?: string;
   stagingDirectoryCapability?: NativeReceiptDirectoryCapability;
+  stageId?: string;
+  stageExpiresAt?: string;
   validateState: (obj: unknown) => obj is T;
 }): {
   ok: boolean;
@@ -1414,6 +1796,9 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
   state?: T;
   stagedFilePath?: string;
   stagedDir?: string;
+  stageId?: string;
+  stageName?: string;
+  stageEntry?: NativeReceiptEntryMetadata;
   payloadSha256?: string;
   verification: BackupVerificationReport;
   error?: string;
@@ -1693,44 +2078,63 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
   // Write verified raw buffer directly into isolated staging directory and verify via chunked SHA-256
   let stagedDir: string | null = null;
   let stagedFilePath: string | null = null;
+  let stageId: string | undefined;
+  let stageName: string | undefined;
+  let stageEntry: NativeReceiptEntryMetadata | undefined;
   let stagedPayloadSha = actualPlainSha;
   let tmpdirRoundtripOk = false;
   try {
-    const baseTmp = params.stagingRootDir || os.tmpdir();
-    fs.mkdirSync(baseTmp, { recursive: true, mode: 0o700 });
-    stagedDir = fs.mkdtempSync(path.join(baseTmp, 're-import-stage-'));
-    stagedFilePath = path.join(stagedDir, 'decrypted-state.json');
-    atomicWriteFile(stagedFilePath, rawBuf);
-    rawBuf = null;
-    atomicWriteFile(
-      path.join(stagedDir, '.staging-meta.json'),
-      JSON.stringify({ backup_id: backupId, created_at: verifiedAt, pid: process.pid }, null, 2)
-    );
-    stagedPayloadSha = hashFileSha256Sync(stagedFilePath);
-    if (stagedPayloadSha !== actualPlainSha) {
-      throw new Error('Isolated staging write/read SHA-256 mismatch.');
+    if (params.stagingDirectoryCapability) {
+      const nativeStage = createNativeEncryptedImportStage({
+        root: params.stagingDirectoryCapability,
+        payload: rawBuf,
+        backupId,
+        createdAt: parsedBundle.created_at,
+        verifiedAt,
+        schemaVersion: parsedBundle.schema_version,
+        encryptedBytes: parsedBundle.encrypted_bytes,
+        counts: parsedBundle.counts,
+        expiresAt: params.stageExpiresAt || new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      });
+      stageId = nativeStage.stageId;
+      stageName = nativeStage.stageName;
+      stageEntry = nativeStage.stageEntry;
+      stagedDir = path.join(params.stagingRootDir || 'native-import-staging', stageName);
+      stagedFilePath = path.join(stagedDir, 'decrypted-state.json');
+      stagedPayloadSha = nativeStage.payloadSha256;
+      rawBuf = null;
+    } else {
+      const baseTmp = params.stagingRootDir || os.tmpdir();
+      fs.mkdirSync(baseTmp, { recursive: true, mode: 0o700 });
+      stagedDir = fs.mkdtempSync(path.join(baseTmp, 're-import-stage-'));
+      stagedFilePath = path.join(stagedDir, 'decrypted-state.json');
+      atomicWriteFile(stagedFilePath, rawBuf);
+      rawBuf = null;
+      atomicWriteFile(
+        path.join(stagedDir, '.staging-meta.json'),
+        JSON.stringify({ backup_id: backupId, created_at: verifiedAt, pid: process.pid }, null, 2)
+      );
+      stagedPayloadSha = hashFileSha256Sync(stagedFilePath);
+      if (stagedPayloadSha !== actualPlainSha) {
+        throw new Error('Isolated staging write/read SHA-256 mismatch.');
+      }
     }
+    if (stagedPayloadSha !== actualPlainSha) throw new Error('Isolated staging write/read SHA-256 mismatch.');
     tmpdirRoundtripOk = true;
     checks.push({
-      name: 'isolated_tmpdir_staging',
+      name: params.stagingDirectoryCapability ? 'descriptor_relative_authenticated_staging' : 'isolated_tmpdir_staging',
       passed: true,
-      detail: 'Staged decrypted state atomically inside isolated staging directory and verified chunked SHA-256.',
+      detail: params.stagingDirectoryCapability
+        ? 'Staged decrypted state through retained directory/file descriptors; authenticated metadata and pinned SHA-256 read-back passed.'
+        : 'Staged decrypted state atomically inside isolated staging directory and verified chunked SHA-256.',
     });
   } catch (err) {
     rawBuf = null;
     const msg = `Isolated staging failed: ${err instanceof Error ? err.message : 'unknown error'}`;
     errors.push(msg);
     checks.push({ name: 'isolated_tmpdir_staging', passed: false, detail: msg });
-    if (stagedDir) {
-      try {
-        if (params.stagingDirectoryCapability) {
-          removePinnedDirectoryTree(params.stagingDirectoryCapability, path.basename(stagedDir));
-        } else {
-          fs.rmSync(stagedDir, { recursive: true, force: true });
-        }
-      } catch {
-        // Ignore cleanup error
-      }
+    if (stagedDir && !params.stagingDirectoryCapability) {
+      try { fs.rmSync(stagedDir, { recursive: true, force: true }); } catch { /* preserve ambiguous native stage evidence */ }
     }
     return { ok: false, verification: failReport(backupId), error: msg };
   }
@@ -1783,9 +2187,9 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
 
   if (!validAndRecoverable && stagedDir) {
     try {
-      if (params.stagingDirectoryCapability) {
-        removePinnedDirectoryTree(params.stagingDirectoryCapability, path.basename(stagedDir));
-      } else {
+      if (params.stagingDirectoryCapability && stageName && stageEntry) {
+        removeNativeEncryptedImportStage(params.stagingDirectoryCapability, stageName, stageEntry);
+      } else if (!params.stagingDirectoryCapability) {
         fs.rmSync(stagedDir, { recursive: true, force: true });
       }
     } catch {
@@ -1793,6 +2197,9 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
     }
     stagedDir = null;
     stagedFilePath = null;
+    stageId = undefined;
+    stageName = undefined;
+    stageEntry = undefined;
   }
 
   const report: BackupVerificationReport = {
@@ -1827,6 +2234,9 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
     state: parsedState as T,
     stagedFilePath,
     stagedDir,
+    stageId,
+    stageName,
+    stageEntry,
     payloadSha256: stagedPayloadSha,
     verification: report,
   };
