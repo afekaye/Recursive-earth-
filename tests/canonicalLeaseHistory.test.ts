@@ -133,7 +133,7 @@ test("lease history rejects invalid signatures, non-voter identities and duplica
   await assert.rejects(history.appendGrantDurably(duplicate), /duplicate/);
 
   const outsider = command(1);
-  outsider.certificate.acknowledgements[0].peer_id = "peer-outsider";
+  outsider.certificate.acknowledgements[0].peer_id = "peer-0";
   await assert.rejects(history.appendGrantDurably(outsider), /not_from_current_voter/);
 });
 
