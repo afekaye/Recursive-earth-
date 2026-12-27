@@ -3,6 +3,7 @@ import type { NativeStoreTransactionCoordinator, NativeStoreTransactionEntry } f
 import type { OwnerSessionAuthorization } from './ownerSessionAdapter.ts';
 import type { OwnerProofSigner } from './ownerProofLifecycle.ts';
 import type { NativeOwnerProofKeyRegistry } from './ownerProofKeyRegistry.ts';
+import type { NativeOwnerProofTargetSetV3Ledger } from './ownerProofTargetSetV3Ledger.ts';
 import {
   assertCanonicalOwnerProofTargetSetUnchanged,
   type CanonicalOwnerProofTargetSet,
@@ -186,7 +187,7 @@ export async function commitOwnerProofTargetSetV3(input: {
   canonical: CanonicalOwnerProofTargetSet;
   keyRegistry: NativeOwnerProofKeyRegistry;
   effectId: string;
-  assertConsumed: (payloadSha256: string) => void;
+  ledger: NativeOwnerProofTargetSetV3Ledger;
   readRecord: (name: string) => Buffer | null;
   now?: () => number;
 }): Promise<'recorded' | 'already_recorded'> {
@@ -195,7 +196,7 @@ export async function commitOwnerProofTargetSetV3(input: {
   await verifyOwnerProofTargetSetCapabilityV3(
     input.signer, input.capability, input.authorization, input.canonical, input.keyRegistry, now,
   );
-  input.assertConsumed(input.capability.payloadSha256);
+  input.ledger.assertConsumed(input.capability.payloadSha256, input.capability.payload.authorizationId);
   // The final mutation-sensitive check is immediately adjacent to coordinator.commit.
   assertCanonicalOwnerProofTargetSetUnchanged(input.canonical);
 
@@ -257,6 +258,7 @@ export async function commitOwnerProofTargetSetV3(input: {
   try {
     input.coordinator.commit(coordinatorEntries, [
       input.keyRegistry.transactionPrecondition(input.capability.keyId),
+      input.ledger.transactionPrecondition(input.capability.payloadSha256, input.capability.payload.authorizationId),
     ]);
     return 'recorded';
   } catch (error) {
