@@ -541,7 +541,16 @@ export function quarantineCorruptFile(
   return info;
 }
 
-export function listQuarantinedFiles(quarantineDir: string, nativeDirectory?: NativeReceiptDirectoryCapability): QuarantinedFileInfo[] {
+export function listQuarantinedFiles(
+  quarantineDir: string,
+  nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
+): QuarantinedFileInfo[] {
+  if (nativeTransactions) {
+    return nativeTransactions.runWithConsistentReadSnapshot(() =>
+      listQuarantinedFiles(quarantineDir, nativeDirectory),
+    );
+  }
   if (!nativeDirectory && !fs.existsSync(quarantineDir)) return [];
   const entries = nativeDirectory ? nativeDirectory.list() : fs.readdirSync(quarantineDir);
   const results: QuarantinedFileInfo[] = [];
@@ -574,7 +583,7 @@ function pruneBackups(
   nativeDirectory?: NativeReceiptDirectoryCapability,
   nativeTransactions?: NativeStoreTransactionCoordinator,
 ): void {
-  const manifests = listBackupManifests(backupDir, nativeDirectory);
+  const manifests = listBackupManifests(backupDir, nativeDirectory, nativeTransactions);
   const manuals = manifests.filter((m) => m.trigger === 'manual_owner');
   const preOps = manifests.filter((m) => m.trigger !== 'manual_owner');
   const staleManifests = [
@@ -716,7 +725,16 @@ export function createBackupBundle(params: {
   return manifest;
 }
 
-export function listBackupManifests(backupDir: string, nativeDirectory?: NativeReceiptDirectoryCapability): BackupManifest[] {
+export function listBackupManifests(
+  backupDir: string,
+  nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
+): BackupManifest[] {
+  if (nativeTransactions) {
+    return nativeTransactions.runWithConsistentReadSnapshot(() =>
+      listBackupManifests(backupDir, nativeDirectory),
+    );
+  }
   if (!nativeDirectory && !fs.existsSync(backupDir)) return [];
   const entries = nativeDirectory ? nativeDirectory.list() : fs.readdirSync(backupDir);
   const manifests: BackupManifest[] = [];
@@ -1173,7 +1191,7 @@ export function recoverStateFromBackups<T>(params: {
 
   // Recovery must enumerate manifests through the retained directory capability in native mode.
   // A pathname fallback here would bypass the descriptor-relative backup namespace.
-  const manifests = listBackupManifests(backupDir, nativeDirectory);
+  const manifests = listBackupManifests(backupDir, nativeDirectory, nativeBackupTransactions);
   for (const m of manifests) {
     try {
       const loaded = readVerifiedBackupState(m.id, backupDir, validateState, nativeDirectory, nativeBackupTransactions);
@@ -2687,7 +2705,13 @@ export function readAuditArchiveSummary(
   lastArchiveError: string | null,
   retentionCeiling = 500,
   nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
 ): AuditArchiveStatus {
+  if (nativeTransactions) {
+    return nativeTransactions.runWithConsistentReadSnapshot(() =>
+      readAuditArchiveSummary(auditArchiveDir, activeLogCount, lastArchiveError, retentionCeiling, nativeDirectory),
+    );
+  }
   const indexPath = path.join(auditArchiveDir, 'audit-index.json');
   try {
     const idx = readAuditArchiveIndex(indexPath, nativeDirectory);
@@ -2729,7 +2753,13 @@ export function readArchivedAuditEntries(
   auditArchiveDir: string,
   limit = 200,
   nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
 ): { entries: AuditLogEntry[]; errors: string[] } {
+  if (nativeTransactions) {
+    return nativeTransactions.runWithConsistentReadSnapshot(() =>
+      readArchivedAuditEntries(auditArchiveDir, limit, nativeDirectory),
+    );
+  }
   const indexPath = path.join(auditArchiveDir, 'audit-index.json');
   const entries: AuditLogEntry[] = [];
   const errors: string[] = [];
