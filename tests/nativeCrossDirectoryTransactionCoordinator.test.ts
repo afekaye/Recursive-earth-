@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { NativeCrossDirectoryTransactionCoordinator } from '../server/nativeCrossDirectoryTransactionCoordinator.ts';
 import {
   loadNativeReceiptDescriptorAddon,
   openNativeReceiptStoreDirectory,
@@ -169,7 +170,7 @@ test('stale expected predecessor is rejected before root intent publication', { 
     const expected = primary.listEntries().find(item => item.name === 'state.json');
     assert.ok(expected);
     fs.writeFileSync(path.join(rootPathValue, 'primary', 'state.json'), 'changed-before-intent');
-    const coordinator = new (requireCrossCoordinator())(root);
+    const coordinator = new NativeCrossDirectoryTransactionCoordinator(root);
     assert.throws(() => coordinator.commit([{
       stageParticipant: 'staging', targetParticipant: 'primary', targetName: 'state.json',
       bytes: Buffer.from('new-state-generation'), expectedPredecessor: expected,
