@@ -34,6 +34,13 @@ const RESERVED_TARGET_NAMES = new Set([
   're-store-transaction.json',
   're-store-transaction-v2.json',
 ]);
+const RESERVED_TARGET_PREFIXES = [
+  '.owner-proof-',
+  '.re-store-stage-',
+  '.re-store-v2-stage-',
+  '.re-tombstone-v2-',
+  '.re-store-v2-receipt-',
+];
 
 function sha256(bytes: Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
@@ -67,8 +74,7 @@ export function canonicalizeOwnerProofTargetSet(
         typeof entry.name !== 'string' || !SAFE_TARGET_NAME.test(entry.name) ||
         entry.name === '.' || entry.name === '..' ||
         RESERVED_TARGET_NAMES.has(entry.name) ||
-        entry.name.startsWith('.owner-proof-') ||
-        entry.name.startsWith('.re-store-stage-') ||
+        RESERVED_TARGET_PREFIXES.some((prefix) => entry.name.startsWith(prefix)) ||
         names.has(entry.name) ||
         (entry.expectedCurrentSha256 !== null &&
           (typeof entry.expectedCurrentSha256 !== 'string' || !SAFE_SHA256.test(entry.expectedCurrentSha256))) ||
@@ -83,7 +89,8 @@ export function canonicalizeOwnerProofTargetSet(
     return {
       name: entry.name,
       expectedCurrentSha256: entry.expectedCurrentSha256,
-      bytes: entry.bytes,
+      // Detach the canonical snapshot from caller-owned mutable Buffers.
+      bytes: Buffer.from(entry.bytes),
     };
   });
 
@@ -114,10 +121,32 @@ export function canonicalizeOwnerProofTargetSet(
   );
 
   return {
-    entries,
-    descriptors,
+    entries: Object.freeze(entries.map((entry) => Object.freeze(entry))),
+    descriptors: Object.freeze(descriptors.map((descriptor) => Object.freeze(descriptor))),
     targetSetIdentitySha256,
     predecessorSetSha256,
     resultSetSha256,
   };
+}
+
+
+/**
+ * Recompute every digest immediately before a signed set is committed.
+ * Buffer instances remain mutable in JavaScript; this detects mutation of the
+ * canonical snapshot after it was signed rather than trusting readonly types.
+ */
+export function assertCanonicalOwnerProofTargetSetUnchanged(
+  canonical: CanonicalOwnerProofTargetSet,
+): void {
+  if (!canonical || !Array.isArray(canonical.entries) ||
+      !Array.isArray(canonical.descriptors)) {
+    throw new Error('owner_proof_target_set_snapshot_invalid');
+  }
+  const recomputed = canonicalizeOwnerProofTargetSet(canonical.entries);
+  if (recomputed.targetSetIdentitySha256 !== canonical.targetSetIdentitySha256 ||
+      recomputed.predecessorSetSha256 !== canonical.predecessorSetSha256 ||
+      recomputed.resultSetSha256 !== canonical.resultSetSha256 ||
+      JSON.stringify(recomputed.descriptors) !== JSON.stringify(canonical.descriptors)) {
+    throw new Error('owner_proof_target_set_snapshot_changed');
+  }
 }
