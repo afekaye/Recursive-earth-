@@ -91,7 +91,6 @@ class DurableEmergencyStopPeerOutboxTests(unittest.TestCase):
 
         second = self.outbox.drain_due(FakeTransport(), now=102)
         self.assertEqual(second["acknowledged"], 1)
-        self.assertTrue(restarted.is_quorum_replicated(self.stop["event_hash"]))
         restarted = DurableEmergencyStopPeerOutbox(self.path, VERIFIER, 2, 16)
         self.assertTrue(restarted.is_quorum_replicated(self.stop["event_hash"]))
 
