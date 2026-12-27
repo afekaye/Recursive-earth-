@@ -39,7 +39,7 @@ test('secret-backed signer fails closed for missing, malformed, mismatched and u
   }], provider);
   const signature = await signer.sign(Buffer.from('payload'));
   await assert.rejects(signer.assertActiveKeyPairMatches(), /owner_proof_active_key_pair_mismatch/);
-  await assert.rejects(signer.verify(Buffer.from('payload'), signature, 'unknown-key'), /never/);
+  assert.equal(await signer.verify(Buffer.from('payload'), signature, 'unknown-key'), false);
   const missing = new SecretBackedOwnerProofSigner('owner-key-v2', [{
     keyId: 'owner-key-v2', privateKeySecretRef: 'missing', publicKeySecretRef: 'public',
   }], provider);
