@@ -102,7 +102,7 @@ class BoundedRemediationRegressionTests(unittest.TestCase):
 
     def test_approval_signing_payload_has_hard_byte_cap(self):
         receipt = {
-            "owner_id": "o", "actor": "owner:o", "key_id": "k", "scope": "apply-migration",
+            "owner_id": "o" * 300_000, "actor": "owner:o", "key_id": "k", "scope": "apply-migration",
             "source_sha256": "a" * 64, "candidate_sha256": "b" * 64,
             "lease_history_hash": "c" * 64, "migration_id": "m",
             "source_schema_version": 1, "target_schema_version": 2,
