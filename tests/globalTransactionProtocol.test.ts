@@ -25,8 +25,8 @@ const participant = (root: string) => createParticipantRecord({
   directory_identity: { dev64: '9007199254740997', ino64: '9007199254740999', mode: 0o40700, uid: 1000, gid: 1000 },
   policy_sha256: sha('policy'),
 });
-const journal = (participantId: string) => createParticipantJournal({
-  format_version: 1, participant_id: participantId, epoch_id: randomUUID(), transaction_id: randomUUID(),
+const journal = (participantId: string, epochId = randomUUID(), transactionId = randomUUID()) => createParticipantJournal({
+  format_version: 1, participant_id: participantId, epoch_id: epochId, transaction_id: transactionId,
   sequence: 1, previous_journal_sha256: null,
   operations: [{ name: 'state.json', predecessor_sha256: sha('before'), result_sha256: sha('after'), byte_length: 5 }],
   phase: 'prepared', created_at: new Date().toISOString(),
@@ -96,7 +96,7 @@ test('predecessor CAS allows only exact predecessor or exact result replay', () 
 test('participant and terminal global receipts are content-addressed and linked to the intent', () => {
   const a = participant('/srv/recursive-earth/a'), b = participant('/srv/recursive-earth/b');
   const epoch = randomUUID(), tx = randomUUID();
-  const ja = journal(a.participant_id), jb = journal(b.participant_id);
+  const ja = journal(a.participant_id, epoch, tx), jb = journal(b.participant_id, epoch, tx);
   const ra = createParticipantReceipt({ format_version: 1, epoch_id: epoch, transaction_id: tx,
     participant_id: a.participant_id, journal_sha256: ja.journal_sha256, result_set_sha256: sha('a'), committed_at: new Date().toISOString() });
   const rb = createParticipantReceipt({ format_version: 1, epoch_id: epoch, transaction_id: tx,
@@ -112,7 +112,7 @@ test('participant and terminal global receipts are content-addressed and linked 
     { participant_id: a.participant_id, participant_record_sha256: a.record_sha256, expected_journal_sha256: null, next_journal_sha256: ja.journal_sha256 },
     { participant_id: b.participant_id, participant_record_sha256: b.record_sha256, expected_journal_sha256: null, next_journal_sha256: jb.journal_sha256 },
   ].sort((x, y) => x.participant_id < y.participant_id ? -1 : 1), created_at: new Date().toISOString() });
-  const linkedReceipt = createGlobalReceipt({ ...receipt, intent_sha256: intent.intent_sha256, committed_at: new Date().toISOString() });
+  const linkedReceipt = createGlobalReceipt({ format_version: 1, epoch_id: epoch, transaction_id: tx, intent_sha256: intent.intent_sha256, participant_receipts: receipt.participant_receipts, committed_at: new Date().toISOString() });
   assert.doesNotThrow(() => assertGlobalReceiptCompletesIntent(intent, [ra, rb], linkedReceipt));
   assert.throws(() => assertGlobalReceiptCompletesIntent(intent, [ra], linkedReceipt), /global_receipt_does_not_cover_intent/);
   assert.throws(() => validateGlobalReceipt({ ...receipt, participant_receipts: [] }), /global_receipt_invalid/);
