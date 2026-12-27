@@ -14,6 +14,17 @@ const FORMAT_VERSION = 1;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_JOURNAL_BYTES = 64 * 1024;
 
+interface SharedWriterFenceState { depth: number; readDepth: number; poisoned: boolean; }
+const sharedWriterFenceStates = new WeakMap<object, SharedWriterFenceState>();
+function getSharedWriterFenceState(directory: object): SharedWriterFenceState {
+  let state = sharedWriterFenceStates.get(directory);
+  if (!state) {
+    state = { depth: 0, readDepth: 0, poisoned: false };
+    sharedWriterFenceStates.set(directory, state);
+  }
+  return state;
+}
+
 export type NativeStoreTransactionPhase =
   | 'after_intent_durable'
   | 'after_target_published'
@@ -338,12 +349,87 @@ export class NativeStoreTransactionCoordinator {
   constructor(
     private readonly directory: NativeReceiptDirectoryCapability,
     private readonly onPhase?: (phase: NativeStoreTransactionPhase, index?: number) => void,
+    /** Shared store-root directory used as the global-first fence for non-primary persistence domains. */
+    private readonly globalWriterDirectory?: NativeReceiptDirectoryCapability,
   ) {}
 
   /** True only while this coordinator deliberately retains its native lock after an uncertain durable outcome. */
   hasRetainedLock(): boolean { return this.lockHeld; }
 
+  private sharedFenceDirectory(): NativeReceiptDirectoryCapability {
+    return this.globalWriterDirectory ?? this.directory;
+  }
+
+  private poisonSharedWriterFence(): void {
+    getSharedWriterFenceState(this.sharedFenceDirectory()).poisoned = true;
+  }
+
+  private withGlobalWriterFence<T>(run: () => T): T {
+    const fence = this.sharedFenceDirectory();
+    const state = getSharedWriterFenceState(fence);
+    if (state.poisoned) throw new NativeStoreTransactionError('Shared writer fence is poisoned pending fresh-process recovery', 'LOCKED');
+    if (state.readDepth > 0) throw new NativeStoreTransactionError('A writer cannot enter a consistent-read snapshot', 'LOCKED');
+    // The primary store coordinator locks this same directory in acquire().
+    // Its native transaction lock is therefore already the global fence.
+    if (fence === this.directory) {
+      if (state.depth > 0) throw new NativeStoreTransactionError('Primary writer cannot re-enter an owned shared fence', 'LOCKED');
+      return run();
+    }
+    if (state.depth > 0) {
+      state.depth += 1;
+      try { return run(); } finally { state.depth -= 1; }
+    }
+    fence.assertPrivate();
+    fence.lockExclusive();
+    try {
+      fence.assertLocked();
+      state.depth = 1;
+      return run();
+    } catch (error) {
+      if (this.lockHeld) state.poisoned = true;
+      throw error;
+    } finally {
+      state.depth = 0;
+      if (!state.poisoned) {
+        fence.assertLocked();
+        fence.unlock();
+      }
+    }
+  }
+
+  /** Hold the shared store-root fence across a complete cross-domain read snapshot. */
+  runWithConsistentReadSnapshot<T>(read: () => T): T {
+    const fence = this.sharedFenceDirectory();
+    const state = getSharedWriterFenceState(fence);
+    if (state.poisoned) throw new NativeStoreTransactionError('Shared writer fence is poisoned pending fresh-process recovery', 'LOCKED');
+    if (state.depth > 0) {
+      state.depth += 1;
+      state.readDepth += 1;
+      try { return read(); }
+      finally { state.readDepth -= 1; state.depth -= 1; }
+    }
+    fence.assertPrivate();
+    fence.lockExclusive();
+    try {
+      fence.assertLocked();
+      state.depth = 1;
+      state.readDepth = 1;
+      return read();
+    } finally {
+      state.readDepth = 0;
+      state.depth = 0;
+      if (!state.poisoned) {
+        fence.assertLocked();
+        fence.unlock();
+      }
+    }
+  }
+
   recover(): void {
+    this.withGlobalWriterFence(() => this.recoverUnderLocalLock());
+  }
+
+  private recoverUnderLocalLock(): void {
     this.acquire();
     try {
       this.recoverLocked();
@@ -352,11 +438,16 @@ export class NativeStoreTransactionCoordinator {
       // Keep the directory-inode lock held on uncertain recovery. Closing the
       // owning capability during failed startup releases it; the journal and
       // all staged evidence remain available to the next startup.
+      if (this.lockHeld) this.poisonSharedWriterFence();
       throw error;
     }
   }
 
   commit(entries: NativeStoreTransactionEntry[], preconditions: NativeStoreTransactionPrecondition[] = []): string {
+    return this.withGlobalWriterFence(() => this.commitUnderLocalLock(entries, preconditions));
+  }
+
+  private commitUnderLocalLock(entries: NativeStoreTransactionEntry[], preconditions: NativeStoreTransactionPrecondition[] = []): string {
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > 8) {
       throw new NativeStoreTransactionError('Store transaction entry count is invalid', 'LIMIT');
     }
@@ -488,11 +579,19 @@ export class NativeStoreTransactionCoordinator {
       }
       // Once intent publication begins, keep the lock as a recovery fence.
       // A process restart releases the kernel lock and replays the durable journal.
+      if (this.lockHeld) this.poisonSharedWriterFence();
       throw error;
     }
   }
 
   commitWithRemovals(
+    entries: NativeStoreTransactionEntry[],
+    removals: NativeStoreTransactionRemoval[],
+  ): string {
+    return this.withGlobalWriterFence(() => this.commitWithRemovalsUnderLocalLock(entries, removals));
+  }
+
+  private commitWithRemovalsUnderLocalLock(
     entries: NativeStoreTransactionEntry[],
     removals: NativeStoreTransactionRemoval[],
   ): string {
@@ -615,6 +714,7 @@ export class NativeStoreTransactionCoordinator {
       if (!intentDurable && this.lockHeld) {
         try { this.release(); } catch { /* preserve original pre-intent failure */ }
       }
+      if (this.lockHeld) this.poisonSharedWriterFence();
       throw error;
     }
   }

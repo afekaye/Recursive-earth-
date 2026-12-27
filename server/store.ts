@@ -2026,13 +2026,13 @@ export class RecursiveEarthStore {
       ? new NativeStoreTransactionCoordinator(this.nativeStoreDirectory, nativeDependencies?.onTransactionPhase)
       : null;
     this.nativeBackupTransactions = this.nativeBackupDirectory
-      ? new NativeStoreTransactionCoordinator(this.nativeBackupDirectory)
+      ? new NativeStoreTransactionCoordinator(this.nativeBackupDirectory, undefined, this.nativeStoreDirectory ?? undefined)
       : null;
     this.nativeAuditTransactions = this.nativeAuditDirectory
-      ? new NativeStoreTransactionCoordinator(this.nativeAuditDirectory)
+      ? new NativeStoreTransactionCoordinator(this.nativeAuditDirectory, undefined, this.nativeStoreDirectory ?? undefined)
       : null;
     this.nativeDisplacedCheckpointTransactions = this.nativeDisplacedCheckpointDirectory
-      ? new NativeStoreTransactionCoordinator(this.nativeDisplacedCheckpointDirectory)
+      ? new NativeStoreTransactionCoordinator(this.nativeDisplacedCheckpointDirectory, undefined, this.nativeStoreDirectory ?? undefined)
       : null;
     try {
       // Recover state, backup pairs, audit archive index/chunk pairs and displaced archive/manifest pairs before any reader selects a recovery point.
@@ -2058,6 +2058,19 @@ export class RecursiveEarthStore {
     for (const d of this.state.descendants) {
       this.descendantSeals.set(d.id, signDescendantManifest(d));
     }
+  }
+
+  /**
+   * Execute a read-only callback while all coordinator-managed persistence
+   * domains are fenced by the retained primary store directory capability.
+   * Writers must use coordinators configured with this same global directory.
+   */
+  public runWithConsistentReadSnapshot<T>(read: () => T): T {
+    if (this.lifecycleClosed) throw new Error('RecursiveEarthStore is closed.');
+    if (!this.nativeStoreTransactions) {
+      throw new Error('Consistent persistence snapshots require the native shared writer registry.');
+    }
+    return this.nativeStoreTransactions.runWithConsistentReadSnapshot(read);
   }
 
   /**
@@ -3047,6 +3060,13 @@ export class RecursiveEarthStore {
   }
 
   private readNativeStoreFile(name: string, maxBytes = 128 * 1024 * 1024): { existed: boolean; bytes?: Buffer } {
+    if (!this.nativeStoreTransactions) throw new Error('Native store snapshot coordinator is unavailable.');
+    return this.nativeStoreTransactions.runWithConsistentReadSnapshot(
+      () => this.readNativeStoreFileLocked(name, maxBytes),
+    );
+  }
+
+  private readNativeStoreFileLocked(name: string, maxBytes = 128 * 1024 * 1024): { existed: boolean; bytes?: Buffer } {
     const directory = this.nativeStoreDirectory!;
     let file: NativeReceiptFileCapability;
     try {
