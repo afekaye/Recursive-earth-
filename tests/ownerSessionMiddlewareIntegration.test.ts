@@ -45,3 +45,37 @@ test('encrypted backup restore confirmation remains fail-closed until trusted v3
   assert.doesNotMatch(route, /confirmEncryptedBackupRestore|req\.body|store\./,
     'disabled route must not read restore confirmation input or call the state-mutating store method');
 });
+
+
+test('Owner backup and checkpoint restore routes revalidate the middleware-bound session before store calls', () => {
+  const source = readFileSync(new URL('../server.ts', import.meta.url), 'utf8');
+  const routes = [
+    ["app.post('/api/owner/backups/create'", "app.post('/api/owner/backups/:id/verify'"],
+    ["app.post('/api/owner/backups/:id/verify'", "app.post('/api/owner/backups/export'"],
+    ["app.post('/api/owner/backups/export'", "app.post(\n    '/api/owner/backups/import/preview'"],
+    ["app.post(\n    '/api/owner/backups/import/preview'", "app.post('/api/owner/backups/import/:stageId/confirm'"],
+    ["app.delete('/api/owner/backups/import/:stageId'", "app.get('/api/owner/audit-archive'"],
+    ["'/api/owner/ecosystems/checkpoints/:id/restore'", "// ---------------------------------------------------------------------------\n  // Unified Owner Creation Registry"],
+  ];
+  for (const [startMarker, endMarker] of routes) {
+    const start = source.indexOf(startMarker);
+    const end = source.indexOf(endMarker, start);
+    assert.ok(start >= 0 && end > start, `route markers must exist: ${startMarker}`);
+    assert.match(source.slice(start, end), /requireCurrentOwnerArchiveAuthorization/,
+      `route must revalidate current Owner session: ${startMarker}`);
+  }
+});
+
+test('current Owner archive authorization binds a short-lived scope and fails closed on unavailable session state', () => {
+  const source = readFileSync(new URL('../server.ts', import.meta.url), 'utf8');
+  const start = source.indexOf('function createOwnerArchiveOperationScope(');
+  const end = source.indexOf('function getClientIp(', start);
+  assert.ok(start >= 0 && end > start);
+  const helpers = source.slice(start, end);
+  assert.match(helpers, /crypto\.createHash\('sha256'\)/);
+  assert.match(helpers, /expiresAtMs: now \+ 30_000/);
+  assert.match(helpers, /nonce: crypto\.randomUUID\(\)/);
+  assert.match(helpers, /authorizationId: crypto\.randomUUID\(\)/);
+  assert.match(helpers, /authorizeOwnerArchiveRequest\(req, scope\)/);
+  assert.match(helpers, /res\.status\(unavailable \? 503 : 403\)/);
+});
