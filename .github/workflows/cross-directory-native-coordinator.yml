@@ -1,0 +1,29 @@
+name: Cross-directory native coordinator
+on:
+  pull_request:
+    paths:
+      - 'native/recursive_earth_txn.c'
+      - 'server/crossDirectoryRootCoordinator.ts'
+      - 'tests/crossDirectoryRootCoordinator.test.ts'
+      - '.github/workflows/cross-directory-native-coordinator.yml'
+  workflow_dispatch:
+jobs:
+  native-coordinator:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Compile Node-API C addon
+        run: |
+          mkdir -p build/Release
+          NODE_ROOT="$(dirname "$(dirname "$(readlink -f "$(command -v node)")")")"
+          cc -std=c11 -O2 -fPIC -shared -Wall -Wextra -Werror \
+            -DNODE_GYP_MODULE_NAME=recursive_earth_txn \
+            -I"$NODE_ROOT/include/node" native/recursive_earth_txn.c \
+            -o build/Release/recursive_earth_txn.node
+      - name: Install test runner
+        run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Run coordinator tests
+        run: npx tsx --test tests/crossDirectoryRootCoordinator.test.ts
