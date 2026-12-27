@@ -1779,6 +1779,8 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
   passphrase: string;
   stagingRootDir?: string;
   stagingDirectoryCapability?: NativeReceiptDirectoryCapability;
+  stageId?: string;
+  stageExpiresAt?: string;
   validateState: (obj: unknown) => obj is T;
 }): {
   ok: boolean;
@@ -1786,6 +1788,9 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
   state?: T;
   stagedFilePath?: string;
   stagedDir?: string;
+  stageId?: string;
+  stageName?: string;
+  stageEntry?: NativeReceiptEntryMetadata;
   payloadSha256?: string;
   verification: BackupVerificationReport;
   error?: string;
@@ -2065,44 +2070,63 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
   // Write verified raw buffer directly into isolated staging directory and verify via chunked SHA-256
   let stagedDir: string | null = null;
   let stagedFilePath: string | null = null;
+  let stageId: string | undefined;
+  let stageName: string | undefined;
+  let stageEntry: NativeReceiptEntryMetadata | undefined;
   let stagedPayloadSha = actualPlainSha;
   let tmpdirRoundtripOk = false;
   try {
-    const baseTmp = params.stagingRootDir || os.tmpdir();
-    fs.mkdirSync(baseTmp, { recursive: true, mode: 0o700 });
-    stagedDir = fs.mkdtempSync(path.join(baseTmp, 're-import-stage-'));
-    stagedFilePath = path.join(stagedDir, 'decrypted-state.json');
-    atomicWriteFile(stagedFilePath, rawBuf);
-    rawBuf = null;
-    atomicWriteFile(
-      path.join(stagedDir, '.staging-meta.json'),
-      JSON.stringify({ backup_id: backupId, created_at: verifiedAt, pid: process.pid }, null, 2)
-    );
-    stagedPayloadSha = hashFileSha256Sync(stagedFilePath);
-    if (stagedPayloadSha !== actualPlainSha) {
-      throw new Error('Isolated staging write/read SHA-256 mismatch.');
+    if (params.stagingDirectoryCapability) {
+      const nativeStage = createNativeEncryptedImportStage({
+        root: params.stagingDirectoryCapability,
+        payload: rawBuf,
+        backupId,
+        createdAt: parsedBundle.created_at,
+        verifiedAt,
+        schemaVersion: parsedBundle.schema_version,
+        encryptedBytes: parsedBundle.encrypted_bytes,
+        counts: parsedBundle.counts,
+        expiresAt: params.stageExpiresAt || new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      });
+      stageId = nativeStage.stageId;
+      stageName = nativeStage.stageName;
+      stageEntry = nativeStage.stageEntry;
+      stagedDir = path.join(params.stagingRootDir || 'native-import-staging', stageName);
+      stagedFilePath = path.join(stagedDir, 'decrypted-state.json');
+      stagedPayloadSha = nativeStage.payloadSha256;
+      rawBuf = null;
+    } else {
+      const baseTmp = params.stagingRootDir || os.tmpdir();
+      fs.mkdirSync(baseTmp, { recursive: true, mode: 0o700 });
+      stagedDir = fs.mkdtempSync(path.join(baseTmp, 're-import-stage-'));
+      stagedFilePath = path.join(stagedDir, 'decrypted-state.json');
+      atomicWriteFile(stagedFilePath, rawBuf);
+      rawBuf = null;
+      atomicWriteFile(
+        path.join(stagedDir, '.staging-meta.json'),
+        JSON.stringify({ backup_id: backupId, created_at: verifiedAt, pid: process.pid }, null, 2)
+      );
+      stagedPayloadSha = hashFileSha256Sync(stagedFilePath);
+      if (stagedPayloadSha !== actualPlainSha) {
+        throw new Error('Isolated staging write/read SHA-256 mismatch.');
+      }
     }
+    if (stagedPayloadSha !== actualPlainSha) throw new Error('Isolated staging write/read SHA-256 mismatch.');
     tmpdirRoundtripOk = true;
     checks.push({
-      name: 'isolated_tmpdir_staging',
+      name: params.stagingDirectoryCapability ? 'descriptor_relative_authenticated_staging' : 'isolated_tmpdir_staging',
       passed: true,
-      detail: 'Staged decrypted state atomically inside isolated staging directory and verified chunked SHA-256.',
+      detail: params.stagingDirectoryCapability
+        ? 'Staged decrypted state through retained directory/file descriptors; authenticated metadata and pinned SHA-256 read-back passed.'
+        : 'Staged decrypted state atomically inside isolated staging directory and verified chunked SHA-256.',
     });
   } catch (err) {
     rawBuf = null;
     const msg = `Isolated staging failed: ${err instanceof Error ? err.message : 'unknown error'}`;
     errors.push(msg);
     checks.push({ name: 'isolated_tmpdir_staging', passed: false, detail: msg });
-    if (stagedDir) {
-      try {
-        if (params.stagingDirectoryCapability) {
-          removePinnedDirectoryTree(params.stagingDirectoryCapability, path.basename(stagedDir));
-        } else {
-          fs.rmSync(stagedDir, { recursive: true, force: true });
-        }
-      } catch {
-        // Ignore cleanup error
-      }
+    if (stagedDir && !params.stagingDirectoryCapability) {
+      try { fs.rmSync(stagedDir, { recursive: true, force: true }); } catch { /* preserve ambiguous native stage evidence */ }
     }
     return { ok: false, verification: failReport(backupId), error: msg };
   }
@@ -2155,9 +2179,9 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
 
   if (!validAndRecoverable && stagedDir) {
     try {
-      if (params.stagingDirectoryCapability) {
-        removePinnedDirectoryTree(params.stagingDirectoryCapability, path.basename(stagedDir));
-      } else {
+      if (params.stagingDirectoryCapability && stageName && stageEntry) {
+        removeNativeEncryptedImportStage(params.stagingDirectoryCapability, stageName, stageEntry);
+      } else if (!params.stagingDirectoryCapability) {
         fs.rmSync(stagedDir, { recursive: true, force: true });
       }
     } catch {
@@ -2165,6 +2189,9 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
     }
     stagedDir = null;
     stagedFilePath = null;
+    stageId = undefined;
+    stageName = undefined;
+    stageEntry = undefined;
   }
 
   const report: BackupVerificationReport = {
@@ -2199,6 +2226,9 @@ export function decryptAndVerifyEncryptedBackupInIsolation<T>(params: {
     state: parsedState as T,
     stagedFilePath,
     stagedDir,
+    stageId,
+    stageName,
+    stageEntry,
     payloadSha256: stagedPayloadSha,
     verification: report,
   };
