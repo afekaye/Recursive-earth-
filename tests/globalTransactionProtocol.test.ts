@@ -73,7 +73,9 @@ test('participant journal chain rejects sequence gaps, wrong epoch and wrong pre
   const next = createParticipantJournal({ ...firstBody, sequence: 2, previous_journal_sha256: first.journal_sha256,
     phase: 'applied', created_at: new Date().toISOString() });
   assert.doesNotThrow(() => assertParticipantJournalExtends(first, next));
-  assert.throws(() => assertParticipantJournalExtends(first, { ...next, previous_journal_sha256: sha('wrong') }),
+  const { journal_sha256: _nextDigest, ...nextBody } = next;
+  const wrongPrevious = createParticipantJournal({ ...nextBody, previous_journal_sha256: sha('wrong') });
+  assert.throws(() => assertParticipantJournalExtends(first, wrongPrevious),
     /journal_chain_predecessor_mismatch/);
   assert.throws(() => assertParticipantJournalExtends(null, next), /journal_chain_root_invalid/);
 });
