@@ -340,3 +340,73 @@ test('fresh-process recovery completes a local protected effect and its receipt 
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('Owner proof reservation and consume transitions recover through the shared store journal', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-state-journal-crash-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  let directory = openNativeReceiptStoreDirectory(addon, root);
+  let reopened: ReturnType<typeof openNativeReceiptStoreDirectory> | undefined;
+  let shouldCrash = false;
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(directory, phase => {
+      if (shouldCrash && phase === 'after_target_published') {
+        throw new Error('simulated process termination during proof-state transaction');
+      }
+    });
+    const ledger = new NativeOwnerProofLedger(directory, signer, Date.now, coordinator);
+    const auth = authorization({
+      authorizationId: 'authz-journaled-state',
+      nonce: 'nonce-journaled-state',
+      expiresAtMs: Date.now() + 30_000,
+    });
+
+    // The nonce reservation and authorization reservation are one journaled
+    // transaction. A crash after its first target publication must roll forward
+    // to the complete reservation pair, never leave a half-reservation.
+    shouldCrash = true;
+    await assert.rejects(
+      ledger.reserveAndIssue(auth, 9),
+      /simulated process termination during proof-state transaction/,
+    );
+    directory.close();
+
+    reopened = openNativeReceiptStoreDirectory(addon, root);
+    shouldCrash = false;
+    const recoveryCoordinator = new NativeStoreTransactionCoordinator(reopened, phase => {
+      if (shouldCrash && phase === 'after_target_published') {
+        throw new Error('simulated process termination during proof-state transaction');
+      }
+    });
+    recoveryCoordinator.recover();
+    const recoveredLedger = new NativeOwnerProofLedger(reopened, signer, Date.now, recoveryCoordinator);
+    assert.equal(recoveredLedger.status(auth.authorizationId).state, 'reserved',
+      'fresh descriptor recovery must roll forward both nonce and authorization reservation');
+    const capability = await recoveredLedger.reserveAndIssue(auth, 9);
+    assert.equal(recoveredLedger.status(auth.authorizationId).state, 'issued');
+
+    // Consume is also a coordinator-journaled immutable transition. An
+    // uncertain post-intent outcome is reconciled only after reopening.
+    shouldCrash = true;
+    await assert.rejects(
+      recoveredLedger.consume(capability, auth),
+      /simulated process termination during proof-state transaction/,
+    );
+    reopened.close();
+    reopened = undefined;
+
+    reopened = openNativeReceiptStoreDirectory(addon, root);
+    shouldCrash = false;
+    const finalCoordinator = new NativeStoreTransactionCoordinator(reopened);
+    finalCoordinator.recover();
+    const finalLedger = new NativeOwnerProofLedger(reopened, signer, Date.now, finalCoordinator);
+    assert.equal(finalLedger.status(auth.authorizationId).state, 'pending_unknown');
+    assert.equal(await finalLedger.consume(capability, auth), 'already_consumed',
+      'recovery must preserve the one-time consume marker without replaying the protected effect');
+    assert.equal(finalLedger.status(auth.authorizationId).state, 'pending_unknown');
+  } finally {
+    try { directory.close(); } catch {}
+    try { reopened?.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
