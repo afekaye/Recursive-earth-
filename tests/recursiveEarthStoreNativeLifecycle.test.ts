@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { registerGracefulShutdown } from '../server/gracefulShutdown.ts';
 import { RecursiveEarthStore } from '../server/store.ts';
+import { createEncryptedBackupBundle, decryptAndVerifyEncryptedBackupInIsolation } from '../server/backupManager.ts';
 import { createNativeStoreTestDependencies } from './helpers/nativeStoreTestDependencies.ts';
 
 test('RecursiveEarthStore native dependency factory is injectable and close is idempotent', () => {
@@ -386,6 +387,72 @@ test('native backup status snapshot reads primary and last-good through the shar
     assert.ok(Array.isArray(snapshot.quarantined_files));
   } finally {
     store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('native store startup reconstructs authenticated encrypted import sessions after process restart', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-import-stage-startup-recovery-'));
+  const secretName = 'RECURSIVE_EARTH_IMPORT_STAGING_SECRET';
+  const previousSecret = process.env[secretName];
+  process.env[secretName] = 'test-only-import-stage-authentication-secret-2026';
+  const options = {
+    dataFile: path.join(root, 'recursive-earth-state.json'),
+    backupRoot: root,
+    nativePersistenceFactory: (paths: Parameters<typeof createNativeStoreTestDependencies>[0]) =>
+      createNativeStoreTestDependencies(paths),
+  };
+  let store: RecursiveEarthStore | undefined;
+  let recoveredStore: RecursiveEarthStore | undefined;
+  try {
+    store = new RecursiveEarthStore(options);
+    const internals = store as unknown as {
+      state: unknown;
+      nativeImportStagingDirectory: NonNullable<unknown>;
+    };
+    const stagingCapability = internals.nativeImportStagingDirectory as {
+      assertPrivate(): void;
+    };
+    const bundle = createEncryptedBackupBundle({
+      state: internals.state,
+      passphrase: 'test encrypted backup recovery phrase',
+    });
+    const staged = decryptAndVerifyEncryptedBackupInIsolation({
+      bundleInput: bundle,
+      passphrase: 'test encrypted backup recovery phrase',
+      stagingRootDir: path.join(root, 'staging'),
+      stagingDirectoryCapability: stagingCapability as never,
+      stageExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      validateState: (value: unknown): value is Record<string, unknown> =>
+        Boolean(value && typeof value === 'object' && !Array.isArray(value)),
+    });
+    assert.equal(staged.ok, true, staged.error);
+    assert.ok(staged.stageId);
+    store.close();
+    store = undefined;
+
+    recoveredStore = new RecursiveEarthStore(options);
+    const recovered = (recoveredStore as unknown as {
+      stagedEncryptedImports: Map<string, {
+        stageId: string;
+        backupId: string;
+        payloadSha256: string;
+        preserveForRecovery?: boolean;
+        preview: { verification: { valid_and_recoverable: boolean } };
+      }>;
+    }).stagedEncryptedImports.get(staged.stageId!);
+    assert.ok(recovered, 'authenticated stage is reconstructed into the fresh store process');
+    assert.equal(recovered.stageId, staged.stageId);
+    assert.equal(recovered.backupId, bundle.backup_id);
+    assert.equal(recovered.payloadSha256, staged.payloadSha256);
+    assert.equal(recovered.preserveForRecovery, true);
+    assert.equal(recovered.preview.verification.valid_and_recoverable, true);
+  } finally {
+    try { store?.close(); } catch { /* preserve test assertion */ }
+    try { recoveredStore?.close(); } catch { /* preserve test assertion */ }
+    if (previousSecret === undefined) delete process.env[secretName];
+    else process.env[secretName] = previousSecret;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
