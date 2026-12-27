@@ -20,6 +20,8 @@ import {
   readVerifiedBackupState,
   readArchivedAuditEntries,
   readAuditArchiveSummary,
+  listBackupManifests,
+  listQuarantinedFiles,
   reconcileAtomicWrite,
   sha256Hex,
   verifyBackupRestorability,
@@ -4691,6 +4693,33 @@ test('native audit archive read-modify-write uses one snapshot image and rejects
   } finally {
     auditDirectory.close();
     storeDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('exported backup, quarantine and audit readers enter the shared snapshot fence', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-backup-reader-helper-fences-'));
+  const backupDir = path.join(root, 'backups');
+  const quarantineDir = path.join(root, 'quarantine');
+  const auditDir = path.join(root, 'audit');
+  fs.mkdirSync(backupDir, { recursive: true });
+  fs.mkdirSync(quarantineDir, { recursive: true });
+  fs.mkdirSync(auditDir, { recursive: true });
+  let calls = 0;
+  const coordinator = {
+    runWithConsistentReadSnapshot<T>(read: () => T): T {
+      calls += 1;
+      return read();
+    },
+  } as unknown as NativeStoreTransactionCoordinator;
+  try {
+    assert.deepEqual(listBackupManifests(backupDir, undefined, coordinator), []);
+    assert.deepEqual(listQuarantinedFiles(quarantineDir, undefined, coordinator), []);
+    assert.equal(readAuditArchiveSummary(auditDir, 0, null, 500, undefined, coordinator).archived_chunks_count, 0);
+    assert.deepEqual(readArchivedAuditEntries(auditDir, 20, undefined, coordinator), { entries: [], errors: [] });
+    assert.equal(calls, 4, 'each exported reader must establish its own shared snapshot when called directly');
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
