@@ -12,6 +12,7 @@ const MAX_JOURNAL_BYTES = 128 * 1024;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const MAX_OPERATIONS = 64;
 const MAX_PARTICIPANTS = 16;
+const MAX_RECEIPTS = 4096;
 
 export type CrossDirectoryTransactionPhase =
   | 'after_stages_synced'
@@ -167,6 +168,7 @@ function exactFileIdentity(entry: NativeReceiptEntryMetadata): ExactFileIdentity
 function validExactFileIdentity(value: unknown): value is ExactFileIdentity {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Partial<ExactFileIdentity>;
+  if (Object.keys(value as Record<string, unknown>).sort().join('|') !==\n      'ctime_nsec|ctime_sec64|dev64|identity_version|ino64|mode|mtime_nsec|mtime_sec64|size64|type') return false;
   const unsigned = (v: unknown) => typeof v === 'string' && /^(0|[1-9][0-9]*)$/.test(v);
   const signed = (v: unknown) => typeof v === 'string' && /^(0|-?[1-9][0-9]*)$/.test(v);
   return item.identity_version === 3 && item.type === 'file' &&
@@ -258,7 +260,7 @@ function validateJournal(value: unknown): Journal {
         id.identity_version !== 3 || id.type !== 'directory' ||
         typeof id.dev64 !== 'string' || !/^(0|[1-9][0-9]*)$/.test(id.dev64) ||
         typeof id.ino64 !== 'string' || !/^(0|[1-9][0-9]*)$/.test(id.ino64) ||
-        !Number.isInteger(id.mode)) {
+        !Number.isInteger(id.mode) || (id.mode as number) < 0) {
       throw new NativeCrossDirectoryTransactionError('Cross-directory participant identity is invalid', 'CORRUPT');
     }
     if (participantNames.has(p.name)) throw new NativeCrossDirectoryTransactionError('Duplicate participant', 'CORRUPT');
@@ -276,7 +278,7 @@ function validateJournal(value: unknown): Journal {
     }
     const op = raw as Record<string, unknown>;
     const opFields = ['stage_participant', 'target_participant', 'target_name', 'stage_name',
-      'tombstone_name', 'sha256', 'byte_length', 'expected_predecessor'];
+      'tombstone_name', 'sha256', 'byte_length', 'expected_predecessor', 'expected_predecessor_sha256'];
     if (Object.keys(op).sort().join('|') !== opFields.sort().join('|') ||
         typeof op.stage_participant !== 'string' || typeof op.target_participant !== 'string' ||
         typeof op.target_name !== 'string' || typeof op.stage_name !== 'string' ||
@@ -568,6 +570,8 @@ export class NativeCrossDirectoryTransactionCoordinator {
     try {
       source.assertEntryIdentity(operation.stage_name, stagedFile);
       const stagedBytes = stagedFile.read(MAX_FILE_BYTES + 1);
+      stagedFile.assertUnchanged();
+      source.assertEntryIdentity(operation.stage_name, stagedFile);
       if (stagedBytes.length !== operation.byte_length || sha256(stagedBytes) !== operation.sha256) {
         throw new NativeCrossDirectoryTransactionError('Staged cross-directory bytes failed digest verification', 'CORRUPT');
       }
