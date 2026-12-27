@@ -142,7 +142,7 @@ test("lease history enforces monotonic epochs and unique lease/quorum identities
   await history.appendGrantDurably(command(2));
   await assert.rejects(history.appendGrantDurably(command(1)), /epoch_not_monotonic/);
   const repeatedLease = { ...command(3), certificate: makeCertificate(3, "lease-2") };
-  await assert.rejects(history.appendGrantDurably(repeatedLease), /identity_or_epoch_order/);
+  await assert.rejects(history.appendGrantDurably(repeatedLease), /epoch_or_lease_identity_conflict/);
 });
 
 test("lease history retries CAS races and rejects idempotency reuse with changed content", async () => {
