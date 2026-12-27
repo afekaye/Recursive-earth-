@@ -243,7 +243,7 @@ test('global and local writers fail closed in either serialization order', () =>
         const global = runChild(globalArgs);
         assert.notEqual(global.status, 0, 'global writer must reject the stale participant journal predecessor');
         assert.equal(fs.readFileSync(path.join(f.participants[0].root, f.participants[0].targetName), 'utf8'), 'local-result');
-        assert.equal(fs.existsSync(path.join(f.globalRoot,
+        assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
           `re-global-receipt-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), false);
       } else {
         const global = runChild(globalArgs);
@@ -252,7 +252,7 @@ test('global and local writers fail closed in either serialization order', () =>
         assert.notEqual(local.status, 0, 'local writer must reject the stale target predecessor');
         assert.equal(fs.readFileSync(path.join(f.participants[0].root, f.participants[0].targetName), 'utf8'),
           Buffer.from(f.participants[0].globalPayload, 'base64').toString('utf8'));
-        assert.equal(fs.existsSync(path.join(f.globalRoot,
+        assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
           `re-global-receipt-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), true);
       }
     } finally {
