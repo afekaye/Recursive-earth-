@@ -11,6 +11,7 @@ import { NativeOwnerProofLedger, type OwnerProofSigner } from '../server/receipt
 import { assertCanonicalOwnerProofTargetSetUnchanged, canonicalizeOwnerProofTargetSet } from '../server/receiptArchive/ownerProofTargetSet.ts';
 import { commitOwnerProofTargetSetV3, issueOwnerProofTargetSetCapabilityV3 } from '../server/receiptArchive/ownerProofTargetSetV3.ts';
 import { NativeOwnerProofKeyRegistry } from '../server/receiptArchive/ownerProofKeyRegistry.ts';
+import { NativeOwnerProofTargetSetV3Ledger } from '../server/receiptArchive/ownerProofTargetSetV3Ledger.ts';
 import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
 import type { OwnerSessionAuthorization } from '../server/receiptArchive/ownerSessionAdapter.ts';
 
@@ -772,6 +773,10 @@ test('v3 Owner proof binds the complete target and predecessor sets and atomical
       { name: 'alpha.json', expectedCurrentSha256: null, bytes: Buffer.from('alpha-v3') },
     ]);
     const capability = await issueOwnerProofTargetSetCapabilityV3(signer, auth, 3, canonical, keyRegistry);
+    const now = () => auth.issuedAtMs + 1;
+    const ledger = new NativeOwnerProofTargetSetV3Ledger(directory, coordinator, signer, keyRegistry, now);
+    assert.equal(await ledger.reserveAndIssue(capability), 'recorded');
+    assert.equal(await ledger.consume(capability, auth), 'consumed');
     assert.equal(capability.payload.formatVersion, 3);
     assert.equal(capability.payload.targetSetIdentitySha256, canonical.targetSetIdentitySha256);
     assert.equal(capability.payload.predecessorSetSha256, canonical.predecessorSetSha256);
@@ -795,13 +800,10 @@ test('v3 Owner proof binds the complete target and predecessor sets and atomical
         return Buffer.concat(chunks);
       } finally { file.close(); }
     };
-    const now = () => auth.issuedAtMs + 1;
     const input = {
       signer, coordinator, capability, authorization: auth, canonical, keyRegistry,
       effectId: 'restore-v3-multi-target',
-      assertConsumed: (payloadSha256: string) => {
-        assert.equal(payloadSha256, capability.payloadSha256);
-      },
+      ledger,
       readRecord, now,
     };
     assert.equal(await commitOwnerProofTargetSetV3(input), 'recorded');
