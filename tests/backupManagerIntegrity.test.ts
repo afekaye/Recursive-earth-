@@ -4835,3 +4835,93 @@ test('cross-process backup snapshot reader blocks a global audit-domain writer u
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('native encrypted import stage key rotation fails closed and preserves authenticated evidence', () => {
+  const fixture = isolatedBackupState();
+  const stagingRoot = path.join(fixture.root, 'native-staging-key-rotation');
+  fs.mkdirSync(stagingRoot, { mode: 0o700 });
+  const secretName = 'RECURSIVE_EARTH_IMPORT_STAGING_SECRET';
+  const previousSecret = process.env[secretName];
+  process.env[secretName] = 'test-only-import-stage-authentication-secret-original';
+  const root = loadNativeReceiptDescriptorAddon().openTrusted(stagingRoot);
+  const validateState = (value: unknown): value is Record<string, unknown> =>
+    Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  try {
+    const bundle = createEncryptedBackupBundle({
+      state: fixture.state,
+      passphrase: 'test encrypted backup recovery phrase',
+    });
+    const staged = decryptAndVerifyEncryptedBackupInIsolation({
+      bundleInput: bundle,
+      passphrase: 'test encrypted backup recovery phrase',
+      stagingRootDir: stagingRoot,
+      stagingDirectoryCapability: root,
+      validateState,
+    });
+    assert.equal(staged.ok, true, staged.error);
+    assert.ok(staged.stageName);
+
+    process.env[secretName] = 'test-only-import-stage-authentication-secret-rotated';
+    const recovered = recoverNativeEncryptedImportStages({ root, validateState });
+    assert.equal(recovered.recovered.length, 0, 'rotated key must not authenticate metadata signed by the previous key');
+    assert.ok(recovered.errors.some(error => /authentication_failed/.test(error)));
+    assert.equal(root.listEntries().some(entry => entry.name === staged.stageName), true,
+      'key rotation ambiguity preserves staged payload and metadata for Owner recovery');
+  } finally {
+    root.close();
+    if (previousSecret === undefined) delete process.env[secretName];
+    else process.env[secretName] = previousSecret;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('native encrypted import stage rejects copied staging root with a different directory identity', () => {
+  const fixture = isolatedBackupState();
+  const stagingRoot = path.join(fixture.root, 'native-staging-original-root');
+  const replacementRoot = path.join(fixture.root, 'native-staging-replacement-root');
+  fs.mkdirSync(stagingRoot, { mode: 0o700 });
+  fs.mkdirSync(replacementRoot, { mode: 0o700 });
+  const secretName = 'RECURSIVE_EARTH_IMPORT_STAGING_SECRET';
+  const previousSecret = process.env[secretName];
+  process.env[secretName] = 'test-only-import-stage-authentication-secret-directory-identity';
+  const addon = loadNativeReceiptDescriptorAddon();
+  const root = addon.openTrusted(stagingRoot);
+  const validateState = (value: unknown): value is Record<string, unknown> =>
+    Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  let replacement: ReturnType<typeof addon.openTrusted> | undefined;
+  try {
+    const bundle = createEncryptedBackupBundle({
+      state: fixture.state,
+      passphrase: 'test encrypted backup recovery phrase',
+    });
+    const staged = decryptAndVerifyEncryptedBackupInIsolation({
+      bundleInput: bundle,
+      passphrase: 'test encrypted backup recovery phrase',
+      stagingRootDir: stagingRoot,
+      stagingDirectoryCapability: root,
+      validateState,
+    });
+    assert.equal(staged.ok, true, staged.error);
+    assert.ok(staged.stageName);
+
+    fs.cpSync(
+      path.join(stagingRoot, staged.stageName),
+      path.join(replacementRoot, staged.stageName),
+      { recursive: true, errorOnExist: true },
+    );
+    replacement = addon.openTrusted(replacementRoot);
+    const recovered = recoverNativeEncryptedImportStages({ root: replacement, validateState });
+    assert.equal(recovered.recovered.length, 0,
+      'copied stage must not be accepted under a different retained parent-directory identity');
+    assert.ok(recovered.errors.some(error => /directory_identity_changed/.test(error)), recovered.errors.join(' | '));
+    assert.equal(replacement.listEntries().some(entry => entry.name === staged.stageName), true,
+      'replacement-root evidence remains preserved for investigation');
+  } finally {
+    replacement?.close();
+    root.close();
+    if (previousSecret === undefined) delete process.env[secretName];
+    else process.env[secretName] = previousSecret;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
