@@ -19,6 +19,12 @@ export interface NativeReceiptEntryMetadata {
   ctimeSec64: bigint;
 }
 
+export interface NativeMountIdentityV4 {
+  identityAbiVersion: 4;
+  mntIdUnique: bigint;
+  mntIdUniqueValid: true;
+}
+
 export interface NativeReceiptFileCapability {
   assertIdentity(expected: NativeReceiptEntryMetadata): void;
   read(maxBytes: number): Buffer;
@@ -36,6 +42,8 @@ export type NativePinnedRemovalOutcome = 'removed' | 'stale' | 'absent' | 'uncer
 export type NativePinnedMoveOutcome = 'moved' | 'stale' | 'absent' | 'uncertain';
 
 export interface NativeReceiptDirectoryCapability {
+  /** Optional on legacy v3 adapters; required before enabling mount-identity-dependent transactions. */
+  getMountIdentity?(): NativeMountIdentityV4;
   assertPrivate(): void;
   lockExclusive(): void;
   assertLocked(): void;
@@ -76,6 +84,51 @@ export interface NativeReceiptDirectoryCapability {
   listAsync(): Promise<string[]>;
   syncAsync(): Promise<void>;
   closeAsync(): Promise<void>;
+}
+
+export interface NativeReceiptMountIdentityV4Capability extends NativeReceiptDirectoryCapability {
+  getMountIdentity(): NativeMountIdentityV4;
+}
+
+export function isNativeReceiptMountIdentityV4Capability(
+  value: unknown,
+): value is NativeReceiptMountIdentityV4Capability {
+  return isNativeReceiptDirectoryCapability(value) &&
+    typeof (value as NativeReceiptDirectoryCapability).getMountIdentity === "function";
+}
+
+export function requireNativeMountIdentityV4(
+  directory: NativeReceiptDirectoryCapability,
+): NativeMountIdentityV4 {
+  const identity = directory.getMountIdentity?.();
+  if (!identity || identity.identityAbiVersion !== 4 ||
+      identity.mntIdUniqueValid !== true || typeof identity.mntIdUnique !== "bigint" ||
+      identity.mntIdUnique < 0n) {
+    throw new Error("Native participant lacks a valid STATX_MNT_ID_UNIQUE ABI v4 identity.");
+  }
+  return identity;
+}
+
+/**
+ * Re-read the mount identity from the retained descriptor and compare it with
+ * a snapshot captured in the same live mount namespace. Never persist this
+ * value as a reboot-stable participant identity: recovery after restart must
+ * reopen and requalify every participant before constructing a new snapshot.
+ */
+export function assertNativeMountIdentityV4Unchanged(
+  directory: NativeReceiptDirectoryCapability,
+  expected: NativeMountIdentityV4,
+): NativeMountIdentityV4 {
+  if (!expected || expected.identityAbiVersion !== 4 ||
+      expected.mntIdUniqueValid !== true || typeof expected.mntIdUnique !== "bigint" ||
+      expected.mntIdUnique < 0n) {
+    throw new Error("Expected native participant mount identity is invalid.");
+  }
+  const actual = requireNativeMountIdentityV4(directory);
+  if (actual.mntIdUnique !== expected.mntIdUnique) {
+    throw new Error("native_participant_mount_identity_changed");
+  }
+  return actual;
 }
 
 export interface NativeReceiptDescriptorAddon {
