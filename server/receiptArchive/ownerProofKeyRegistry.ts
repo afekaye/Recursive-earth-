@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { NativeStoreTransactionCoordinator } from '../nativeStoreTransactionCoordinator.ts';
+import type { NativeStoreTransactionCoordinator, NativeStoreTransactionPrecondition } from '../nativeStoreTransactionCoordinator.ts';
 import type { NativeReceiptDirectoryCapability, NativeReceiptFileCapability } from './nativeCapability.ts';
 
 const SAFE_KEY_ID = /^[A-Za-z0-9._:-]{1,160}$/;
@@ -61,6 +61,17 @@ export class NativeOwnerProofKeyRegistry {
     return `${this.keyPrefix(keyId)}${generation}.state`;
   }
 
+  private headName(keyId: string): string {
+    return `${this.keyPrefix(keyId)}head`;
+  }
+
+  private readOptionalRecord(name: string): Buffer | null {
+    const metadata = this.directory.listEntries().find((entry) => entry.name === name);
+    if (!metadata) return null;
+    if (metadata.type !== 'file') throw new Error('owner_proof_key_state_artifact_type_conflict');
+    return this.readRecordBytes(name);
+  }
+
   private readRecordBytes(name: string): Buffer {
     const metadata = this.directory.listEntries().find((entry) => entry.name === name);
     if (!metadata || metadata.type !== 'file') throw new Error('owner_proof_key_state_artifact_missing_or_invalid');
@@ -77,7 +88,7 @@ export class NativeOwnerProofKeyRegistry {
     const prefix = this.keyPrefix(keyId);
     const names = this.directory.listEntries()
       .map((entry) => entry.name)
-      .filter((name) => name.startsWith(prefix))
+      .filter((name) => name.startsWith(prefix) && name.endsWith('.state'))
       .sort((a, b) => {
         const an = Number(a.slice(prefix.length, -'.state'.length));
         const bn = Number(b.slice(prefix.length, -'.state'.length));
@@ -106,6 +117,19 @@ export class NativeOwnerProofKeyRegistry {
       }
       chain.push({ record, bytes });
       priorBytes = bytes;
+    }
+    const headBytes = this.readOptionalRecord(this.headName(keyId));
+    if (chain.length === 0) {
+      if (headBytes) throw new Error('owner_proof_key_state_head_without_history');
+    } else {
+      if (!headBytes) throw new Error('owner_proof_key_state_head_missing');
+      let head: { formatVersion?: number; keyId?: string; generation?: number; state?: string; recordName?: string; recordSha256?: string };
+      try { head = JSON.parse(headBytes.toString('utf8')) as typeof head; }
+      catch { throw new Error('owner_proof_key_state_head_corrupt'); }
+      const latest = chain[chain.length - 1];
+      if (head.formatVersion !== 1 || head.keyId !== keyId || head.generation !== latest.record.generation ||
+          head.state !== latest.record.state || head.recordName !== this.recordName(keyId, latest.record.generation) ||
+          head.recordSha256 !== sha256(latest.bytes)) throw new Error('owner_proof_key_state_head_mismatch');
     }
     return chain;
   }
@@ -182,10 +206,33 @@ export class NativeOwnerProofKeyRegistry {
       previousRecordSha256: priorBytes ? sha256(priorBytes) : null,
     });
     const bytes = Buffer.from(JSON.stringify(record), 'utf8');
-    // One immutable generation per state transition; the predecessor digest
-    // links the complete chain and no prior key-state record is overwritten.
-    this.coordinator.commit([{ name, bytes, expectedCurrentSha256: null }]);
+    const headName = this.headName(keyId);
+    const priorHead = this.readOptionalRecord(headName);
+    const head = Buffer.from(JSON.stringify({
+      formatVersion: 1,
+      keyId,
+      generation: record.generation,
+      state: record.state,
+      recordName: name,
+      recordSha256: sha256(bytes),
+    }), 'utf8');
+    // The immutable generation and mutable current-head pointer publish in one
+    // coordinator transaction. Effects assert the head digest under this same lock.
+    this.coordinator.commit([
+      { name, bytes, expectedCurrentSha256: null },
+      { name: headName, bytes: head, expectedCurrentSha256: priorHead ? sha256(priorHead) : null },
+    ]);
     return record;
+  }
+
+  /** Snapshot the current lifecycle head for an assertion-only coordinator precondition. */
+  transactionPrecondition(keyId: string): NativeStoreTransactionPrecondition {
+    const headName = this.headName(keyId);
+    const headBytes = this.readOptionalRecord(headName);
+    if (!headBytes) throw new Error('owner_proof_key_state_head_missing');
+    // get() validates the full append-only chain and that the head names its latest record.
+    if (!this.get(keyId)) throw new Error('owner_proof_key_state_unknown');
+    return { name: headName, expectedSha256: sha256(headBytes) };
   }
 
   assertCanSign(keyId: string): void {
