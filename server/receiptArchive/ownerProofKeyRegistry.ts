@@ -275,7 +275,7 @@ export class NativeOwnerProofKeyRegistry {
     const nextChain = nextKeyId ? this.readChain(nextKeyId) : [];
     if ((primaryPrior?.record.generation ?? 0) !== expectedGeneration) throw new Error('owner_proof_key_state_generation_conflict');
     if (action === 'provision') {
-      if (primaryPrior || currentActiveBytes) throw new Error('owner_proof_key_provision_precondition_conflict');
+      if (primaryPrior || (currentActiveBytes && currentActive?.keyId !== null)) throw new Error('owner_proof_key_provision_precondition_conflict');
     } else if (!primaryPrior || (primaryPrior.record.state !== 'active' && !(action === 'revoke' && primaryPrior.record.state === 'retired'))) {
       throw new Error('owner_proof_key_admin_state_conflict');
     }
@@ -344,9 +344,28 @@ export class NativeOwnerProofKeyRegistry {
       priorActiveHeadSha256: currentActiveSha,
       committedAtMs: changedAtMs,
     }), 'utf8');
+    const nonceName = `.owner-proof-key-admin-nonce-${createHash('sha256').update(authorization.nonce).digest('hex')}.used`;
+    const nonceReceipt = Buffer.from(JSON.stringify({
+      formatVersion: 1, nonceSha256: createHash('sha256').update(authorization.nonce).digest('hex'),
+      authorizationId: authorization.authorizationId, auditName, action, keyId,
+    }), 'utf8');
     entries.push({ name: auditName, bytes: audit, expectedCurrentSha256: null });
+    entries.push({ name: nonceName, bytes: nonceReceipt, expectedCurrentSha256: null });
     this.coordinator.commit(entries, preconditions);
     return result;
+  }
+
+  /** Current active key ID; null means no key is currently authorized to sign. */
+  activeKeyId(): string | null {
+    const bytes = this.readOptionalRecord('.owner-proof-active-key.head');
+    if (!bytes) return null;
+    let value: { formatVersion?: number; generation?: number; keyId?: string | null; keyGeneration?: number };
+    try { value = JSON.parse(bytes.toString('utf8')) as typeof value; }
+    catch { throw new Error('owner_proof_active_key_head_corrupt'); }
+    if (value.formatVersion !== 1 || !Number.isSafeInteger(value.generation) ||
+        (value.keyId !== null && (typeof value.keyId !== 'string' || !SAFE_KEY_ID.test(value.keyId))) ||
+        !Number.isSafeInteger(value.keyGeneration)) throw new Error('owner_proof_active_key_head_corrupt');
+    return value.keyId ?? null;
   }
 
   /** Snapshot the singleton active-key head digest for Owner authorization scope binding. */
