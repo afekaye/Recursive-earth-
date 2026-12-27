@@ -101,7 +101,13 @@ class BoundedRemediationRegressionTests(unittest.TestCase):
                 candidate_bindings(candidate)
 
     def test_approval_signing_payload_has_hard_byte_cap(self):
-        receipt = {"field": "x" * 300_000}
+        receipt = {
+            "owner_id": "o", "actor": "owner:o", "key_id": "k", "scope": "apply-migration",
+            "source_sha256": "a" * 64, "candidate_sha256": "b" * 64,
+            "lease_history_hash": "c" * 64, "migration_id": "m",
+            "source_schema_version": 1, "target_schema_version": 2,
+            "issued_at": 1, "expires_at": 2, "nonce": "n", "signature": "x" * 300_000,
+        }
         with self.assertRaisesRegex(ApprovalError, "size"):
             approval_signing_bytes(receipt)
 
