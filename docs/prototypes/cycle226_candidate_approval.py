@@ -113,8 +113,10 @@ def actual_cycle226_bindings(candidate: dict, candidate_validator: CandidateVali
     if _safe_int(candidate["version"],"version")!=2: raise ApprovalError("candidate version must be 2")
     if not isinstance(candidate["members"],list) or not candidate["members"] or len(candidate["members"])>256:
         raise ApprovalError("candidate members invalid")
-    if len(set(candidate["members"]))!=len(candidate["members"]) or any(not isinstance(x,str) or not x for x in candidate["members"]):
-        raise ApprovalError("candidate members must be unique non-empty strings")
+    if any(not isinstance(x,str) or not x for x in candidate["members"]):
+        raise ApprovalError("candidate members must be non-empty strings")
+    if len(set(candidate["members"]))!=len(candidate["members"]):
+        raise ApprovalError("candidate members must be unique")
     quorum=_safe_int(candidate["quorum"],"quorum")
     if quorum<1 or quorum>len(candidate["members"]): raise ApprovalError("candidate quorum invalid")
     if not isinstance(candidate["events"],list) or len(candidate["events"])>MAX_EVENTS: raise ApprovalError("candidate events exceed limit")
