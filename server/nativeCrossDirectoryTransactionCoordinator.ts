@@ -231,7 +231,11 @@ function readFile(directory: NativeReceiptDirectoryCapability, name: string, max
 function writeAndPublish(directory: NativeReceiptDirectoryCapability, stageName: string,
                          destinationName: string, bytes: Buffer): void {
   const staged = directory.createExclusive(stageName, 0o600);
-  try {\n    const written = staged.write(bytes);\n    if (written !== bytes.length) throw new NativeCrossDirectoryTransactionError('Short write while staging root journal or receipt', 'UNCERTAIN');\n    staged.sync();\n  }
+  try {
+    const written = staged.write(bytes);
+    if (written !== bytes.length) throw new NativeCrossDirectoryTransactionError('Short write while staging root journal or receipt', 'UNCERTAIN');
+    staged.sync();
+  }
   finally { staged.close(); }
   directory.sync();
   directory.publish(stageName, destinationName, true);
@@ -401,7 +405,11 @@ export class NativeCrossDirectoryTransactionCoordinator {
         component(stageName); component(tombstoneName);
         const sourceDir = this.participant(write.stageParticipant);
         const staged = sourceDir.createExclusive(stageName, 0o600);
-        try {\n          const written = staged.write(write.bytes);\n          if (written !== write.bytes.length) throw new NativeCrossDirectoryTransactionError('Short write while staging participant payload', 'UNCERTAIN');\n          staged.sync();\n        }
+        try {
+          const written = staged.write(write.bytes);
+          if (written !== write.bytes.length) throw new NativeCrossDirectoryTransactionError('Short write while staging participant payload', 'UNCERTAIN');
+          staged.sync();
+        }
         finally { staged.close(); }
         sourceDir.sync();
         operations.push({
