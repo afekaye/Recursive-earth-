@@ -159,3 +159,52 @@ Accepted cycles remain **162/500 (32.4%)**, through last accepted numbered Cycle
 No merge, rebase, force-push, production path migration, production deployment, database/Supabase operation, backup deletion, protected-data/permission/secret change, RECOIN transaction, ledger append or automation change occurred. PR #320–#325 and all other existing histories remain untouched.
 
 This branch does not claim kernel-atomic predecessor CAS, production boot-epoch provenance, bind-mount qualification pass, power-loss qualification, universal root-gate adoption, or genuine Agent 2 review.
+
+
+## 10. Direct path call-site classification snapshot
+
+The following line references were re-read from the source blobs recorded above. They are concrete migration targets, not a claim that every helper should hold a root lock for its entire lifetime.
+
+### `server/store.ts` — 28 observed direct filesystem calls
+
+| Lines | Method / path | Classification and required action |
+|---:|---|---|
+| 2206, 2214, 2738 | `loadFromDisk` | Primary and `.last-good` existence/read selection; root-gated coherent reader required before state selection |
+| 3049, 3053, 3064–3066 | `persistToDisk` fallback helpers | Path stat/read/unlink/dir-fsync; replace with descriptor-relative root-context operations or keep only as an explicitly disabled legacy adapter |
+| 10044–10050 | `getBackupStatusSnapshot` | Disk existence/size observations; must read one root-gated generation or return explicitly advisory metadata |
+| 10184 | `removeStagedImportDirectory` | Recursive cleanup; require exact staged-import ownership/identity and a root context; preserve on uncertain restore |
+| 10290 | `previewEncryptedBackupImport` | Creates staging directory; classify as a participant-creation operation under root authority |
+| 10436–10562 | `confirmEncryptedBackupRestore` | Reads prior state, staged payload and post-commit readback; root-gate snapshot and publication/receipt contract required |
+| 10698–10715 | `confirmEncryptedBackupRestore` rollback | Reads restored state and recursively removes primary/`.last-good` on rollback; must use pinned identities and durable rollback/reconciliation, never path-only deletion |
+
+The other public store methods that call `persistToDisk()` are mutation entry points, not independent transaction implementations. They must either pass an existing root context through to persistence and pre-operation backup helpers or be explicitly classified as memory-only. A boolean return from `persistToDisk()` is not proof that a preceding backup and the state generation committed together.
+
+### `server/backupManager.ts` — 46 observed direct filesystem calls
+
+| Lines | Function / path | Classification and required action |
+|---:|---|---|
+| 43–105 | `readRegularFileNoFollow`, `hashFileSha256Sync` | Path-based file open/read/hash helpers; descriptor-pinned no-follow reads are safer than ordinary paths but still need a retained participant capability and root-generation context for governed files |
+| 185–239 | `reconcileAtomicWrite` | Path-based target reconciliation; result is advisory and cannot authorize retry without root transaction intent |
+| 267–328 | `atomicWriteFile` | mkdir/temp write/rename/directory fsync; replace for governed files with root-context stage and publish |
+| 513–553 | `quarantineCorruptFile`, quarantine listing | Quarantine directory creation, source read/rename/unlink and metadata reads; quarantine publication and source-state update must be one root transaction |
+| 585–616 | stale backup artifact cleanup | Deletes archive/manifest paths; no deletion until exact ownership, generation and durable intent are established under root gate |
+| 624–719 | `createBackupBundle` | Backup archive/manifest publication; must commit with the state generation it represents |
+| 720–790 | manifest listing and restorability verification | Reader must observe archive + manifest from one root-gated generation |
+| 928–951 | temporary verification directory | Ephemeral verification staging; outside persistent root participants only if isolated under a private temp root and cleanup is ownership-bound |
+| 1062–1114 | `readVerifiedBackupState`, `recoverStateFromBackups` | Manifest/archive and `.last-good` selection; root-gated coherent read required; no automatic fallback on uncertainty |
+| 1167–1231 | `cleanupAbandonedStagingDirs` | Enumerates and recursively removes staging paths; destructive cleanup must be a separate evidence-backed protocol and must preserve unknown/unowned entries |
+| 1403–1787 | `decryptAndVerifyEncryptedBackupInIsolation` | Private temporary plaintext staging and cleanup; cryptographic work stays outside root lock, but staged import publication/consumption must re-enter the root transaction |
+| 2029–2175 | `archiveOverflowAuditEntries` | Audit chunk/index publication and readback; must share the root transaction with primary audit state |
+| 2259–2266 | archived audit chunk reads | Reader must acquire the same root gate before selecting index/chunk generation |
+| 2285–2304+ | `archiveDisplacedCheckpointRecords` | Displaced archive/manifest creation; must be atomic with the primary checkpoint metadata it represents |
+
+### Other governed native modules
+
+| Module | Current boundary | Required migration |
+|---|---|---|
+| `ownerProofLifecycle.ts` | Native descriptor-backed records; optional single-directory `NativeStoreTransactionCoordinator` for local effect + receipt | Accept a branded root context; reserve/consume/effect/receipt in one transaction or a durable idempotent external-effect reconciliation protocol |
+| `nativeReceiptOutboxDrainer.ts` | Remote archive append + exact readback + abstract acknowledgement persistence callback | Keep network outside lock; require persistence adapter to atomically compare exact pending entry and commit acknowledgement/outbox state under root context |
+| `nativeJournaledDeletion.ts` | Per-directory journal/tombstone/receipt with v3 entry identity | Require pre-held root context for governed deletion; version participant identity to v4; no nested root reacquisition; preserve uncertain tombstones |
+| `nativeStoreTransactionCoordinator.ts` | Single-directory journal and participant lock | Retain for isolated/non-governed paths only or adapt to an existing root context; it cannot be an independent authority for a shared generation |
+
+These inventories are source-based and bounded to the cited blobs. They are not a full transitive call graph: callers, wrappers, asynchronous route handlers and all public method bodies still need line-by-line classification and bypass tests before any claim of universal root-gate coverage.
