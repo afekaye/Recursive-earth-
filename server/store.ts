@@ -96,6 +96,7 @@ import type {
 import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
 import { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
 import { CANONICAL_INNOVATION_JOURNAL_FILE, MAX_CANONICAL_JOURNAL_BYTES } from './innovationEngine/canonicalJournal.ts';
+import { CANONICAL_LEASE_HISTORY_FILE, MAX_CANONICAL_LEASE_HISTORY_BYTES } from './innovationEngine/canonicalLeaseHistory.ts';
 import {
   createDefaultAntiRePolicy,
   listProtectedIpSummaries,
@@ -2095,6 +2096,53 @@ export class RecursiveEarthStore {
       if ((error as { code?: unknown })?.code !== 'CONFLICT') {
         this.persistenceBlockedOnCorruption = true;
         this.lastPersistError = `Canonical innovation journal commit is uncertain: ${error instanceof Error ? error.message : String(error)}`;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Read canonical quorum lease history from the existing retained store root.
+   * It deliberately shares the one native store descriptor and coordinator
+   * instance used by RecursiveEarthStore primary/.last-good and journal commits.
+   */
+  public readCanonicalLeaseHistoryBytes(): Buffer | null {
+    if (this.lifecycleClosed) throw new Error('RecursiveEarthStore is closed.');
+    if (!this.nativeStoreDirectory || !this.nativeStoreTransactions) {
+      throw new Error('Canonical lease history requires the native shared store transaction coordinator.');
+    }
+    const snapshot = this.readNativeStoreFile(CANONICAL_LEASE_HISTORY_FILE, MAX_CANONICAL_LEASE_HISTORY_BYTES);
+    return snapshot.existed ? Buffer.from(snapshot.bytes!) : null;
+  }
+
+  /**
+   * Compare-and-swap publication under the exact same coordinator instance as
+   * canonical journal and primary/.last-good. No pathname fallback or second
+   * coordinator is permitted. Unknown outcomes poison this store for fresh-process
+   * recovery, matching the canonical journal durability boundary.
+   */
+  public commitCanonicalLeaseHistoryBytes(bytes: Buffer, expectedCurrentSha256: string | null): void {
+    if (this.lifecycleClosed) throw new Error('RecursiveEarthStore is closed.');
+    if (this.persistenceBlockedOnCorruption) {
+      throw new Error('Store persistence is blocked pending fresh-process reconciliation.');
+    }
+    if (!this.nativeStoreDirectory || !this.nativeStoreTransactions) {
+      throw new Error('Canonical lease history requires the native shared store transaction coordinator.');
+    }
+    if (!Buffer.isBuffer(bytes) || bytes.length > MAX_CANONICAL_LEASE_HISTORY_BYTES ||
+        (expectedCurrentSha256 !== null && !/^[a-f0-9]{64}$/.test(expectedCurrentSha256))) {
+      throw new Error('Canonical lease history commit arguments are invalid.');
+    }
+    try {
+      this.nativeStoreTransactions.commit([{
+        name: CANONICAL_LEASE_HISTORY_FILE,
+        bytes: Buffer.from(bytes),
+        expectedCurrentSha256,
+      }]);
+    } catch (error) {
+      if ((error as { code?: unknown })?.code !== 'CONFLICT') {
+        this.persistenceBlockedOnCorruption = true;
+        this.lastPersistError = `Canonical lease history commit is uncertain: ${error instanceof Error ? error.message : String(error)}`;
       }
       throw error;
     }
