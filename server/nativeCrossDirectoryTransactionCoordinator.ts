@@ -192,11 +192,15 @@ function entry(directory: NativeReceiptDirectoryCapability, name: string): Nativ
   return directory.listEntries().find(item => item.name === name) ?? null;
 }
 
-function readFile(directory: NativeReceiptDirectoryCapability, name: string, maxBytes: number,\n                 expected?: ExactFileIdentity, afterRename = false): Buffer | null {
+function readFile(directory: NativeReceiptDirectoryCapability, name: string, maxBytes: number,
+                 expected?: ExactFileIdentity, afterRename = false): Buffer | null {
   const metadata = entry(directory, name);
   if (!metadata) return null;
   if (metadata.type !== 'file') {
     throw new NativeCrossDirectoryTransactionError(`Expected regular file at ${name}`, 'CORRUPT');
+  }
+  if (expected && !sameFileIdentity(metadata, expected, afterRename)) {
+    throw new NativeCrossDirectoryTransactionError(`File identity changed while reading ${name}`, 'UNCERTAIN');
   }
   const pinned = directory.openRead(name);
   try {
@@ -206,6 +210,8 @@ function readFile(directory: NativeReceiptDirectoryCapability, name: string, max
     if (bytes.length > maxBytes) {
       throw new NativeCrossDirectoryTransactionError(`File ${name} exceeds its read budget`, 'LIMIT');
     }
+    pinned.assertUnchanged();
+    directory.assertEntryIdentity(name, pinned);
     return bytes;
   } finally { pinned.close(); }
 }
