@@ -24,6 +24,7 @@ export interface ParticipantRecordBody {
 export interface ParticipantRecord extends ParticipantRecordBody { record_sha256: string; }
 export interface ParticipantOperation {
   name: string;
+  staged_name: string;
   predecessor_sha256: string | null;
   result_sha256: string;
   byte_length: number;
@@ -44,6 +45,7 @@ export interface GlobalParticipantIntent {
   participant_id: string;
   participant_record_sha256: string;
   expected_journal_sha256: string | null;
+  prepared_journal_sha256: string;
   next_journal_sha256: string;
 }
 export interface GlobalIntentBody {
@@ -139,10 +141,11 @@ function validateParticipantJournalBody(value: unknown): ParticipantJournalBody 
       !Array.isArray(item.operations) || item.operations.length < 1 || item.operations.length > MAX_OPERATIONS ||
       !['prepared', 'applied', 'receipted'].includes(String(item.phase)) || !safeTime(item.created_at)) fail('participant_journal_invalid');
   const names = new Set<string>();
-  for (const raw of item.operations) {
+  for (const [index, raw] of item.operations.entries()) {
     const op = object(raw);
+    const expectedStage = `re-op-${item.transaction_id}-${index}-${String(op.result_sha256)}.bin`;
     if (typeof op.name !== 'string' || !COMPONENT.test(op.name) || op.name === '.' || op.name === '..' ||
-        names.has(op.name) || !(op.predecessor_sha256 === null || safeSha(op.predecessor_sha256)) ||
+        typeof op.staged_name !== 'string' || op.staged_name !== expectedStage || names.has(op.name) || !(op.predecessor_sha256 === null || safeSha(op.predecessor_sha256)) ||
         !safeSha(op.result_sha256) || !Number.isSafeInteger(op.byte_length) ||
         (op.byte_length as number) < 0 || (op.byte_length as number) > 128 * 1024 * 1024) fail('participant_operation_invalid');
     names.add(op.name);
@@ -173,7 +176,7 @@ function validateGlobalIntentBody(value: unknown): GlobalIntentBody {
     if (!safeUuid(participant.participant_id) || participant.participant_id <= previous ||
         ids.has(participant.participant_id) || !safeSha(participant.participant_record_sha256) ||
         !(participant.expected_journal_sha256 === null || safeSha(participant.expected_journal_sha256)) ||
-        !safeSha(participant.next_journal_sha256)) fail('intent_participant_invalid');
+        !safeSha(participant.prepared_journal_sha256) || !safeSha(participant.next_journal_sha256)) fail('intent_participant_invalid');
     previous = participant.participant_id;
     ids.add(participant.participant_id);
   }
