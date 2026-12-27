@@ -2510,26 +2510,45 @@ export function archiveOverflowAuditEntries(
     }
     if (!nativeDirectory) fs.mkdirSync(auditArchiveDir, { recursive: true });
     const indexPath = path.join(auditArchiveDir, 'audit-index.json');
-    const existingIndex = readAuditArchiveIndex(indexPath, nativeDirectory);
-    const chunks = existingIndex ? [...existingIndex.chunks] : [];
-
-    // Deduplicate against recent existing chunks and within the overflow batch
-    const knownIds = new Set<string>();
-    for (const meta of chunks.slice(-25)) {
-      const safeName = path.basename(meta.filename);
-      const chunkPath = path.join(auditArchiveDir, safeName);
-      if (safeName !== meta.filename || (!nativeDirectory && !fs.existsSync(chunkPath)) ||
-          (nativeDirectory && !nativeDirectory.list().includes(safeName))) continue;
-      try {
-        const chunkRaw = nativeDirectory
-          ? readNativeBackupFile(nativeDirectory, safeName, MAX_BACKUP_PLAINTEXT_BYTES)
-          : readRegularFileNoFollow(chunkPath, MAX_BACKUP_PLAINTEXT_BYTES);
-        const validatedEntries = parseAuditArchiveChunkBytes(chunkRaw, meta);
-        for (const entry of validatedEntries) knownIds.add(entry.id);
-      } catch {
-        // Ignore non-recent read errors during deduplication hint pass
+    const readArchiveBase = () => {
+      // Read the index bytes once and derive both the parsed chunk list and the
+      // commit CAS from that exact image. Reading the index twice could pair a
+      // stale chunk list with a newer CAS value and silently drop a concurrent
+      // archive writer's chunk.
+      const existingIndexBytes = nativeDirectory
+        ? (nativeDirectory.list().includes('audit-index.json')
+          ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
+          : null)
+        : null;
+      const existingIndex = nativeDirectory
+        ? (existingIndexBytes
+          ? parseAuditArchiveIndexValue(JSON.parse(existingIndexBytes.toString('utf8')) as unknown)
+          : null)
+        : readAuditArchiveIndex(indexPath);
+      const chunks = existingIndex ? [...existingIndex.chunks] : [];
+      const knownIds = new Set<string>();
+      for (const meta of chunks.slice(-25)) {
+        const safeName = path.basename(meta.filename);
+        const chunkPath = path.join(auditArchiveDir, safeName);
+        if (safeName !== meta.filename || (!nativeDirectory && !fs.existsSync(chunkPath)) ||
+            (nativeDirectory && !nativeDirectory.list().includes(safeName))) continue;
+        try {
+          const chunkRaw = nativeDirectory
+            ? readNativeBackupFile(nativeDirectory, safeName, MAX_BACKUP_PLAINTEXT_BYTES)
+            : readRegularFileNoFollow(chunkPath, MAX_BACKUP_PLAINTEXT_BYTES);
+          const validatedEntries = parseAuditArchiveChunkBytes(chunkRaw, meta);
+          for (const entry of validatedEntries) knownIds.add(entry.id);
+        } catch {
+          // Ignore non-recent read errors during deduplication hint pass
+        }
       }
-    }
+      return { existingIndexBytes, existingIndex, chunks, knownIds };
+    };
+    const { existingIndexBytes, existingIndex, chunks, knownIds } = nativeTransactions
+      ? nativeTransactions.runWithConsistentReadSnapshot(readArchiveBase)
+      : readArchiveBase();
+
+    // Deduplicate against the snapshot's recent chunks and within the overflow batch
 
     const dedupedBatch: AuditLogEntry[] = [];
     for (const entry of overflowEntries) {
@@ -2566,9 +2585,6 @@ export function archiveOverflowAuditEntries(
     const chunkJson = JSON.stringify(chunkPayload, null, 2);
     const expectedChunkSha = sha256Hex(chunkJson);
     const chunkBytes = Buffer.from(chunkJson, 'utf-8');
-    const existingIndexBytes = nativeDirectory && nativeDirectory.list().includes('audit-index.json')
-      ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
-      : null;
     if (nativeDirectory && nativeTransactions) {
       // Chunk and index become visible under one durable journal; a restart
       // either completes the pair or preserves the journal as unresolved.
@@ -2595,9 +2611,18 @@ export function archiveOverflowAuditEntries(
     }
 
     // Mandatory descriptor/path read-back verification before active logs are truncated
-    const diskChunkBytes = nativeDirectory
-      ? readNativeBackupFile(nativeDirectory, filename, MAX_BACKUP_PLAINTEXT_BYTES)
-      : readRegularFileNoFollow(chunkPath, MAX_BACKUP_PLAINTEXT_BYTES);
+    const readPublishedPair = () => ({
+      chunkBytes: nativeDirectory
+        ? readNativeBackupFile(nativeDirectory, filename, MAX_BACKUP_PLAINTEXT_BYTES)
+        : readRegularFileNoFollow(chunkPath, MAX_BACKUP_PLAINTEXT_BYTES),
+      indexBytes: nativeDirectory
+        ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
+        : fs.readFileSync(indexPath),
+    });
+    const publishedPair = nativeTransactions && nativeDirectory
+      ? nativeTransactions.runWithConsistentReadSnapshot(readPublishedPair)
+      : readPublishedPair();
+    const diskChunkBytes = publishedPair.chunkBytes;
     const diskChunkSha = sha256Hex(diskChunkBytes);
     if (diskChunkSha !== expectedChunkSha) {
       throw new Error('Audit archive chunk SHA-256 verification failed after write.');
@@ -2626,10 +2651,15 @@ export function archiveOverflowAuditEntries(
     const indexJson = JSON.stringify(nextIndex, null, 2);
     const expectedIndexSha = sha256Hex(indexJson);
     if (!nativeDirectory) atomicWriteFile(indexPath, indexJson);
-    const indexReadback = nativeDirectory
-      ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
-      : fs.readFileSync(indexPath);
-    if (sha256Hex(indexReadback) !== expectedIndexSha) {
+    const indexReadback = publishedPair.indexBytes;
+    if (nativeDirectory) {
+      const readbackIndex = parseAuditArchiveIndexValue(JSON.parse(indexReadback.toString('utf8')) as unknown);
+      const publishedMeta = readbackIndex.chunks.find(meta => meta.chunk_id === chunkId);
+      if (!publishedMeta || publishedMeta.filename !== filename || publishedMeta.sha256 !== expectedChunkSha ||
+          publishedMeta.entry_count !== validatedBatch.length) {
+        throw new Error('Audit archive index read-back does not contain the exact published chunk.');
+      }
+    } else if (sha256Hex(indexReadback) !== expectedIndexSha) {
       throw new Error('Audit archive index SHA-256 verification failed after write.');
     }
 
