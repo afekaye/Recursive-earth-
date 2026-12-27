@@ -138,9 +138,9 @@ class RootAuthority:
                     "new_sha256": digest(op.data), "byte_length": len(op.data),
                 })
             intent_body = {
-                "transaction_id": txid, "expected_generation": self.generation,
-                "expected_receipt_sha256": self.receipt_sha256,
-                "next_generation": self.generation + 1,
+                "transaction_id": txid, "expected_generation": expected_generation,
+                "expected_receipt_sha256": expected_receipt_sha256,
+                "next_generation": expected_generation + 1,
                 "operations": descriptors,
             }
             intent_hash = digest(canonical(intent_body))
