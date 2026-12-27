@@ -20,17 +20,17 @@ jobs:
       - name: Install Node-API headers
         run: sudo apt-get update -o Dir::Etc::sourcelist="sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0" && sudo apt-get install -y libnode-dev
       - name: Compile native C lifecycle harness
-        run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test
+        run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native native/dirfd/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test
       - name: Exercise descriptor-relative lifecycle and failure boundaries
         run: /tmp/native_dirfd_capability_test
       - name: Qualify dedicated service-UID cleanup isolation and crash recovery
         run: bash tests/native/qualify_service_uid_cleanup_boundary.sh
       - name: Compile deterministic syscall fault-injection harness
-        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_syscall_fault_test.c -Wl,--wrap=read -Wl,--wrap=write -Wl,--wrap=fsync -Wl,--wrap=close -Wl,--wrap=syscall -Wl,--wrap=unlinkat -Wl,--wrap=readdir -Wl,--wrap=realloc -Wl,--wrap=strdup -Wl,--wrap=closedir -Wl,--wrap=calloc -Wl,--wrap=pthread_mutex_init -Wl,--wrap=pthread_cond_init -Wl,--wrap=mkdirat -o /tmp/native_dirfd_fault_test
+        run: cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native native/dirfd/native_dirfd_capability.c tests/native/native_dirfd_syscall_fault_test.c -Wl,--wrap=read -Wl,--wrap=write -Wl,--wrap=fsync -Wl,--wrap=close -Wl,--wrap=syscall -Wl,--wrap=unlinkat -Wl,--wrap=readdir -Wl,--wrap=realloc -Wl,--wrap=strdup -Wl,--wrap=closedir -Wl,--wrap=calloc -Wl,--wrap=pthread_mutex_init -Wl,--wrap=pthread_cond_init -Wl,--wrap=mkdirat -o /tmp/native_dirfd_fault_test
       - name: Exercise deterministic syscall faults
         run: /tmp/native_dirfd_fault_test
       - name: Compile Node-API addon with warnings as errors
-        run: cc -shared -fPIC -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
+        run: cc -shared -fPIC -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -Itests/native native/dirfd/native_dirfd_capability.c native/dirfd/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
       - name: Compile native Unix acceptor Node-API binding
         run: cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_archive_acceptor -std=c11 -Wall -Wextra -Werror -O2 -I/usr/include/node tests/native/native_archive_acceptor_napi.c -o /tmp/native_archive_acceptor.node
       - name: Qualify native Unix acceptor and peer credential capture
@@ -107,7 +107,7 @@ jobs:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: bun run tsx --test tests/durableReceiptArchive.test.ts
       - name: Compile C lifecycle harness with sanitizers
-        run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -Itests/native tests/native/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test_sanitized
+        run: cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -Itests/native native/dirfd/native_dirfd_capability.c tests/native/native_dirfd_capability_test.c -o /tmp/native_dirfd_capability_test_sanitized
       - name: Exercise lifecycle harness under sanitizers
         run: ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1 /tmp/native_dirfd_capability_test_sanitized
 
@@ -182,7 +182,7 @@ jobs:
       - name: Compile native addons inside the systemd environment
         run: |
           docker exec re-systemd-qualification bash -lc '
-            cc -shared -fPIC -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -I/workspace/tests/native /workspace/tests/native/native_dirfd_capability.c /workspace/tests/native/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
+            cc -shared -fPIC -DRE_DIRFD_DIAGNOSTICS -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_dirfd_capability -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/usr/include/node -I/workspace/tests/native /workspace/native/dirfd/native_dirfd_capability.c /workspace/native/dirfd/native_dirfd_capability_napi.c -o /tmp/native_dirfd_capability.node
             cc -shared -fPIC -DNAPI_VERSION=8 -DNODE_GYP_MODULE_NAME=native_archive_acceptor -std=c11 -Wall -Wextra -Werror -O2 -I/usr/include/node /workspace/tests/native/native_archive_acceptor_napi.c -o /tmp/native_archive_acceptor.node
             cc -std=c11 -Wall -Wextra -Werror -O2 -pthread -I/workspace/tests/native /workspace/tests/native/native_state_commit_lock.c /workspace/tests/native/native_state_lock_systemd_test.c -o /tmp/native_state_lock_systemd_test
             chmod 0644 /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node

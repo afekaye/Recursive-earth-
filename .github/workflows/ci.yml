@@ -72,7 +72,7 @@ jobs:
       - name: Exercise native flock unlock failure recovery
         run: |
           cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread -Itests/native \
-            tests/native/native_dirfd_capability.c tests/native/native_dirfd_unlock_fault_test.c \
+            native/dirfd/native_dirfd_capability.c tests/native/native_dirfd_unlock_fault_test.c \
             -o /tmp/native_dirfd_unlock_fault_test
           /tmp/native_dirfd_unlock_fault_test
       - name: Exercise native project ZIP traversal integration

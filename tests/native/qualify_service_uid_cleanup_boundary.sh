@@ -44,7 +44,7 @@ service_groups="$(id -G "$service_user")"
 
 cc -DRE_TESTING -std=c11 -Wall -Wextra -Werror -O2 -pthread \
   -I"$repo_root/tests/native" \
-  "$repo_root/tests/native/native_dirfd_capability.c" \
+  "$repo_root/native/dirfd/native_dirfd_capability.c" \
   "$repo_root/tests/native/native_dirfd_service_uid_boundary_test.c" \
   -o "$helper"
 
