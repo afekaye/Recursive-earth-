@@ -40,6 +40,7 @@ const certificate = {
     signature: sign(null, bytes, key).toString("base64url"),
   })),
 };
+let armed = false;
 const store = new RecursiveEarthStore({
   dataFile: path.join(root, "recursive-earth-state.json"),
   backupRoot: root,
@@ -47,7 +48,6 @@ const store = new RecursiveEarthStore({
     if (armed && phase === "after_intent_durable") process.exit(86);
   }),
 });
-let armed = false;
 const verifier: LeaseCertificateVerifier = {
   async resolveMembership(clusterId, membershipEpoch) {
     return { clusterId, membershipEpoch, membershipDigest: digest, voters, quorum: 2 };
