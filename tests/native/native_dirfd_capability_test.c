@@ -212,6 +212,65 @@ int main(void) {
   check(re_file_destroy(race_original_pin), "destroy preserved original pin");
   check(re_dir_unlock(dir), "unlock after pinned race cleanup");
 
+  /* Inject a source-name replacement after identity validation but before
+     renameat2. The foreign occupant must be restored with NOREPLACE, while the
+     previously pinned inode remains preserved at the displaced test name. */
+  const char pre_move_original[] = "original-before-rename-race";
+  const char pre_move_replacement[] = "replacement-before-rename";
+  check(re_dir_create_exclusive(dir, "cleanup-pre-rename-race.tmp", 0600, &file),
+        "create pre-rename race candidate");
+  size_t pre_move_written = 0;
+  check(re_file_write(file, pre_move_original, sizeof(pre_move_original) - 1, &pre_move_written),
+        "write pre-rename race candidate");
+  if (pre_move_written != sizeof(pre_move_original) - 1) fail("short pre-rename candidate write", EIO);
+  check(re_file_sync(file), "sync pre-rename race candidate");
+  check(re_file_close(file), "close pre-rename race candidate");
+  check(re_file_destroy(file), "destroy pre-rename race candidate");
+  re_file *pre_move_identity = NULL;
+  check(re_dir_open_read(dir, "cleanup-pre-rename-race.tmp", &pre_move_identity),
+        "pin pre-rename race candidate");
+  check(re_dir_lock_exclusive(dir), "lock pre-rename race namespace");
+  check(re_dir_test_swap_pinned_source_before_move(dir), "arm source substitution before rename");
+  re_pinned_move_outcome pre_move_outcome = RE_PINNED_MOVE_UNCERTAIN;
+  check(re_dir_move_pinned_to_tombstone(dir, "cleanup-pre-rename-race.tmp",
+        ".re-tombstone-pre-rename-race", pre_move_identity, &pre_move_outcome),
+        "execute pinned source check-to-rename substitution");
+  if (pre_move_outcome != RE_PINNED_MOVE_STALE) {
+    fail("foreign source replacement must be restored and reported stale", EIO);
+  }
+  check(re_dir_unlock(dir), "unlock pre-rename race namespace");
+  re_file *pre_move_read = NULL;
+  check(re_dir_open_read(dir, "cleanup-pre-rename-race.tmp", &pre_move_read),
+        "open restored foreign source occupant");
+  memset(race_buffer, 0, sizeof(race_buffer)); race_count = 0;
+  check(re_file_read(pre_move_read, race_buffer, sizeof(race_buffer), &race_count),
+        "read restored foreign source occupant");
+  if (race_count != sizeof(pre_move_replacement) - 1 ||
+      memcmp(race_buffer, pre_move_replacement, race_count) != 0) {
+    fail("foreign source replacement must remain at its original basename", EIO);
+  }
+  check(re_file_close(pre_move_read), "close restored foreign source occupant");
+  check(re_file_destroy(pre_move_read), "destroy restored foreign source occupant");
+  re_file *pre_move_original_read = NULL;
+  check(re_dir_open_read(dir, ".re-pinned-source-displaced", &pre_move_original_read),
+        "open previously pinned inode preserved by race fixture");
+  memset(race_buffer, 0, sizeof(race_buffer)); race_count = 0;
+  check(re_file_read(pre_move_original_read, race_buffer, sizeof(race_buffer), &race_count),
+        "read previously pinned inode preserved by race fixture");
+  if (race_count != sizeof(pre_move_original) - 1 ||
+      memcmp(race_buffer, pre_move_original, race_count) != 0) {
+    fail("previously pinned inode must remain preserved after source substitution", EIO);
+  }
+  check(re_file_close(pre_move_original_read), "close preserved pre-rename original");
+  check(re_file_destroy(pre_move_original_read), "destroy preserved pre-rename original");
+  check(re_file_close(pre_move_identity), "close pre-rename pinned identity");
+  check(re_file_destroy(pre_move_identity), "destroy pre-rename pinned identity");
+  re_file *pre_move_tombstone = NULL;
+  int pre_move_tombstone_rc = re_dir_open_read(dir, ".re-tombstone-pre-rename-race", &pre_move_tombstone);
+  if (pre_move_tombstone_rc != ENOENT) fail("foreign source occupant must not remain displaced in tombstone", pre_move_tombstone_rc ? pre_move_tombstone_rc : EIO);
+  check(re_dir_unlink(dir, "cleanup-pre-rename-race.tmp"), "remove restored pre-rename replacement fixture");
+  check(re_dir_unlink(dir, ".re-pinned-source-displaced"), "remove preserved pre-rename original fixture");
+
   /* A substituted source name is rejected; neither the replacement nor the
      previously inspected inode is deleted by the quarantine attempt. */
   char substitute_saved[320];

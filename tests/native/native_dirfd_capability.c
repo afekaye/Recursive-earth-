@@ -50,6 +50,7 @@ struct re_dir {
 #ifdef RE_TESTING
   int test_unlock_error;
   int test_swap_pinned_tombstone_after_rename;
+  int test_swap_pinned_source_before_move;
 #endif
   int close_error;
 };
@@ -244,6 +245,40 @@ int re_dir_test_swap_pinned_tombstone_after_rename(re_dir *dir) {
   else if (dir->test_swap_pinned_tombstone_after_rename) rc = EBUSY;
   else dir->test_swap_pinned_tombstone_after_rename = 1;
   pthread_mutex_unlock(&dir->mutex);
+  return rc;
+}
+int re_dir_test_swap_pinned_source_before_move(re_dir *dir) {
+  if (!dir) return EINVAL;
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  if (dir->state != CAP_OPEN || dir->fd < 0) rc = EBADF;
+  else if (dir->test_swap_pinned_source_before_move) rc = EBUSY;
+  else dir->test_swap_pinned_source_before_move = 1;
+  pthread_mutex_unlock(&dir->mutex);
+  return rc;
+}
+static int test_swap_source_before_move(re_dir *dir, int parent_fd, const char *name) {
+  int rc = pthread_mutex_lock(&dir->mutex);
+  if (rc) return rc;
+  int armed = dir->test_swap_pinned_source_before_move;
+  dir->test_swap_pinned_source_before_move = 0;
+  pthread_mutex_unlock(&dir->mutex);
+  if (!armed) return 0;
+  const char saved_name[] = ".re-pinned-source-displaced";
+  if (syscall(SYS_renameat2, parent_fd, name, parent_fd, saved_name, RENAME_NOREPLACE) != 0) return errno;
+  int fd = openat(parent_fd, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (fd < 0) return errno;
+  const char replacement[] = "replacement-before-rename";
+  size_t offset = 0;
+  while (offset < sizeof(replacement) - 1) {
+    ssize_t count = write(fd, replacement + offset, sizeof(replacement) - 1 - offset);
+    if (count < 0) { if (errno == EINTR) continue; rc = errno; break; }
+    if (count == 0) { rc = EIO; break; }
+    offset += (size_t)count;
+  }
+  if (!rc && fsync(fd) != 0) rc = errno;
+  if (close(fd) != 0 && !rc) rc = errno;
+  if (!rc && fsync(parent_fd) != 0) rc = errno;
   return rc;
 }
 #endif
@@ -1023,24 +1058,49 @@ static int pinned_move_to_named_tombstone(re_dir *parent, const char *name,
   } else if (!same_inode_type(&pinned, &named, directory)) {
     *outcome = RE_PINNED_MOVE_STALE;
     rc = 0;
-  } else if (syscall(SYS_renameat2, parent_fd, name, parent_fd,
-                     tombstone_name, RENAME_NOREPLACE) != 0) {
-    rc = (errno == ENOSYS || errno == EPERM || errno == EINVAL) ? ENOTSUP : errno;
   } else {
-    if (directory) native_test_failpoint("directory_tombstone_after_rename_before_parent_fsync");
-    else native_test_failpoint("file_tombstone_after_rename_before_parent_fsync");
-    int sync_rc;
-    do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
-    if (directory) native_test_failpoint("directory_tombstone_after_parent_fsync");
-    else native_test_failpoint("file_tombstone_after_parent_fsync");
-    struct stat moved;
-    if (fstatat(parent_fd, tombstone_name, &moved, AT_SYMLINK_NOFOLLOW) != 0 ||
-        !same_inode_type(&pinned, &moved, directory)) {
-      *outcome = RE_PINNED_MOVE_UNCERTAIN;
-    } else {
-      *outcome = sync_rc == 0 ? RE_PINNED_MOVE_MOVED : RE_PINNED_MOVE_UNCERTAIN;
+#ifdef RE_TESTING
+    rc = test_swap_source_before_move(parent, parent_fd, name);
+#endif
+    if (!rc && syscall(SYS_renameat2, parent_fd, name, parent_fd,
+                       tombstone_name, RENAME_NOREPLACE) != 0) {
+      rc = (errno == ENOSYS || errno == EPERM || errno == EINVAL) ? ENOTSUP : errno;
+    } else if (!rc) {
+      if (directory) native_test_failpoint("directory_tombstone_after_rename_before_parent_fsync");
+      else native_test_failpoint("file_tombstone_after_rename_before_parent_fsync");
+      int sync_rc;
+      do { sync_rc = fsync(parent_fd); } while (sync_rc != 0 && errno == EINTR);
+      if (directory) native_test_failpoint("directory_tombstone_after_parent_fsync");
+      else native_test_failpoint("file_tombstone_after_parent_fsync");
+      struct stat moved;
+      if (fstatat(parent_fd, tombstone_name, &moved, AT_SYMLINK_NOFOLLOW) != 0) {
+        *outcome = RE_PINNED_MOVE_UNCERTAIN;
+      } else if (!same_inode_type(&pinned, &moved, directory)) {
+        /* A same-UID actor changed the source after identity validation.
+         * Restore the displaced occupant with NOREPLACE; never overwrite a
+         * new target occupant. Preserve the tombstone if restoration is unclear. */
+        struct stat source_now, restored;
+        if (fstatat(parent_fd, name, &source_now, AT_SYMLINK_NOFOLLOW) != 0 &&
+            errno == ENOENT &&
+            syscall(SYS_renameat2, parent_fd, tombstone_name, parent_fd,
+                    name, RENAME_NOREPLACE) == 0) {
+          int restore_sync;
+          do { restore_sync = fsync(parent_fd); } while (restore_sync != 0 && errno == EINTR);
+          if (restore_sync == 0 &&
+              fstatat(parent_fd, name, &restored, AT_SYMLINK_NOFOLLOW) == 0 &&
+              same_inode_type(&moved, &restored, directory) && sync_rc == 0) {
+            *outcome = RE_PINNED_MOVE_STALE;
+          } else {
+            *outcome = RE_PINNED_MOVE_UNCERTAIN;
+          }
+        } else {
+          *outcome = RE_PINNED_MOVE_UNCERTAIN;
+        }
+      } else {
+        *outcome = sync_rc == 0 ? RE_PINNED_MOVE_MOVED : RE_PINNED_MOVE_UNCERTAIN;
+      }
+      rc = 0; /* Uncertain tombstones are retained for restart reconciliation. */
     }
-    rc = 0; /* A moved-but-unsynced tombstone is retained for recovery. */
   }
   if (directory) dir_release(identity_directory); else file_release(identity_file);
   dir_release(parent);
