@@ -17,7 +17,7 @@ const MAX_RECEIPTS = 4096;
 export type CrossDirectoryTransactionPhase =
   | 'after_stages_synced'
   | 'after_intent_durable'
-  | 'after_tombstone_moved_before_participant_sync'
+  | 'after_tombstone_move_returned'
   | 'after_participant_sync'
   | 'after_target_published_before_participant_sync'
   | 'after_receipt_durable_before_journal_unlink'
@@ -545,7 +545,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
           throw new NativeCrossDirectoryTransactionError(`Expected-predecessor CAS failed: ${moved}`, 'CONFLICT');
         }
       } finally { pinned.close(); }
-      this.onPhase?.('after_tombstone_moved_before_participant_sync', index);
+      this.onPhase?.('after_tombstone_move_returned', index);
       target.sync();
       this.onPhase?.('after_participant_sync', index);
       current = entry(target, operation.target_name);
