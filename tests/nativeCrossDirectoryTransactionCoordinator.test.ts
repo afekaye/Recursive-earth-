@@ -91,9 +91,11 @@ function child(root: string, mode: 'commit' | 'recover' | 'read', crashAt?: stri
     RE_CROSS_MODE: mode,
   };
   if (crashAt?.startsWith('native:')) {
-    env.RE_NATIVE_CRASH_AT = crashAt.slice('native:'.length);
+    env.RE_NATIVE_FAILPOINT = crashAt.slice('native:'.length);
+    delete env.RE_NATIVE_CRASH_AT;
     delete env.RE_CROSS_CRASH_AT;
   } else {
+    delete env.RE_NATIVE_FAILPOINT;
     delete env.RE_NATIVE_CRASH_AT;
     if (crashAt) env.RE_CROSS_CRASH_AT = crashAt;
     else delete env.RE_CROSS_CRASH_AT;
