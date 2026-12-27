@@ -220,7 +220,7 @@ test('recovery accepts a completed historical global intent after participant jo
   const participants = participantRoots.map((root, index) => {
     const store = new NativeParticipantJournalStore(root.capability, coordinatorDir.capability);
     const record = createParticipantRecord({
-      trusted_root: \`/srv/recursive-earth/historical-participant-\${index}\`,
+      trusted_root: `/srv/recursive-earth/historical-participant-${index}`,
       directory_identity: { dev64: '55', ino64: String(77 + index), mode: 0o40700, uid: 1000, gid: 1000 },
       policy_sha256: policies[index],
     });
@@ -233,8 +233,8 @@ test('recovery accepts a completed historical global intent after participant jo
   const preparedByParticipant = participants.map((participant, index) => createParticipantJournal({
     format_version: 1, participant_id: participant.record.participant_id, epoch_id: epoch, transaction_id: transaction,
     sequence: 1, previous_journal_sha256: null,
-    operations: [{ name: \`state-\${index}.json\`, staged_name: \`re-op-\${transaction}-\${index}-\${sha(\`first-state-\${index}\`)}.bin\`,
-      predecessor_sha256: null, result_sha256: sha(\`first-state-\${index}\`), byte_length: 13 }],
+    operations: [{ name: `state-${index}.json`, staged_name: `re-op-${transaction}-${index}-${sha(`first-state-${index}`)}.bin`,
+      predecessor_sha256: null, result_sha256: sha(`first-state-${index}`), byte_length: 13 }],
     phase: 'prepared', created_at: new Date().toISOString(),
   }));
   const appliedByParticipant = preparedByParticipant.map(deriveAppliedParticipantJournal);
@@ -282,8 +282,8 @@ test('recovery accepts a completed historical global intent after participant jo
     const later = createParticipantJournal({
       format_version: 1, participant_id: participant.record.participant_id, epoch_id: laterEpoch,
       transaction_id: laterTransaction, sequence: 2, previous_journal_sha256: applied.journal_sha256,
-      operations: [{ name: \`state-\${index}.json\`, staged_name: \`re-op-\${laterTransaction}-0-\${sha(\`later-state-\${index}\`)}.bin\`,
-        predecessor_sha256: sha(\`first-state-\${index}\`), result_sha256: sha(\`later-state-\${index}\`), byte_length: 12 }],
+      operations: [{ name: `state-${index}.json`, staged_name: `re-op-${laterTransaction}-0-${sha(`later-state-${index}`)}.bin`,
+        predecessor_sha256: sha(`first-state-${index}`), result_sha256: sha(`later-state-${index}`), byte_length: 12 }],
       phase: 'applied', created_at: new Date().toISOString(),
     });
     participant.store.appendJournal(applied, later);
@@ -301,10 +301,10 @@ test('execute does not publish a successor while an earlier global intent is unr
   const coordinatorDir = memoryDirectory();
   const globalParticipantDir = memoryDirectory();
   const participants = [0, 1].map(index => {
-    const policy = sha(\`pending-policy-\${index}\`);
+    const policy = sha(`pending-policy-${index}`);
     const store = new NativeParticipantJournalStore(memoryDirectory().capability, coordinatorDir.capability);
     const record = createParticipantRecord({
-      trusted_root: \`/srv/recursive-earth/pending-participant-\${index}\`,
+      trusted_root: `/srv/recursive-earth/pending-participant-${index}`,
       directory_identity: { dev64: '55', ino64: String(77 + index), mode: 0o40700, uid: 1000, gid: 1000 },
       policy_sha256: policy,
     });
@@ -317,8 +317,8 @@ test('execute does not publish a successor while an earlier global intent is unr
     const prepared = participants.map((participant, index) => createParticipantJournal({
       format_version: 1, participant_id: participant.record.participant_id, epoch_id: epoch,
       transaction_id: transaction, sequence: 1, previous_journal_sha256: null,
-      operations: [{ name: \`state-\${index}.json\`, staged_name: \`re-op-\${transaction}-\${index}-\${sha(\`\${label}-\${index}\`)}.bin\`,
-        predecessor_sha256: null, result_sha256: sha(\`\${label}-\${index}\`), byte_length: 8 }],
+      operations: [{ name: `state-${index}.json`, staged_name: `re-op-${transaction}-${index}-${sha(`${label}-${index}`)}.bin`,
+        predecessor_sha256: null, result_sha256: sha(`${label}-${index}`), byte_length: 8 }],
       phase: 'prepared', created_at: new Date().toISOString(),
     }));
     return {
