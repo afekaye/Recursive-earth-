@@ -23,7 +23,7 @@ const childProgram = `
     const expected = primary.listEntries().find(entry => entry.name === 'state.json') ?? null;
     const mode = process.env.RE_CROSS_MODE;
     const coordinator = new NativeCrossDirectoryTransactionCoordinator(root, phase => {
-      if (process.env.RE_CROSS_CRASH_AT === phase) process.exit(197);
+      if (process.env.RE_CROSS_CRASH_AT === phase) process.exit(86);
     });
     if (mode === 'commit') {
       coordinator.commit([
