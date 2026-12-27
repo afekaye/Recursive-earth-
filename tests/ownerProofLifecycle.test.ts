@@ -8,6 +8,7 @@ import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
 import test from 'node:test';
 import { loadNativeReceiptDescriptorAddon, openNativeReceiptStoreDirectory } from '../server/receiptArchive/nativeAddonLoader.ts';
 import { NativeOwnerProofLedger, type OwnerProofSigner } from '../server/receiptArchive/ownerProofLifecycle.ts';
+import { canonicalizeOwnerProofTargetSet } from '../server/receiptArchive/ownerProofTargetSet.ts';
 import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
 import type { OwnerSessionAuthorization } from '../server/receiptArchive/ownerSessionAdapter.ts';
 
@@ -670,4 +671,56 @@ test('Owner proof status verifies the issued signature and strict atomic receipt
     try { directory.close(); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+
+test('multi-target Owner proof scope uses stable domain-separated canonical digests', () => {
+  const alpha = Buffer.from('alpha');
+  const beta = Buffer.from('beta');
+  const oldDigest = createHash('sha256').update('old').digest('hex');
+  const first = canonicalizeOwnerProofTargetSet([
+    { name: 'beta.json', expectedCurrentSha256: oldDigest, bytes: beta },
+    { name: 'alpha.json', expectedCurrentSha256: null, bytes: alpha },
+  ]);
+  const reordered = canonicalizeOwnerProofTargetSet([
+    { name: 'alpha.json', expectedCurrentSha256: null, bytes: alpha },
+    { name: 'beta.json', expectedCurrentSha256: oldDigest, bytes: beta },
+  ]);
+
+  assert.deepEqual(first.descriptors, reordered.descriptors);
+  assert.equal(first.targetSetIdentitySha256, reordered.targetSetIdentitySha256);
+  assert.equal(first.predecessorSetSha256, reordered.predecessorSetSha256);
+  assert.equal(first.resultSetSha256, reordered.resultSetSha256);
+  assert.deepEqual(first.descriptors.map(entry => entry.name), ['alpha.json', 'beta.json']);
+
+  // Independent fixed vector: the canonical payload is reproducible outside this module.
+  assert.equal(first.targetSetIdentitySha256, '92ad3da066aba69c8cb5e91269e1f2bbd736e0a3263c4cfb60e3afc7963b2918');
+  assert.equal(first.predecessorSetSha256, '0851e83b7057756a72fd6f5c858d1e8673d9a87655dd5f236d90c4a339e75363');
+  assert.equal(first.resultSetSha256, '554abbddff16d99d8a3bf569e4a9f3c4f1ece2eedd46396cc89fa8c39d803257');
+});
+
+test('multi-target Owner proof scope rejects duplicate, unsafe, reserved and malformed targets', () => {
+  const bytes = Buffer.from('x');
+  assert.throws(() => canonicalizeOwnerProofTargetSet([]), /owner_proof_target_set_count_invalid/);
+  assert.throws(() => canonicalizeOwnerProofTargetSet([
+    { name: 'same.json', expectedCurrentSha256: null, bytes },
+    { name: 'same.json', expectedCurrentSha256: null, bytes },
+  ]), /owner_proof_target_set_entry_invalid/);
+  for (const name of ['../escape', '.', '..', 're-store-transaction.json', '.owner-proof-secret.receipt', '.re-store-stage-1']) {
+    assert.throws(() => canonicalizeOwnerProofTargetSet([
+      { name, expectedCurrentSha256: null, bytes },
+    ]), /owner_proof_target_set_entry_invalid/);
+  }
+  assert.throws(() => canonicalizeOwnerProofTargetSet([
+    { name: 'target.json', expectedCurrentSha256: 'A'.repeat(64), bytes },
+  ]), /owner_proof_target_set_entry_invalid/);
+});
+
+test('multi-target Owner proof scope enforces the coordinator operation bound', () => {
+  const entries = Array.from({ length: 8 }, (_, index) => ({
+    name: `target-${index}.json`,
+    expectedCurrentSha256: null,
+    bytes: Buffer.from(String(index)),
+  }));
+  assert.throws(() => canonicalizeOwnerProofTargetSet(entries), /owner_proof_target_set_count_invalid/);
 });
