@@ -37,11 +37,14 @@ export class NativeGlobalTransactionCoordinator {
   }
 
   execute(body: GlobalIntentBody): GlobalReceipt {
-    const intent = this.globalStore.runWithCoordinatorLock(() => {
+    return this.globalStore.runWithCoordinatorLock(() => {
+      // Never publish a successor intent while an earlier transaction is
+      // unresolved. Recover/validate the durable intent set under the same
+      // coordinator lock before admitting another global transaction.
+      this.recoverAll();
       const sealed = this.globalStore.writeGlobalIntent(body);
-      return validateGlobalIntent(sealed);
+      return this.rollForward(validateGlobalIntent(sealed));
     });
-    return this.rollForward(intent);
   }
 
   recoverAll(): GlobalReceipt[] {
@@ -56,6 +59,34 @@ export class NativeGlobalTransactionCoordinator {
   private rollForward(rawIntent: GlobalIntent): GlobalReceipt {
     const intent = validateGlobalIntent(rawIntent);
     return this.globalStore.runWithCoordinatorLock(() => {
+      // A terminal receipt makes this intent historical and complete. Participant
+      // journals may legitimately have advanced since then, so validate the
+      // terminal receipt chain before inspecting the current journal head.
+      const terminalReceipt = this.globalStore.readGlobalReceipt(intent.epoch_id, intent.transaction_id);
+      if (terminalReceipt) {
+        const checkedTerminal = validateGlobalReceipt(terminalReceipt);
+        if (checkedTerminal.intent_sha256 !== intent.intent_sha256) {
+          throw new Error('global_transaction_terminal_receipt_intent_mismatch');
+        }
+        const completedParticipantReceipts: ParticipantReceipt[] = [];
+        for (const expected of intent.participants) {
+          const store = this.participants.get(expected.participant_id);
+          if (!store) throw new Error('global_transaction_participant_unavailable');
+          const policyDigest = this.policyDigestByParticipant.get(expected.participant_id);
+          if (!policyDigest) throw new Error('global_transaction_participant_policy_unavailable');
+          const record = store.readParticipant(policyDigest);
+          if (!record || record.participant_id !== expected.participant_id ||
+              record.record_sha256 !== expected.participant_record_sha256) {
+            throw new Error('global_transaction_participant_identity_mismatch');
+          }
+          const receipt = store.readParticipantReceipt(intent.epoch_id, intent.transaction_id);
+          if (!receipt) throw new Error('global_transaction_terminal_participant_receipt_missing');
+          completedParticipantReceipts.push(receipt);
+        }
+        assertGlobalReceiptCompletesIntent(intent, completedParticipantReceipts, checkedTerminal);
+        return checkedTerminal;
+      }
+
       const participantReceipts: ParticipantReceipt[] = [];
       for (const expected of intent.participants) {
         const store = this.participants.get(expected.participant_id);
