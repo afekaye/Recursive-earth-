@@ -31,6 +31,12 @@ export interface NativeStoreTransactionEntry {
   expectedCurrentSha256?: string | null;
 }
 
+export interface NativeStoreTransactionPrecondition {
+  /** Descriptor-relative file whose exact digest (or absence) must still hold under the coordinator lock. */
+  name: string;
+  expectedSha256: string | null;
+}
+
 export interface NativeStoreTransactionRemoval {
   name: string;
   expected: NativeReceiptEntryMetadata;
@@ -347,9 +353,25 @@ export class NativeStoreTransactionCoordinator {
     }
   }
 
-  commit(entries: NativeStoreTransactionEntry[]): string {
+  commit(entries: NativeStoreTransactionEntry[], preconditions: NativeStoreTransactionPrecondition[] = []): string {
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > 8) {
       throw new NativeStoreTransactionError('Store transaction entry count is invalid', 'LIMIT');
+    }
+    if (!Array.isArray(preconditions) || preconditions.length > 16) {
+      throw new NativeStoreTransactionError('Store transaction precondition count is invalid', 'LIMIT');
+    }
+    const preconditionNames = new Set<string>();
+    for (const precondition of preconditions) {
+      assertComponent(precondition.name);
+      if (precondition.name === JOURNAL_NAME || precondition.name === JOURNAL_V2_NAME ||
+          precondition.name.startsWith('.re-store-stage-') || precondition.name.startsWith(V2_STAGE_PREFIX) ||
+          precondition.name.startsWith(V2_TOMBSTONE_PREFIX) || precondition.name.startsWith(V2_RECEIPT_PREFIX) ||
+          preconditionNames.has(precondition.name) ||
+          (precondition.expectedSha256 !== null &&
+            (typeof precondition.expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(precondition.expectedSha256)))) {
+        throw new NativeStoreTransactionError('Store transaction precondition is invalid', 'LIMIT');
+      }
+      preconditionNames.add(precondition.name);
     }
     const names = new Set<string>();
     for (const entry of entries) {
@@ -369,6 +391,15 @@ export class NativeStoreTransactionCoordinator {
     let intentDurable = false;
     try {
       this.recoverLocked();
+      // Assertion-only preconditions are rechecked under the same directory-inode
+      // flock as publication. This serializes key revocation/rotation against effects.
+      for (const precondition of preconditions) {
+        const current = readBounded(this.directory, precondition.name, MAX_FILE_BYTES);
+        if (precondition.expectedSha256 === null ? current !== null :
+            !current || sha256(current) !== precondition.expectedSha256) {
+          throw new NativeStoreTransactionError(`Transaction assertion precondition failed: ${precondition.name}`, 'CONFLICT');
+        }
+      }
       // Compare-and-swap preconditions are checked while the same directory
       // flock that protects journal publication is held. An already-published
       // exact desired generation is accepted as an idempotent retry.
