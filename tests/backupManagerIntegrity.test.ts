@@ -4623,3 +4623,74 @@ test('native encrypted import stage metadata tampering fails closed and preserve
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('native audit archive read-modify-write uses one snapshot image and rejects a concurrent index writer by CAS', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-audit-archive-snapshot-cas-'));
+  const auditRoot = path.join(root, 'audit');
+  fs.mkdirSync(auditRoot, { mode: 0o700 });
+  const addon = loadNativeReceiptDescriptorAddon();
+  const storeDirectory = addon.openTrusted(root);
+  const auditDirectory = storeDirectory.openChild('audit');
+  const writer = new NativeStoreTransactionCoordinator(auditDirectory, undefined, storeDirectory);
+  const competitor = new NativeStoreTransactionCoordinator(auditDirectory, undefined, storeDirectory);
+  let snapshotCalls = 0;
+  let injected = false;
+  const originalSnapshot = writer.runWithConsistentReadSnapshot.bind(writer);
+  const originalCommit = writer.commit.bind(writer);
+  (writer as any).runWithConsistentReadSnapshot = <T>(read: () => T): T => {
+    snapshotCalls += 1;
+    return originalSnapshot(read);
+  };
+  (writer as any).commit = (entries: Parameters<typeof writer.commit>[0], preconditions?: Parameters<typeof writer.commit>[1]) => {
+    if (!injected) {
+      injected = true;
+      const competing = archiveOverflowAuditEntries(auditRoot, [{
+        id: 'concurrent-audit-entry',
+        created_at: new Date().toISOString(),
+        actor_id: null,
+        actor_email: 'owner@test.invalid',
+        event_type: 'BACKUP_CREATED',
+        severity: 'info',
+        resource_type: 'backup',
+        resource_id: 'concurrent',
+        outcome: 'allowed',
+        details: 'Concurrent writer wins the index CAS.',
+      } as never], auditDirectory, competitor);
+      assert.equal(competing.ok, true, competing.error);
+    }
+    return originalCommit(entries, preconditions);
+  };
+  try {
+    const result = archiveOverflowAuditEntries(auditRoot, [{
+      id: 'stale-audit-entry',
+      created_at: new Date().toISOString(),
+      actor_id: null,
+      actor_email: 'owner@test.invalid',
+      event_type: 'BACKUP_CREATED',
+      severity: 'info',
+      resource_type: 'backup',
+      resource_id: 'stale',
+      outcome: 'allowed',
+      details: 'Must not overwrite the concurrent index.',
+    } as never], auditDirectory, writer);
+    assert.equal(injected, true);
+    assert.equal(result.ok, false, 'stale index CAS must fail closed rather than drop the concurrent chunk');
+    assert.equal(snapshotCalls, 1, 'the complete existing index and deduplication read uses one snapshot');
+    const index = JSON.parse(fs.readFileSync(path.join(auditRoot, 'audit-index.json'), 'utf8')) as {
+      chunks: Array<{ chunk_id: string; entry_count: number }>;
+    };
+    assert.equal(index.chunks.length, 1);
+    assert.equal(index.chunks[0].entry_count, 1);
+    const chunkFiles = auditDirectory.list().filter(name => name.startsWith('audit_chunk_'));
+    assert.equal(chunkFiles.length, 1, 'the stale writer publishes no orphan chunk after CAS conflict');
+    const chunk = JSON.parse(fs.readFileSync(path.join(auditRoot, chunkFiles[0]), 'utf8')) as {
+      entries: Array<{ id: string }>;
+    };
+    assert.deepEqual(chunk.entries.map(entry => entry.id), ['concurrent-audit-entry']);
+  } finally {
+    auditDirectory.close();
+    storeDirectory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

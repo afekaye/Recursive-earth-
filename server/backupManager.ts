@@ -743,6 +743,7 @@ export function verifyBackupRestorability(
   backupDir: string,
   nativeDirectory?: NativeReceiptDirectoryCapability,
   nativeTransactions?: NativeStoreTransactionCoordinator,
+  skipManifestUpdate = false,
 ): BackupVerificationReport {
   const verifiedAt = new Date().toISOString();
   const checks: BackupVerificationCheck[] = [];
@@ -779,6 +780,40 @@ export function verifyBackupRestorability(
       checks: [{ name: 'backup_id', passed: false, detail: 'Rejected unsafe backup identifier.' }],
       errors,
     };
+  }
+
+  if (nativeTransactions && !skipManifestUpdate) {
+    if (!nativeDirectory) {
+      throw new Error('Native backup verification requires its retained directory capability.');
+    }
+    // The manifest and archive must be read from one cross-domain snapshot.
+    // Persist verification metadata only after releasing that read fence, using
+    // a compare-and-swap against the exact manifest bytes observed afterward.
+    const report = nativeTransactions.runWithConsistentReadSnapshot(() =>
+      verifyBackupRestorability(backupId, backupDir, nativeDirectory, undefined, true),
+    );
+    const manifestName = `${backupId}.manifest.json`;
+    const currentBytes = nativeTransactions.runWithConsistentReadSnapshot(() =>
+      nativeDirectory.list().includes(manifestName)
+        ? readNativeBackupFile(nativeDirectory, manifestName, 1024 * 1024)
+        : null,
+    );
+    if (currentBytes) {
+      const currentManifest = JSON.parse(currentBytes.toString('utf8')) as BackupManifest;
+      if (currentManifest.id === backupId) {
+        const updatedManifest: BackupManifest = {
+          ...currentManifest,
+          last_verified_at: report.verified_at,
+          last_verification: report,
+        };
+        nativeTransactions.commit([{
+          name: manifestName,
+          bytes: Buffer.from(JSON.stringify(updatedManifest, null, 2)),
+          expectedCurrentSha256: sha256Hex(currentBytes),
+        }]);
+      }
+    }
+    return report;
   }
 
   const manifestName = `${backupId}.manifest.json`;
@@ -1036,7 +1071,7 @@ export function verifyBackupRestorability(
       ? nativeDirectory.list().includes(manifestName)
       : fs.existsSync(manifestPath)
   );
-  if (manifest && manifestEntryExists) {
+  if (manifest && manifestEntryExists && !skipManifestUpdate) {
     const updatedManifest: BackupManifest = {
       ...manifest,
       last_verified_at: verifiedAt,
@@ -1068,24 +1103,33 @@ export function readVerifiedBackupState<T>(
 ): { state: T; report: BackupVerificationReport } | null {
   const report = verifyBackupRestorability(backupId, backupDir, nativeDirectory, nativeTransactions);
   if (!report.valid_and_recoverable) return null;
-  const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
-  const manifest = JSON.parse(nativeDirectory ? readNativeBackupFile(nativeDirectory, `${backupId}.manifest.json`, 1024 * 1024).toString('utf-8') : fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
-  if (path.basename(manifest.archive_filename) !== manifest.archive_filename) return null;
-  let archiveBytes: Buffer;
-  try {
-    archiveBytes = nativeDirectory ? readNativeBackupFile(nativeDirectory, manifest.archive_filename, MAX_BACKUP_COMPRESSED_BYTES) : readRegularFileNoFollow(path.join(backupDir, manifest.archive_filename));
-  } catch {
-    return null;
-  }
-  // Verification and consumption are separate opens. Re-check the digest on
-  // the bytes from the consumption descriptor so a pathname swap between
-  // those operations cannot substitute an unverified payload.
-  if (sha256Hex(archiveBytes) !== manifest.archive_sha256) return null;
-  const rawBuf = zlib.gunzipSync(archiveBytes, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES });
-  if (rawBuf.length !== manifest.raw_bytes || sha256Hex(rawBuf) !== manifest.state_sha256) return null;
-  const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
-  if (!validateState(parsed)) return null;
-  return { state: parsed, report };
+  const consumePinnedGeneration = (): { state: T; report: BackupVerificationReport } | null => {
+    const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
+    const manifest = JSON.parse(nativeDirectory
+      ? readNativeBackupFile(nativeDirectory, `${backupId}.manifest.json`, 1024 * 1024).toString('utf-8')
+      : fs.readFileSync(manifestPath, 'utf-8')) as BackupManifest;
+    if (path.basename(manifest.archive_filename) !== manifest.archive_filename) return null;
+    let archiveBytes: Buffer;
+    try {
+      archiveBytes = nativeDirectory
+        ? readNativeBackupFile(nativeDirectory, manifest.archive_filename, MAX_BACKUP_COMPRESSED_BYTES)
+        : readRegularFileNoFollow(path.join(backupDir, manifest.archive_filename));
+    } catch {
+      return null;
+    }
+    // Verification and consumption are separate opens. Re-check the digest on
+    // the bytes from the consumption descriptor so a pathname swap between
+    // those operations cannot substitute an unverified payload.
+    if (sha256Hex(archiveBytes) !== manifest.archive_sha256) return null;
+    const rawBuf = zlib.gunzipSync(archiveBytes, { maxOutputLength: MAX_BACKUP_PLAINTEXT_BYTES });
+    if (rawBuf.length !== manifest.raw_bytes || sha256Hex(rawBuf) !== manifest.state_sha256) return null;
+    const parsed = JSON.parse(rawBuf.toString('utf-8')) as unknown;
+    if (!validateState(parsed)) return null;
+    return { state: parsed, report };
+  };
+  return nativeTransactions
+    ? nativeTransactions.runWithConsistentReadSnapshot(consumePinnedGeneration)
+    : consumePinnedGeneration();
 }
 
 export function recoverStateFromBackups<T>(params: {
@@ -2452,7 +2496,8 @@ export function archiveOverflowAuditEntries(
   error?: string;
 } {
   if (!Array.isArray(overflowEntries) || overflowEntries.length === 0) {
-    const summary = readAuditArchiveSummary(auditArchiveDir, 0, null, 500, nativeDirectory);
+    const readSummary = () => readAuditArchiveSummary(auditArchiveDir, 0, null, 500, nativeDirectory);
+    const summary = nativeTransactions ? nativeTransactions.runWithConsistentReadSnapshot(readSummary) : readSummary();
     return {
       ok: true,
       newArchivedCount: 0,
@@ -2466,26 +2511,45 @@ export function archiveOverflowAuditEntries(
     }
     if (!nativeDirectory) fs.mkdirSync(auditArchiveDir, { recursive: true });
     const indexPath = path.join(auditArchiveDir, 'audit-index.json');
-    const existingIndex = readAuditArchiveIndex(indexPath, nativeDirectory);
-    const chunks = existingIndex ? [...existingIndex.chunks] : [];
-
-    // Deduplicate against recent existing chunks and within the overflow batch
-    const knownIds = new Set<string>();
-    for (const meta of chunks.slice(-25)) {
-      const safeName = path.basename(meta.filename);
-      const chunkPath = path.join(auditArchiveDir, safeName);
-      if (safeName !== meta.filename || (!nativeDirectory && !fs.existsSync(chunkPath)) ||
-          (nativeDirectory && !nativeDirectory.list().includes(safeName))) continue;
-      try {
-        const chunkRaw = nativeDirectory
-          ? readNativeBackupFile(nativeDirectory, safeName, MAX_BACKUP_PLAINTEXT_BYTES)
-          : readRegularFileNoFollow(chunkPath, MAX_BACKUP_PLAINTEXT_BYTES);
-        const validatedEntries = parseAuditArchiveChunkBytes(chunkRaw, meta);
-        for (const entry of validatedEntries) knownIds.add(entry.id);
-      } catch {
-        // Ignore non-recent read errors during deduplication hint pass
+    const readArchiveBase = () => {
+      // Read the index bytes once and derive both the parsed chunk list and the
+      // commit CAS from that exact image. Reading the index twice could pair a
+      // stale chunk list with a newer CAS value and silently drop a concurrent
+      // archive writer's chunk.
+      const existingIndexBytes = nativeDirectory
+        ? (nativeDirectory.list().includes('audit-index.json')
+          ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
+          : null)
+        : null;
+      const existingIndex = nativeDirectory
+        ? (existingIndexBytes
+          ? parseAuditArchiveIndexValue(JSON.parse(existingIndexBytes.toString('utf8')) as unknown)
+          : null)
+        : readAuditArchiveIndex(indexPath);
+      const chunks = existingIndex ? [...existingIndex.chunks] : [];
+      const knownIds = new Set<string>();
+      for (const meta of chunks.slice(-25)) {
+        const safeName = path.basename(meta.filename);
+        const chunkPath = path.join(auditArchiveDir, safeName);
+        if (safeName !== meta.filename || (!nativeDirectory && !fs.existsSync(chunkPath)) ||
+            (nativeDirectory && !nativeDirectory.list().includes(safeName))) continue;
+        try {
+          const chunkRaw = nativeDirectory
+            ? readNativeBackupFile(nativeDirectory, safeName, MAX_BACKUP_PLAINTEXT_BYTES)
+            : readRegularFileNoFollow(chunkPath, MAX_BACKUP_PLAINTEXT_BYTES);
+          const validatedEntries = parseAuditArchiveChunkBytes(chunkRaw, meta);
+          for (const entry of validatedEntries) knownIds.add(entry.id);
+        } catch {
+          // Ignore non-recent read errors during deduplication hint pass
+        }
       }
-    }
+      return { existingIndexBytes, existingIndex, chunks, knownIds };
+    };
+    const { existingIndexBytes, existingIndex, chunks, knownIds } = nativeTransactions
+      ? nativeTransactions.runWithConsistentReadSnapshot(readArchiveBase)
+      : readArchiveBase();
+
+    // Deduplicate against the snapshot's recent chunks and within the overflow batch
 
     const dedupedBatch: AuditLogEntry[] = [];
     for (const entry of overflowEntries) {
@@ -2522,9 +2586,6 @@ export function archiveOverflowAuditEntries(
     const chunkJson = JSON.stringify(chunkPayload, null, 2);
     const expectedChunkSha = sha256Hex(chunkJson);
     const chunkBytes = Buffer.from(chunkJson, 'utf-8');
-    const existingIndexBytes = nativeDirectory && nativeDirectory.list().includes('audit-index.json')
-      ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
-      : null;
     if (nativeDirectory && nativeTransactions) {
       // Chunk and index become visible under one durable journal; a restart
       // either completes the pair or preserves the journal as unresolved.
@@ -2550,14 +2611,6 @@ export function archiveOverflowAuditEntries(
       onPhase?.('after_chunk_published_before_index');
     }
 
-    // Mandatory descriptor/path read-back verification before active logs are truncated
-    const diskChunkBytes = nativeDirectory
-      ? readNativeBackupFile(nativeDirectory, filename, MAX_BACKUP_PLAINTEXT_BYTES)
-      : readRegularFileNoFollow(chunkPath, MAX_BACKUP_PLAINTEXT_BYTES);
-    const diskChunkSha = sha256Hex(diskChunkBytes);
-    if (diskChunkSha !== expectedChunkSha) {
-      throw new Error('Audit archive chunk SHA-256 verification failed after write.');
-    }
     const newChunkMeta: AuditArchiveChunkMeta = {
       chunk_id: chunkId,
       filename,
@@ -2567,11 +2620,6 @@ export function archiveOverflowAuditEntries(
       oldest_created_at: sortedTimestamps[0] || now,
       newest_created_at: sortedTimestamps[sortedTimestamps.length - 1] || now,
     };
-    const readBackEntries = parseAuditArchiveChunkBytes(diskChunkBytes, newChunkMeta);
-    if (readBackEntries.length !== validatedBatch.length) {
-      throw new Error('Audit archive chunk read-back entry count mismatch.');
-    }
-
     const totalArchived = chunks.reduce((sum, c) => sum + Number(c.entry_count || 0), 0) + dedupedBatch.length;
     const nextIndex: AuditArchiveIndex = {
       format: AUDIT_ARCHIVE_FORMAT,
@@ -2582,10 +2630,37 @@ export function archiveOverflowAuditEntries(
     const indexJson = JSON.stringify(nextIndex, null, 2);
     const expectedIndexSha = sha256Hex(indexJson);
     if (!nativeDirectory) atomicWriteFile(indexPath, indexJson);
-    const indexReadback = nativeDirectory
-      ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
-      : fs.readFileSync(indexPath);
-    if (sha256Hex(indexReadback) !== expectedIndexSha) {
+
+    // Read the immutable chunk and its committed index together. Native reads
+    // use the shared snapshot fence; legacy mode reads only after index publish.
+    const readPublishedPair = () => ({
+      chunkBytes: nativeDirectory
+        ? readNativeBackupFile(nativeDirectory, filename, MAX_BACKUP_PLAINTEXT_BYTES)
+        : readRegularFileNoFollow(chunkPath, MAX_BACKUP_PLAINTEXT_BYTES),
+      indexBytes: nativeDirectory
+        ? readNativeBackupFile(nativeDirectory, 'audit-index.json', 4 * 1024 * 1024)
+        : fs.readFileSync(indexPath),
+    });
+    const publishedPair = nativeTransactions && nativeDirectory
+      ? nativeTransactions.runWithConsistentReadSnapshot(readPublishedPair)
+      : readPublishedPair();
+    const diskChunkBytes = publishedPair.chunkBytes;
+    if (sha256Hex(diskChunkBytes) !== expectedChunkSha) {
+      throw new Error('Audit archive chunk SHA-256 verification failed after write.');
+    }
+    const readBackEntries = parseAuditArchiveChunkBytes(diskChunkBytes, newChunkMeta);
+    if (readBackEntries.length !== validatedBatch.length) {
+      throw new Error('Audit archive chunk read-back entry count mismatch.');
+    }
+    const indexReadback = publishedPair.indexBytes;
+    if (nativeDirectory) {
+      const readbackIndex = parseAuditArchiveIndexValue(JSON.parse(indexReadback.toString('utf8')) as unknown);
+      const publishedMeta = readbackIndex.chunks.find(meta => meta.chunk_id === chunkId);
+      if (!publishedMeta || publishedMeta.filename !== filename || publishedMeta.sha256 !== expectedChunkSha ||
+          publishedMeta.entry_count !== validatedBatch.length) {
+        throw new Error('Audit archive index read-back does not contain the exact published chunk.');
+      }
+    } else if (sha256Hex(indexReadback) !== expectedIndexSha) {
       throw new Error('Audit archive index SHA-256 verification failed after write.');
     }
 
