@@ -96,6 +96,10 @@ import type {
 import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
 import { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
 import { NativeOwnerProofLedger, type OwnerProofSigner } from './receiptArchive/ownerProofLifecycle.ts';
+import { NativeOwnerProofKeyRegistry } from './receiptArchive/ownerProofKeyRegistry.ts';
+import { NativeOwnerProofTargetSetV3Ledger } from './receiptArchive/ownerProofTargetSetV3Ledger.ts';
+import { OwnerAuthorizedProofKeyLifecycle } from './receiptArchive/ownerProofKeyLifecycle.ts';
+import type { OwnerProofSecretProvider } from './receiptArchive/ownerProofSecretSigner.ts';
 import { CANONICAL_INNOVATION_JOURNAL_FILE, MAX_CANONICAL_JOURNAL_BYTES } from './innovationEngine/canonicalJournal.ts';
 import { CANONICAL_LEASE_HISTORY_FILE, MAX_CANONICAL_LEASE_HISTORY_BYTES } from './innovationEngine/canonicalLeaseHistory.ts';
 import { CANONICAL_EMERGENCY_STOP_OUTBOX_FILE, MAX_EMERGENCY_STOP_OUTBOX_BYTES } from './innovationEngine/canonicalEmergencyStopOutbox.ts';
@@ -10198,6 +10202,41 @@ export class RecursiveEarthStore {
       Date.now,
       this.nativeStoreTransactions,
     );
+  }
+
+  /**
+   * Construct the v3 proof runtime from this store's exact retained native
+   * directory descriptor and existing primary/.last-good coordinator. This
+   * factory never creates/registers a key and never opens a pathname fallback.
+   */
+  public getNativeOwnerProofV3Runtime(
+    signer: OwnerProofSigner,
+    secrets: OwnerProofSecretProvider,
+  ): {
+    keyRegistry: NativeOwnerProofKeyRegistry;
+    ledger: NativeOwnerProofTargetSetV3Ledger;
+    keyLifecycle: OwnerAuthorizedProofKeyLifecycle;
+  } {
+    if (this.lifecycleClosed || !this.nativeStoreDirectory || !this.nativeStoreTransactions) {
+      throw new Error('native_owner_proof_storage_unavailable');
+    }
+    const keyRegistry = new NativeOwnerProofKeyRegistry(
+      this.nativeStoreDirectory,
+      this.nativeStoreTransactions,
+    );
+    const ledger = new NativeOwnerProofTargetSetV3Ledger(
+      this.nativeStoreDirectory,
+      this.nativeStoreTransactions,
+      signer,
+      keyRegistry,
+    );
+    const keyLifecycle = new OwnerAuthorizedProofKeyLifecycle(
+      this.nativeStoreDirectory,
+      this.nativeStoreTransactions,
+      keyRegistry,
+      secrets,
+    );
+    return Object.freeze({ keyRegistry, ledger, keyLifecycle });
   }
 
   public getBackupStatusSnapshot(): BackupSystemStatus {
