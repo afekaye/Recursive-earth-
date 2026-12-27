@@ -88,7 +88,7 @@ export class NativeOwnerProofKeyRegistry {
     const prefix = this.keyPrefix(keyId);
     const names = this.directory.listEntries()
       .map((entry) => entry.name)
-      .filter((name) => name.startsWith(prefix))
+      .filter((name) => name.startsWith(prefix) && name.endsWith('.state'))
       .sort((a, b) => {
         const an = Number(a.slice(prefix.length, -'.state'.length));
         const bn = Number(b.slice(prefix.length, -'.state'.length));
