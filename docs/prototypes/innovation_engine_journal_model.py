@@ -4,6 +4,8 @@ import hashlib
 import json
 import math
 
+from bounded_validation import bounded_json_dumps, bounded_json_loads
+
 ALLOWED = {
     "CREATED": {"QUEUED", "BLOCKED", "REJECTED", "CANCELLED"},
     "QUEUED": {"TRIAGED", "BLOCKED", "CANCELLED"},
@@ -82,6 +84,7 @@ class InnovationJournal:
     """Hash-chained task journal with quorum-checked leases and replay validation."""
 
     VERSION = 1
+    MAX_JOURNAL_BYTES = MAX_JOURNAL_BYTES
 
     def __init__(self, members=("L1", "L2", "L3"), quorum=2):
         if len(set(members)) != len(members) or not 1 <= quorum <= len(members):
@@ -93,7 +96,7 @@ class InnovationJournal:
 
     @staticmethod
     def canonical(value):
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        return bounded_json_dumps(value, max_bytes=MAX_JOURNAL_BYTES)
 
     @classmethod
     def digest(cls, value):
@@ -187,9 +190,12 @@ class InnovationJournal:
             "epoch": epoch, "at": now,
             "previous_hash": self.events[-1]["event_hash"] if self.events else "0" * 64,
         }
-        if len(self.canonical(event).encode("utf-8")) > MAX_EVENT_BYTES:
-            raise JournalError("Journal event size limit exceeded")
+        # The limit applies to the final persisted record, including event_hash.
         event["event_hash"] = self.digest(event)
+        try:
+            bounded_json_dumps(event, max_bytes=MAX_EVENT_BYTES)
+        except ValueError as exc:
+            raise JournalError("Journal final event size limit exceeded") from exc
         self.events.append(event)
         receipt = {"request_hash": request_hash, "event": event}
         self.operations[operation_id] = receipt
@@ -260,14 +266,14 @@ class InnovationJournal:
         return cp["global_seq"] == len(self.events) and snapshot == current and cp["state_hash"] == self.digest(snapshot)
 
     def export_json(self):
-        raw = self.canonical({
-            "version": self.VERSION, "members": self.members, "quorum": self.quorum,
-            "events": self.events, "leases": self.leases,
-            "checkpoints": self.checkpoints, "paused": self.paused,
-        })
-        if len(raw.encode("utf-8")) > MAX_JOURNAL_BYTES:
-            raise JournalError("Journal export size limit exceeded")
-        return raw
+        try:
+            return bounded_json_dumps({
+                "version": self.VERSION, "members": self.members, "quorum": self.quorum,
+                "events": self.events, "leases": self.leases,
+                "checkpoints": self.checkpoints, "paused": self.paused,
+            }, max_bytes=MAX_JOURNAL_BYTES)
+        except ValueError as exc:
+            raise JournalError("Journal export size limit exceeded") from exc
 
     @classmethod
     def restore_json(cls, raw):
@@ -279,17 +285,18 @@ class InnovationJournal:
             raise JournalError("Journal input is not valid UTF-8 text") from exc
         if raw_size > MAX_JOURNAL_BYTES:
             raise JournalError("Journal input size limit exceeded")
-        _check_json_depth(raw)
         try:
-            data = json.loads(raw)
-        except (json.JSONDecodeError, RecursionError) as exc:
-            raise JournalError("Malformed or excessively nested journal JSON") from exc
+            data = bounded_json_loads(raw, max_bytes=MAX_JOURNAL_BYTES,
+                                      max_depth=MAX_JSON_DEPTH, max_items=250_000)
+        except ValueError as exc:
+            raise JournalError("Malformed or unsafe journal JSON: " + str(exc)) from exc
         if not isinstance(data, dict):
             raise JournalError("Journal root must be an object")
         root_fields = {"version", "members", "quorum", "events", "leases", "checkpoints", "paused"}
         if set(data) != root_fields:
             raise JournalError("Journal root schema mismatch")
-        if isinstance(data["version"], bool) or data["version"] != cls.VERSION:
+        if (isinstance(data["version"], bool) or not isinstance(data["version"], int)
+                or data["version"] != cls.VERSION):
             raise JournalError("Unsupported journal version")
         members = data["members"]
         quorum = data["quorum"]
@@ -357,7 +364,8 @@ class InnovationJournal:
         for index, event in enumerate(events, 1):
             if not isinstance(event, dict) or set(event) != event_fields:
                 raise JournalError("Journal event schema mismatch")
-            if (isinstance(event["version"], bool) or event["version"] != cls.VERSION
+            if (isinstance(event["version"], bool) or not isinstance(event["version"], int)
+                    or event["version"] != cls.VERSION
                     or isinstance(event["global_seq"], bool) or not isinstance(event["global_seq"], int)
                     or event["global_seq"] != index
                     or isinstance(event["task_seq"], bool) or not isinstance(event["task_seq"], int)

@@ -340,19 +340,19 @@ class InnovationJournalTests(unittest.TestCase):
     def test_restore_rejects_boolean_event_epoch(self):
         data = json.loads(self.journal.export_json())
         data["events"][0]["epoch"] = True
-        with self.assertRaisesRegex(JournalError, "event identity or metadata"):
+        with self.assertRaisesRegex(JournalError, "Malformed or unsafe journal JSON|event identity or metadata"):
             InnovationJournal.restore_json(json.dumps(data))
 
     def test_restore_rejects_event_layer_outside_voter_set(self):
         data = json.loads(self.journal.export_json())
         data["events"][0]["layer"] = "outsider"
-        with self.assertRaisesRegex(JournalError, "event identity or metadata"):
+        with self.assertRaisesRegex(JournalError, "Malformed or unsafe journal JSON|event identity or metadata"):
             InnovationJournal.restore_json(json.dumps(data))
 
     def test_restore_rejects_non_finite_event_timestamp(self):
         data = json.loads(self.journal.export_json())
         data["events"][0]["at"] = float("nan")
-        with self.assertRaisesRegex(JournalError, "event identity or metadata"):
+        with self.assertRaisesRegex(JournalError, "Malformed or unsafe journal JSON|event identity or metadata"):
             InnovationJournal.restore_json(json.dumps(data))
 
     def test_restore_rejects_request_hash_mismatch_even_with_rehashed_event(self):

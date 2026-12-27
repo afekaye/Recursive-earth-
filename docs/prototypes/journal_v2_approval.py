@@ -10,6 +10,9 @@ import hashlib
 import hmac
 import json
 import math
+import threading
+
+from bounded_validation import bounded_json_dumps, require_int
 
 
 class ApprovalError(ValueError):
@@ -30,14 +33,14 @@ class InMemoryNonceRegistry:
     """Test-only replay guard; production requires durable, atomic shared storage."""
     def __init__(self):
         self._used: set[str] = set()
-
-    def contains(self, nonce: str) -> bool:
-        return nonce in self._used
+        self._lock = threading.Lock()
 
     def consume(self, nonce: str) -> None:
-        if nonce in self._used:
-            raise ApprovalError("Approval nonce has already been used")
-        self._used.add(nonce)
+        """Atomic within this test process only; not a distributed replay barrier."""
+        with self._lock:
+            if nonce in self._used:
+                raise ApprovalError("Approval nonce has already been used")
+            self._used.add(nonce)
 
 
 class SyntheticHmacApprovalVerifier:
@@ -61,8 +64,10 @@ RECEIPT_FIELDS = {
 
 
 def canonical_json(value) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-                      allow_nan=False).encode("utf-8")
+    try:
+        return bounded_json_dumps(value, max_bytes=256 * 1024).encode("utf-8")
+    except ValueError as exc:
+        raise ApprovalError("Approval JSON size or validity limit exceeded") from exc
 
 
 def sha256_hex(raw: bytes) -> str:
@@ -72,11 +77,41 @@ def sha256_hex(raw: bytes) -> str:
 def candidate_bindings(candidate: dict) -> dict:
     if not isinstance(candidate, dict) or not isinstance(candidate.get("migration"), dict):
         raise ApprovalError("Migration candidate is malformed")
+    try:
+        bounded_json_dumps(candidate, max_bytes=8 * 1024 * 1024)
+    except ValueError as exc:
+        raise ApprovalError("Migration candidate size or JSON validity limit exceeded") from exc
+    root_fields = {"version", "members", "quorum", "events", "leases", "checkpoints",
+                   "paused", "lease_history", "migration"}
+    if (set(candidate) != root_fields or isinstance(candidate.get("version"), bool)
+            or not isinstance(candidate.get("version"), int) or candidate.get("version") != 2
+            or not isinstance(candidate.get("members"), list)
+            or isinstance(candidate.get("quorum"), bool) or not isinstance(candidate.get("quorum"), int)
+            or not isinstance(candidate.get("events"), list)
+            or not isinstance(candidate.get("leases"), dict)
+            or not isinstance(candidate.get("checkpoints"), list)
+            or not isinstance(candidate.get("lease_history"), list)
+            or not isinstance(candidate.get("paused"), bool)):
+        raise ApprovalError("Migration candidate root schema mismatch")
     migration = candidate["migration"]
     required = ("source_sha256", "lease_history_hash", "migration_id",
                 "source_schema_version", "target_schema_version")
+    if set(migration) != {"source_schema_version", "target_schema_version", "source_sha256",
+                          "source_semantic_hash", "lease_history_hash", "migration_id",
+                          "migrated_at", "status", "manifest_hash"}:
+        raise ApprovalError("Migration candidate metadata schema mismatch")
     if any(key not in migration for key in required):
         raise ApprovalError("Migration candidate lacks approval-bound metadata")
+    for key, expected_version in (("source_schema_version", 1), ("target_schema_version", 2)):
+        try:
+            require_int(migration[key], minimum=1, field=key)
+        except ValueError as exc:
+            raise ApprovalError(str(exc)) from exc
+        if migration[key] != expected_version:
+            raise ApprovalError("Migration candidate schema version mismatch")
+    if (not isinstance(migration["migration_id"], str) or not migration["migration_id"]
+            or len(migration["migration_id"]) > 128):
+        raise ApprovalError("Migration candidate ID is invalid")
     return {
         "source_sha256": migration["source_sha256"],
         "candidate_sha256": sha256_hex(canonical_json(candidate)),
@@ -142,9 +177,8 @@ def verify_migration_approval(candidate: dict, receipt: dict,
         raise ApprovalError("Approval receipt has expired")
     if receipt["expires_at"] - receipt["issued_at"] > max_lifetime_seconds:
         raise ApprovalError("Approval receipt lifetime exceeds policy")
-    if nonce_registry.contains(receipt["nonce"]):
-        raise ApprovalError("Approval nonce has already been used")
-
+    if len(receipt["nonce"]) > 256:
+        raise ApprovalError("Approval nonce exceeds its size limit")
     expected = candidate_bindings(candidate)
     for key, value in expected.items():
         if receipt[key] != value:

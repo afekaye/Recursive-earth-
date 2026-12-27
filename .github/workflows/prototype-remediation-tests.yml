@@ -1,0 +1,32 @@
+name: Prototype remediation tests
+
+on:
+  push:
+    branches:
+      - "agent1/**"
+    paths:
+      - "docs/prototypes/**"
+      - ".github/workflows/prototype-remediation-tests.yml"
+  pull_request:
+    paths:
+      - "docs/prototypes/**"
+      - ".github/workflows/prototype-remediation-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  bounded-prototype-regressions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout exact branch head
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile prototype modules and tests
+        run: python -m compileall -q docs/prototypes
+      - name: Run prototype regression suite
+        working-directory: docs/prototypes
+        run: python -m unittest discover -s . -p "test_*.py" -v

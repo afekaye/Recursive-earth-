@@ -1,0 +1,32 @@
+# Cycle 220–227 remediation branch
+
+**Base:** PR #52 exact head `ff604c5ade82c34c2c8ebfc2c3921f524437897c`.
+
+**Branch:** `agent1/remediate-cycles-220-227-bounded-trust-20261227`.
+
+This branch is an isolated remediation candidate. It does not modify the canonical ledger, prior prototype branches, PR #45–#52, or the PR #320–#325 implementation lineage.
+
+## Remediation included
+
+- Cycle 220: an append-only emergency-stop replication evidence ledger binds an independently verified quorum certificate to the exact local stop event hash, operation ID, sequence and replication time. Pending local stops remain pending until a certificate is independently verified and a receipt is replay-verified.
+- Cycle 221: a keyed checkpoint-prefix attestation verifier binds Owner, narrow scope, exact checkpoint digest, prefix sequence, issue/expiry and nonce. The default verifier denies; synthetic HMAC exists only in tests.
+- Cycle 222: final persisted event-size checking includes the event hash; bounded JSON output uses incremental encoder chunks; input/export budgets are applied before full serialization or parser invocation.
+- Cycle 223: strict JSON rejects NaN/Infinity and duplicate keys; root/event versions require integer-not-boolean types.
+- Cycle 224: lease history has byte, depth, item, record-count, record-size and certificate-size caps; replay requires strict integer version/sequence; indexed lease lookups avoid repeated full-history scans.
+- Cycle 225: migration source bytes are bounded and strictly parsed before validation; migration candidate schema versions require actual integers; candidate output is bounded.
+- Cycle 226: dual-read source, candidate and rollback bytes are bounded and strictly parsed before hashing/replay.
+- Cycle 227: candidate and receipt payloads have explicit byte limits, strict root/metadata schema checks, strict schema-version types and an atomic in-process nonce reservation operation.
+
+## Qualification boundaries
+
+- Emergency-stop replication and checkpoint attestation are isolated verifier models. They do not contact peers, provide a production trust anchor, or persist evidence durably.
+- The HMAC verifiers and nonce registry are synthetic test components. The nonce registry is thread-safe only inside one process; production requires durable, shared atomic reservation and governed Owner signing keys.
+- Python regression tests do not qualify the native C/Node-API/TypeScript transaction coordinator.
+- No migration, cutover, production persistence, SQL/Supabase, deployment, backup, protected-data or RECOIN operation is present.
+
+## Required review
+
+1. Run the full prototype regression suite and exact-head Actions on this branch.
+2. Obtain separately authenticated Agent 2 review; the PR owner must not self-certify.
+3. Continue native cross-directory transaction work on its own exact base, including expected-predecessor CAS, fresh-process recovery and journal-unlink/root-directory-fsync crash boundaries.
+4. Keep the canonical ledger at 162/500 until formal sequential acceptance and Owner-approved ledger update.
