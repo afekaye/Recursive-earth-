@@ -452,6 +452,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
       this.removeJournal();
       this.onPhase?.('after_journal_unlinked_before_root_sync');
       this.root.sync();
+      this.currentGeneration = journal.generation;
       this.onPhase?.('after_root_sync');
       return transactionId;
     } finally {
@@ -665,6 +666,25 @@ export class NativeCrossDirectoryTransactionCoordinator {
     } finally { pinned.close(); }
   }
 
+  private verifyReceiptArtifacts(receipt: Receipt): void {
+    this.openJournalParticipants(receipt);
+    for (const operation of receipt.operations) {
+      const target = this.participant(operation.target_participant);
+      const tombstone = entry(target, operation.tombstone_name);
+      if (operation.expected_predecessor) {
+        const predecessorBytes = tombstone
+          ? readFile(target, operation.tombstone_name, MAX_FILE_BYTES, operation.expected_predecessor, true)
+          : null;
+        if (!tombstone || !predecessorBytes ||
+            sha256(predecessorBytes) !== operation.expected_predecessor_sha256) {
+          throw new NativeCrossDirectoryTransactionError('Historical predecessor tombstone identity/digest is missing or changed', 'UNCERTAIN');
+        }
+      } else if (tombstone) {
+        throw new NativeCrossDirectoryTransactionError('Historical create-only operation has an unexpected tombstone', 'UNCERTAIN');
+      }
+    }
+  }
+
   private recoverLocked(): void {
     const raw = readFile(this.root, JOURNAL_NAME, MAX_JOURNAL_BYTES);
     if (raw) {
@@ -675,17 +695,55 @@ export class NativeCrossDirectoryTransactionCoordinator {
       this.removeJournal();
       this.onPhase?.('after_journal_unlinked_before_root_sync');
       this.root.sync();
+      this.currentGeneration = journal.generation;
       this.onPhase?.('after_root_sync');
     }
-    // Receipts remain as durable generation proofs after journal unlink. Readers
-    // must validate every retained receipt before observing participant state.
-    for (const metadata of this.root.listEntries().filter(item =>
-      item.type === 'file' && item.name.startsWith(RECEIPT_PREFIX))) {
+
+    const receiptEntries = this.root.listEntries().filter(item => item.name.startsWith(RECEIPT_PREFIX));
+    if (receiptEntries.length > MAX_RECEIPTS) {
+      throw new NativeCrossDirectoryTransactionError('Completion receipt count exceeds the recovery limit', 'LIMIT');
+    }
+    const receipts: Receipt[] = [];
+    for (const metadata of receiptEntries) {
+      if (metadata.type !== 'file') {
+        throw new NativeCrossDirectoryTransactionError('Receipt namespace contains a non-file entry', 'CORRUPT');
+      }
       const bytes = readFile(this.root, metadata.name, MAX_JOURNAL_BYTES);
       if (!bytes) throw new NativeCrossDirectoryTransactionError('Completion receipt disappeared during validation', 'UNCERTAIN');
-      const receipt = validateReceipt(decodeCanonical(bytes));
+      receipts.push(validateReceipt(decodeCanonical(bytes)));
+    }
+    receipts.sort((a, b) => a.generation - b.generation);
+    const latestByTarget = new Map<string, { receipt: Receipt; operation: OperationRecord }>();
+    let expectedGeneration = 1;
+    for (const receipt of receipts) {
+      if (receipt.generation !== expectedGeneration) {
+        throw new NativeCrossDirectoryTransactionError('Completion receipt generation sequence has a gap or duplicate', 'CORRUPT');
+      }
+      expectedGeneration += 1;
+      this.verifyReceiptArtifacts(receipt);
+      this.closeParticipants();
+      for (const operation of receipt.operations) {
+        latestByTarget.set(operation.target_participant + '/' + operation.target_name,
+          { receipt, operation });
+      }
+    }
+    this.currentGeneration = receipts.length;
+
+    const latestByReceipt = new Map<string, { receipt: Receipt; operations: OperationRecord[] }>();
+    for (const { receipt, operation } of latestByTarget.values()) {
+      const group = latestByReceipt.get(receipt.transaction_id) ?? { receipt, operations: [] };
+      group.operations.push(operation);
+      latestByReceipt.set(receipt.transaction_id, group);
+    }
+    for (const { receipt, operations } of latestByReceipt.values()) {
       this.openJournalParticipants(receipt);
-      this.verifyCommittedTargets(receipt);
+      for (const operation of operations) {
+        const target = this.participant(operation.target_participant);
+        const bytes = readFile(target, operation.target_name, MAX_FILE_BYTES);
+        if (!bytes || bytes.length !== operation.byte_length || sha256(bytes) !== operation.sha256) {
+          throw new NativeCrossDirectoryTransactionError('Latest committed target does not match its generation receipt', 'UNCERTAIN');
+        }
+      }
       this.closeParticipants();
     }
   }
