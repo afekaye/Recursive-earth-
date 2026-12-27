@@ -1952,7 +1952,7 @@ async function startServer() {
       nonce: capability.payload.nonce,
       authorizationId: capability.payload.authorizationId,
     };
-    let ledger;
+    let ledger: ReturnType<typeof store.getNativeOwnerProofLedger>;
     try {
       ledger = store.getNativeOwnerProofLedger(getOwnerProofSigner());
       const consumed = await revalidateAndConsumeOwnerProof(
