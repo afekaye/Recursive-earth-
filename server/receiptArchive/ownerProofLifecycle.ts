@@ -132,6 +132,9 @@ export class NativeOwnerProofLedger {
   ) {
     if (!SAFE_KEY_ID.test(signer.keyId)) throw new Error('owner_proof_signing_key_id_invalid');
     directory.assertPrivate();
+    // Reconcile the exact store-owned journal before reading or interpreting
+    // any proof-state record. This coordinator is injected by RecursiveEarthStore.
+    this.transactionCoordinator.recover();
     this.recoverStagingArtifacts();
   }
 
@@ -154,57 +157,62 @@ export class NativeOwnerProofLedger {
     }
   }
 
+  private writeImmutableBatch(
+    entries: Array<{
+      name: string;
+      bytes: Buffer;
+      acceptExisting?: (existing: Buffer) => boolean;
+    }>,
+  ): boolean {
+    if (!Array.isArray(entries) || entries.length < 1 || entries.length > 8) {
+      throw new Error('owner_proof_immutable_batch_invalid');
+    }
+    const names = new Set<string>();
+    const missing: typeof entries = [];
+    for (const entry of entries) {
+      if (!entry || typeof entry.name !== 'string' || !Buffer.isBuffer(entry.bytes) ||
+          entry.bytes.length > MAX_PROOF_RECORD_BYTES || names.has(entry.name)) {
+        throw new Error('owner_proof_immutable_record_invalid');
+      }
+      names.add(entry.name);
+      const existing = this.readRecord(entry.name);
+      if (existing) {
+        if (existing.equals(entry.bytes) || entry.acceptExisting?.(existing) === true) continue;
+        throw new Error('owner_proof_immutable_record_conflict');
+      }
+      missing.push(entry);
+    }
+    if (missing.length === 0) return false;
+
+    try {
+      // Every proof-state publication goes through the exact coordinator
+      // injected by RecursiveEarthStore. expectedCurrentSha256:null is the
+      // no-replace/CAS guard; multi-record reservations are one journal entry.
+      this.transactionCoordinator.commit(missing.map((entry) => ({
+        name: entry.name,
+        bytes: entry.bytes,
+        expectedCurrentSha256: null,
+      })));
+      return true;
+    } catch (error) {
+      // Only a proven CAS conflict may be reconciled by inspecting the winner.
+      // An uncertain journal outcome must retain its recovery fence and bubble.
+      if ((error as { code?: unknown })?.code !== 'CONFLICT') throw error;
+      const allAccepted = entries.every((entry) => {
+        const winner = this.readRecord(entry.name);
+        return !!winner && (winner.equals(entry.bytes) || entry.acceptExisting?.(winner) === true);
+      });
+      if (allAccepted) return false;
+      throw error;
+    }
+  }
+
   private writeImmutable(
     name: string,
     bytes: Buffer,
     acceptExisting?: (existing: Buffer) => boolean,
   ): boolean {
-    if (bytes.length > MAX_PROOF_RECORD_BYTES) throw new Error('owner_proof_record_too_large');
-    this.directory.lockExclusive();
-    try {
-      const existing = this.readRecord(name);
-      if (existing) {
-        if (existing.equals(bytes) || acceptExisting?.(existing) === true) return false;
-        throw new Error('owner_proof_immutable_record_conflict');
-      }
-
-      const stagedName = `.owner-proof-stage-${randomUUID()}`;
-      let stagedFile: NativeReceiptFileCapability | undefined;
-      try {
-        stagedFile = this.directory.createExclusive(stagedName, 0o600);
-        let offset = 0;
-        while (offset < bytes.length) {
-          const written = stagedFile.write(bytes.subarray(offset));
-          if (!Number.isSafeInteger(written) || written <= 0 || written > bytes.length - offset) {
-            throw new Error('owner_proof_stage_write_no_progress');
-          }
-          offset += written;
-        }
-        stagedFile.sync();
-        stagedFile.close();
-        stagedFile = undefined;
-        this.directory.publish(stagedName, name, true);
-        this.directory.sync();
-        return true;
-      } catch (error) {
-        try { stagedFile?.close(); } catch { /* preserve primary error */ }
-        // If publication did not consume the stage, clean only the exact staged inode.
-        try {
-          const metadata = this.directory.listEntries().find((entry) => entry.name === stagedName);
-          if (metadata?.type === 'file') {
-            const pinned = this.directory.openReadArchive(stagedName, metadata);
-            try {
-              const outcome = this.directory.unlinkPinned(stagedName, pinned);
-              if (outcome !== 'removed' && outcome !== 'absent') throw new Error(`Owner proof stage cleanup outcome: ${outcome}`);
-            } finally { pinned.close(); }
-            this.directory.sync();
-          }
-        } catch { /* retain ambiguous stage evidence for explicit reconciliation */ }
-        throw error;
-      }
-    } finally {
-      this.directory.unlock();
-    }
+    return this.writeImmutableBatch([{ name, bytes, acceptExisting }]);
   }
 
   private async readIssuedCapability(
@@ -271,33 +279,47 @@ export class NativeOwnerProofLedger {
     const payloadSha256 = sha256(payloadBytes);
     const prefix = this.artifactPrefix(payload.authorizationId);
     const nonceName = `.owner-proof-nonce-${sha256(payload.nonce)}.reserved`;
+    const reservedName = `${prefix}.reserved`;
+    const priorReservation = this.readRecord(reservedName);
+    const priorNonce = this.readRecord(nonceName);
+    if (priorReservation && !priorNonce) throw new Error('owner_proof_nonce_reservation_missing');
     const reservation = encode({
       formatVersion: 1,
       authorizationId: payload.authorizationId,
       payloadSha256,
       reservedAtMs: this.now(),
+      reservationId: randomUUID(),
     });
-    this.writeImmutable(nonceName, reservation, (existingBytes) => {
-      let existingReservation: {
-        formatVersion?: number;
-        authorizationId?: string;
-        payloadSha256?: string;
-        reservedAtMs?: number;
-      };
-      try {
-        existingReservation = JSON.parse(existingBytes.toString('utf8')) as typeof existingReservation;
-      } catch {
-        throw new Error('owner_proof_nonce_reservation_conflict');
-      }
-      if (existingReservation.formatVersion !== 1 ||
-          existingReservation.authorizationId !== payload.authorizationId ||
-          existingReservation.payloadSha256 !== payloadSha256 ||
-          !Number.isSafeInteger(existingReservation.reservedAtMs)) {
-        throw new Error('owner_proof_nonce_reservation_conflict');
-      }
-      return true;
-    });
-    this.writeImmutable(`${prefix}.reserved`, encode({ payload, payloadSha256 }));
+    this.writeImmutableBatch([
+      {
+        name: nonceName,
+        bytes: reservation,
+        acceptExisting: (existingBytes) => {
+          let existingReservation: {
+            formatVersion?: number;
+            authorizationId?: string;
+            payloadSha256?: string;
+            reservedAtMs?: number;
+            reservationId?: string;
+          };
+          try {
+            existingReservation = JSON.parse(existingBytes.toString('utf8')) as typeof existingReservation;
+          } catch {
+            throw new Error('owner_proof_nonce_reservation_conflict');
+          }
+          if (existingReservation.formatVersion !== 1 ||
+              existingReservation.authorizationId !== payload.authorizationId ||
+              existingReservation.payloadSha256 !== payloadSha256 ||
+              !Number.isSafeInteger(existingReservation.reservedAtMs) ||
+              (existingReservation.reservationId !== undefined &&
+                !/^[0-9a-f-]{36}$/.test(existingReservation.reservationId))) {
+            throw new Error('owner_proof_nonce_reservation_conflict');
+          }
+          return true;
+        },
+      },
+      { name: reservedName, bytes: encode({ payload, payloadSha256 }) },
+    ]);
 
     const existingCapability = await this.readIssuedCapability(prefix, payload, payloadBytes, payloadSha256);
     if (existingCapability) return existingCapability;
@@ -312,10 +334,15 @@ export class NativeOwnerProofLedger {
     };
     try {
       this.writeImmutable(`${prefix}.issued`, encode({
-        payload, payloadSha256, keyId: this.signer.keyId, signatureBase64, issuedAtMs: this.now(),
+        payload, payloadSha256, keyId: this.signer.keyId, signatureBase64,
+        issuedAtMs: this.now(), issueId: randomUUID(),
       }));
       return candidate;
     } catch (error) {
+      // A proven no-replace conflict may mean another exact issuance won.
+      // Never inspect or return a partially published target after an
+      // uncertain journal outcome; that requires coordinator recovery first.
+      if ((error as { code?: unknown })?.code !== 'CONFLICT') throw error;
       const persisted = await this.readIssuedCapability(prefix, payload, payloadBytes, payloadSha256);
       if (persisted) return persisted;
       throw error;
@@ -372,15 +399,21 @@ export class NativeOwnerProofLedger {
       throw new Error('owner_proof_signature_verification_failed');
     }
     const consumedName = `${prefix}.consumed`;
-    const consumed = encode({ payloadSha256, consumedAtMs: this.now() });
+    const consumed = encode({
+      payloadSha256,
+      consumedAtMs: this.now(),
+      consumeId: randomUUID(),
+    });
     const created = this.writeImmutable(consumedName, consumed, (existingBytes) => {
-      let existing: { payloadSha256?: string; consumedAtMs?: number };
+      let existing: { payloadSha256?: string; consumedAtMs?: number; consumeId?: string };
       try {
         existing = JSON.parse(existingBytes.toString('utf8')) as typeof existing;
       } catch {
         throw new Error('owner_proof_consumption_corrupt');
       }
-      if (existing.payloadSha256 !== payloadSha256 || !Number.isSafeInteger(existing.consumedAtMs)) {
+      if (existing.payloadSha256 !== payloadSha256 ||
+          !Number.isSafeInteger(existing.consumedAtMs) ||
+          (existing.consumeId !== undefined && !/^[0-9a-f-]{36}$/.test(existing.consumeId))) {
         throw new Error('owner_proof_consumption_conflict');
       }
       return true;
@@ -560,6 +593,10 @@ export class NativeOwnerProofLedger {
       ]);
       return 'recorded';
     } catch (error) {
+      // A receipt visible after an uncertain journal failure is not proof that
+      // recovery completed. Reconcile only a pre-intent CAS conflict; all other
+      // failures retain the coordinator's recovery fence and must propagate.
+      if ((error as { code?: unknown })?.code !== 'CONFLICT') throw error;
       const winner = this.readRecord(receiptName);
       if (winner) {
         let existing: { authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt; atomicCommit?: boolean };
@@ -584,6 +621,9 @@ export class NativeOwnerProofLedger {
   status(authorizationId: string): OwnerProofStatus {
     const prefix = this.artifactPrefix(authorizationId);
     try {
+      // Do not interpret a receipt while this coordinator has an unresolved
+      // journal or a retained recovery fence.
+      this.transactionCoordinator.recover();
       const reservedBytes = this.readRecord(`${prefix}.reserved`);
       if (!reservedBytes) return { state: 'absent' };
       const reserved = JSON.parse(reservedBytes.toString('utf8')) as {
