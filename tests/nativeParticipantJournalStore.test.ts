@@ -74,7 +74,7 @@ test('participant identity and append-only journal survive a fresh store instanc
   const first = createParticipantJournal({
     format_version: 1, participant_id: record.participant_id, epoch_id: epoch, transaction_id: transaction,
     sequence: 1, previous_journal_sha256: null,
-    operations: [{ name: 'state.json', predecessor_sha256: sha('before'), result_sha256: sha('after'), byte_length: 5 }],
+    operations: [{ name: 'state.json', staged_name: `re-op-${transactionId}-0-${sha('after')}.bin`, predecessor_sha256: sha('before'), result_sha256: sha('after'), byte_length: 5 }],
     phase: 'applied', created_at: new Date().toISOString(),
   });
   assert.equal(store.appendJournal(null, first).journal_sha256, first.journal_sha256);
@@ -102,14 +102,14 @@ test('participant journal storage rejects stale predecessor CAS and preserves th
   const first = createParticipantJournal({
     format_version: 1, participant_id: record.participant_id, epoch_id: epoch, transaction_id: transaction,
     sequence: 1, previous_journal_sha256: null,
-    operations: [{ name: 'ledger.json', predecessor_sha256: null, result_sha256: sha('v1'), byte_length: 2 }],
+    operations: [{ name: 'ledger.json', staged_name: `re-op-${transaction}-0-${sha('v1')}.bin`, predecessor_sha256: null, result_sha256: sha('v1'), byte_length: 2 }],
     phase: 'applied', created_at: new Date().toISOString(),
   });
   store.appendJournal(null, first);
   const second = createParticipantJournal({
     format_version: 1, participant_id: record.participant_id, epoch_id: epoch, transaction_id: transaction,
     sequence: 2, previous_journal_sha256: first.journal_sha256,
-    operations: [{ name: 'ledger.json', predecessor_sha256: sha('v1'), result_sha256: sha('v2'), byte_length: 2 }],
+    operations: [{ name: 'ledger.json', staged_name: `re-op-${transaction}-0-${sha('v2')}.bin`, predecessor_sha256: sha('v1'), result_sha256: sha('v2'), byte_length: 2 }],
     phase: 'applied', created_at: new Date().toISOString(),
   });
   store.appendJournal(first, second);
