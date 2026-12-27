@@ -50,6 +50,8 @@ cc -std=c11 -Wall -Wextra -Werror -O2 -pthread \
   "$repo_root/tests/native/native_dirfd_broker_namespace_race_test.c" \
   -o "$helper"
 
+sudo chown root:root "$test_root"
+sudo chmod 0755 "$test_root"
 sudo install -d -o "$service_user" -g "$service_user" -m 0700 "$archive_dir"
 sudo install -d -o "$app_user" -g "$app_user" -m 0700 "$attacker_dir"
 mkfifo "$ready_fifo" "$release_fifo"
