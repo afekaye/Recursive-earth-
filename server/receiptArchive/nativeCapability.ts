@@ -109,6 +109,28 @@ export function requireNativeMountIdentityV4(
   return identity;
 }
 
+/**
+ * Re-read the mount identity from the retained descriptor and compare it with
+ * a snapshot captured in the same live mount namespace. Never persist this
+ * value as a reboot-stable participant identity: recovery after restart must
+ * reopen and requalify every participant before constructing a new snapshot.
+ */
+export function assertNativeMountIdentityV4Unchanged(
+  directory: NativeReceiptDirectoryCapability,
+  expected: NativeMountIdentityV4,
+): NativeMountIdentityV4 {
+  if (!expected || expected.identityAbiVersion !== 4 ||
+      expected.mntIdUniqueValid !== true || typeof expected.mntIdUnique !== "bigint" ||
+      expected.mntIdUnique < 0n) {
+    throw new Error("Expected native participant mount identity is invalid.");
+  }
+  const actual = requireNativeMountIdentityV4(directory);
+  if (actual.mntIdUnique !== expected.mntIdUnique) {
+    throw new Error("native_participant_mount_identity_changed");
+  }
+  return actual;
+}
+
 export interface NativeReceiptDescriptorAddon {
   openTrusted(absoluteTrustedRoot: string): NativeReceiptDirectoryCapability;
   openTrustedAsync(absoluteTrustedRoot: string): Promise<NativeReceiptDirectoryCapability>;
