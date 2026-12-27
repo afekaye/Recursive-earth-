@@ -145,13 +145,20 @@ function validateParticipantJournalBody(value: unknown): ParticipantJournalBody 
     const op = object(raw);
     const expectedStage = `re-op-${item.transaction_id}-${index}-${String(op.result_sha256)}.bin`;
     if (typeof op.name !== 'string' || !COMPONENT.test(op.name) || op.name === '.' || op.name === '..' ||
-        typeof op.staged_name !== 'string' || op.staged_name !== expectedStage || names.has(op.name) || !(op.predecessor_sha256 === null || safeSha(op.predecessor_sha256)) ||
+        typeof op.staged_name !== 'string' || op.staged_name !== expectedStage || names.has(op.name) || op.name.startsWith('re-') || op.name.startsWith('.re-') || !(op.predecessor_sha256 === null || safeSha(op.predecessor_sha256)) ||
         !safeSha(op.result_sha256) || !Number.isSafeInteger(op.byte_length) ||
         (op.byte_length as number) < 0 || (op.byte_length as number) > 128 * 1024 * 1024) fail('participant_operation_invalid');
     names.add(op.name);
   }
   return item as unknown as ParticipantJournalBody;
 }
+export function deriveAppliedParticipantJournal(prepared: ParticipantJournal): ParticipantJournal {
+  const checked = validateParticipantJournal(prepared);
+  if (checked.phase !== 'prepared') fail('prepared_journal_phase_required');
+  const { journal_sha256: _preparedDigest, ...body } = checked;
+  return createParticipantJournal({ ...body, phase: 'applied' });
+}
+
 export function validateParticipantJournal(value: unknown): ParticipantJournal {
   const item = object(value);
   const { journal_sha256, ...body } = item;
@@ -176,7 +183,8 @@ function validateGlobalIntentBody(value: unknown): GlobalIntentBody {
     if (!safeUuid(participant.participant_id) || participant.participant_id <= previous ||
         ids.has(participant.participant_id) || !safeSha(participant.participant_record_sha256) ||
         !(participant.expected_journal_sha256 === null || safeSha(participant.expected_journal_sha256)) ||
-        !safeSha(participant.prepared_journal_sha256) || !safeSha(participant.next_journal_sha256)) fail('intent_participant_invalid');
+        !safeSha(participant.prepared_journal_sha256) || !safeSha(participant.next_journal_sha256) ||
+        participant.prepared_journal_sha256 === participant.next_journal_sha256) fail('intent_participant_invalid');
     previous = participant.participant_id;
     ids.add(participant.participant_id);
   }
