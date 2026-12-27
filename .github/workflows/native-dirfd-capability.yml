@@ -54,6 +54,10 @@ jobs:
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
         run: node tests/native/native_dirfd_capability_node_test.cjs
+      - name: Qualify privileged bind-mount identity and path-substitution boundary
+        run: |
+          sudo env NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node \
+            unshare --mount --propagation private -- node tests/native/native_dirfd_bind_mount_v4_test.cjs
       - name: Exercise native descriptor writer lock across OS processes
         env:
           NATIVE_DIRFD_ADDON: /tmp/native_dirfd_capability.node
