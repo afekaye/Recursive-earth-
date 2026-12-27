@@ -21,6 +21,7 @@ function memoryDirectory() {
     assertLocked() { if (!locked) throw new Error('not locked'); },
     unlock() { if (!locked) throw new Error('not locked'); locked = false; },
     list() { return [...files.keys()].sort(); },
+    assertEntryIdentity() {},
     sync() {},
     createExclusive(name: string) {
       if (files.has(name)) throw new Error('EEXIST');
@@ -40,8 +41,9 @@ function memoryDirectory() {
         throw error;
       }
       let closed = false;
+      let offset = 0;
       return {
-        read(maxBytes: number) { if (closed) throw new Error('closed'); return Buffer.from(bytes.subarray(0, maxBytes)); },
+        read(maxBytes: number) { if (closed) throw new Error('closed'); const chunk = Buffer.from(bytes.subarray(offset, offset + maxBytes)); offset += chunk.length; return chunk; },
         assertUnchanged() {},
         close() { closed = true; },
       };
