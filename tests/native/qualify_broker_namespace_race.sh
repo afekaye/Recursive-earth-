@@ -20,7 +20,7 @@ log="/tmp/native_dirfd_broker_race_${suffix}.log"
 cleanup() {
   if [[ -n "$broker_pid" ]]; then
     kill "$broker_pid" >/dev/null 2>&1 || true
-    if ! wait "$broker_pid"; then cat "$log" >&2; exit 1; fi >/dev/null 2>&1 || true
+    wait "$broker_pid" >/dev/null 2>&1 || true
   fi
   if [[ "$service_created" == "1" ]]; then sudo userdel "$service_user" >/dev/null 2>&1 || true; fi
   if [[ "$app_created" == "1" ]]; then sudo userdel "$app_user" >/dev/null 2>&1 || true; fi
@@ -84,10 +84,10 @@ sudo -u "$app_user" -- test -f "$attacker_dir/replacement.dat" || {
   echo "FAIL: protected predecessor changed while broker was paused." >&2; exit 1;
 }
 
-timeout 30 bash -c 'printf "release\\n" > "$1"' _ "$release_fifo"
-wait "$broker_pid"
+timeout 30 bash -c 'printf "release\n" > "$1"' _ "$release_fifo"
+if ! wait "$broker_pid"; then cat "$log" >&2; exit 1; fi
 broker_pid=""
-grep -q "PASS: distinct-UID writer was excluded" "$log"
+grep -q "PASS: distinct-UID writer was excluded" "$log" || { cat "$log" >&2; exit 1; }
 sudo -u "$service_user" -- test ! -e "$archive_dir/candidate.dat"
 [[ "$(sudo cat "$archive_dir/candidate.cas-tombstone")" == "broker-owned-original-inode" ]]
 [[ "$(sudo cat "$attacker_dir/replacement.dat")" == "foreign-replacement-must-not-enter" ]]
