@@ -9,7 +9,8 @@ const RECEIPT_PREFIX = '.re-cross-dir-receipt-';
 const STAGE_PREFIX = '.re-cross-dir-stage-';
 const TOMBSTONE_PREFIX = '.re-cross-dir-tomb-';
 const MAX_JOURNAL_BYTES = 128 * 1024;
-const MAX_FILE_BYTES = 128 * 1024 * 1024;
+// The current native file capability bounds one read call at 16 MiB.
+const MAX_FILE_BYTES = 16 * 1024 * 1024 - 1;
 const MAX_OPERATIONS = 64;
 const MAX_PARTICIPANTS = 16;
 const MAX_RECEIPTS = 4096;
