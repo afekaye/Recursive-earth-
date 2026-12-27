@@ -495,3 +495,147 @@ test('global coordinator lock remains poisoned after durable intent roll-forward
     f.cleanup();
   }
 });
+
+
+test('global intent publication directory-sync failure retains the published intent and every participant lock', () => {
+  const f = fixture();
+  const coordinatorRaw = addon.openTrusted(f.coordinatorRoot);
+  const coordinatorDirectory = new Proxy(coordinatorRaw, {
+    get(target, property) {
+      if (property === 'sync') {
+        return () => {
+          syncCalls += 1;
+          if (syncCalls === 2) throw new Error('injected_post_publication_directory_sync_failure');
+          return target.sync();
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  }) as typeof coordinatorRaw;
+  let syncCalls = 0;
+  const globalDirectory = addon.openTrusted(f.globalRoot);
+  const globalStore = new NativeParticipantJournalStore(globalDirectory, coordinatorDirectory);
+  const stores = new Map<string, NativeParticipantJournalStore>();
+  const policies = new Map<string, string>();
+  const participantDirectories = f.participants.map(item => addon.openTrusted(item.root));
+  try {
+    f.participants.forEach((item, index) => {
+      stores.set(item.participantId, new NativeParticipantJournalStore(participantDirectories[index], coordinatorDirectory));
+      policies.set(item.participantId, item.policy);
+    });
+    const coordinator = new NativeGlobalTransactionCoordinator(globalStore, stores, policies);
+    const { intent_sha256: _digest, ...body } = f.intent;
+    assert.throws(() => coordinator.execute(body), /injected_post_publication_directory_sync_failure/);
+    assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
+      `re-global-intent-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), true,
+      'the intent remains visible after the post-publication directory-sync failure');
+    assert.throws(() => globalStore.runWithCoordinatorLock(() => undefined),
+      /native_shared_writer_coordinator_poisoned/);
+    for (const item of f.participants) {
+      const probe = addon.openTrusted(item.root);
+      try {
+        assert.throws(() => probe.lockExclusive(),
+          'every participant flock remains held across uncertain intent publication');
+      } finally {
+        probe.close();
+      }
+    }
+  } finally {
+    for (const directory of participantDirectories) directory.close();
+    globalDirectory.close();
+    coordinatorRaw.close();
+    f.cleanup();
+  }
+});
+
+test('participant immutable publication completes correctly when native writes are short', () => {
+  const f = fixture();
+  const participantRaw = addon.openTrusted(f.participants[0].root);
+  const coordinatorDirectory = addon.openTrusted(f.coordinatorRoot);
+  const participantDirectory = new Proxy(participantRaw, {
+    get(target, property) {
+      if (property === 'createExclusive') {
+        return (name: string, mode?: number) => {
+          const file = target.createExclusive(name, mode);
+          return new Proxy(file, {
+            get(fileTarget, fileProperty) {
+              if (fileProperty === 'write') {
+                return (bytes: Buffer) => fileTarget.write(bytes.subarray(0, Math.min(7, bytes.byteLength)));
+              }
+              const value = Reflect.get(fileTarget, fileProperty, fileTarget);
+              return typeof value === 'function' ? value.bind(fileTarget) : value;
+            },
+          });
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  }) as typeof participantRaw;
+  try {
+    const store = new NativeParticipantJournalStore(participantDirectory, coordinatorDirectory);
+    const transactionId = randomUUID();
+    const payload = Buffer.from('short-write-publication-must-loop-until-complete');
+    const stagedName = store.stageOperationPayload(transactionId, 0, payload);
+    assert.deepEqual(fs.readFileSync(path.join(f.participants[0].root, stagedName)), payload);
+  } finally {
+    participantRaw.close();
+    coordinatorDirectory.close();
+    f.cleanup();
+  }
+});
+
+test('participant staging stays bound to the opened directory after pathname substitution', () => {
+  const f = fixture();
+  const participantRoot = f.participants[0].root;
+  const displacedRoot = path.join(f.root, 'participant-original-descriptor-root');
+  const participantDirectory = addon.openTrusted(participantRoot);
+  const coordinatorDirectory = addon.openTrusted(f.coordinatorRoot);
+  try {
+    fs.renameSync(participantRoot, displacedRoot);
+    fs.mkdirSync(participantRoot, { mode: 0o700 });
+    const store = new NativeParticipantJournalStore(participantDirectory, coordinatorDirectory);
+    const payload = Buffer.from('descriptor-bound-after-path-substitution');
+    const stagedName = store.stageOperationPayload(randomUUID(), 0, payload);
+    assert.deepEqual(fs.readFileSync(path.join(displacedRoot, stagedName)), payload);
+    assert.equal(fs.existsSync(path.join(participantRoot, stagedName)), false,
+      'publication must not follow the substituted pathname to the replacement directory');
+    assert.deepEqual(fs.readdirSync(participantRoot), []);
+  } finally {
+    participantDirectory.close();
+    coordinatorDirectory.close();
+    f.cleanup();
+  }
+});
+
+test('reversed participant-map order cannot deadlock competing global writers', async () => {
+  for (let iteration = 0; iteration < 8; iteration += 1) {
+    const f = fixture();
+    try {
+      const forward = {
+        mode: 'global',
+        coordinatorRoot: f.coordinatorRoot,
+        globalRoot: f.globalRoot,
+        participants: f.participants,
+        intent: f.intent,
+      };
+      const reversed = {
+        ...forward,
+        participants: [...f.participants].reverse(),
+      };
+      const [left, right] = await runChildrenTogether(forward, reversed);
+      assert.equal(left.signal, null, left.stderr);
+      assert.equal(right.signal, null, right.stderr);
+      assert.notEqual(left.code === 0, right.code === 0,
+        `exactly one reversed-order contender must commit (iteration ${iteration}); left=${left.stderr}; right=${right.stderr}`);
+      assert.equal(recover(f).length, 1, 'the winning global transaction must be recoverably receipted');
+      for (const item of f.participants) {
+        assert.equal(fs.readFileSync(path.join(item.root, item.targetName), 'utf8'),
+          Buffer.from(item.globalPayload, 'base64').toString('utf8'));
+      }
+    } finally {
+      f.cleanup();
+    }
+  }
+});
