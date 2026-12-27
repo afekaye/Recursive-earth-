@@ -345,7 +345,7 @@ test('execute does not publish a successor while an earlier global intent is unr
 
   assert.throws(() => coordinator.execute(secondIntent), /global_transaction_prepared_journal_missing/);
   const durableIntentNames = [...coordinatorDir.files.keys()]
-    .filter(name => /^re-global-intent-[0-9a-f-]{36}-[0-9a-f-]{36}\\.json$/.test(name));
+    .filter(name => /^re-global-intent-[0-9a-f-]{36}-[0-9a-f-]{36}\.json$/.test(name));
   assert.equal(durableIntentNames.length, 1,
     'the unresolved earlier intent remains durable and the successor intent is not published');
   assert.throws(() => globalStore.runWithCoordinatorLock(() => undefined),
