@@ -4823,6 +4823,7 @@ test('cross-process backup snapshot reader blocks a global audit-domain writer u
     await new Promise(resolve => setTimeout(resolve, 200));
     assert.equal(fs.existsSync(donePath), false,
       'the other process must not commit while a backup-domain consistent snapshot owns the global fence');
+    assert.ok(reader.stdin, 'reader child must expose its release pipe');
     reader.stdin.write(Buffer.from('x'));
     await waitForFile(donePath, writer);
     const [readerResult, writerResult] = await Promise.all([readerExit, writerExit]);
