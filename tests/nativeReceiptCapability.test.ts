@@ -8,6 +8,10 @@ import {
   isNativeReceiptFileCapability,
   isNativeReceiptMountIdentityV4Capability,
   requireNativeMountIdentityV4,
+  assertNativeDirectoryIdentityV5Unchanged,
+  isNativeReceiptDirectoryIdentityV5Capability,
+  requireNativeDirectoryIdentityV5,
+  type NativeDirectoryDescriptorIdentityV5,
   type NativeMountIdentityV4,
   type NativeReceiptDirectoryCapability,
   type NativeReceiptFileCapability
@@ -138,6 +142,66 @@ test("ABI v4 mount identity snapshots reject malformed or non-BigInt expected va
     }),
     /Expected native participant mount identity is invalid/
   );
+});
+
+
+test("ABI v5 directory identity capability detects durable descriptor-bound root identity", () => {
+  const identity: NativeDirectoryDescriptorIdentityV5 = {
+    identityAbiVersion: 5,
+    dev64: 9007199254740997n,
+    ino64: 9007199254740999n,
+    mode: 0o40700,
+    uid: 1000,
+    gid: 1000,
+    identityValid: true
+  };
+  const identityAware: NativeReceiptDirectoryCapability = {
+    ...directory,
+    getDirectoryIdentity: () => identity
+  };
+  assert.equal(isNativeReceiptDirectoryIdentityV5Capability(identityAware), true);
+  assert.deepEqual(requireNativeDirectoryIdentityV5(identityAware), identity);
+  assert.equal(isNativeReceiptDirectoryIdentityV5Capability(directory), false);
+  assert.throws(() => requireNativeDirectoryIdentityV5(directory), /lacks a valid descriptor-bound directory identity/);
+});
+
+test("ABI v5 participant root revalidation compares full BigInt device and inode identity", () => {
+  let current: NativeDirectoryDescriptorIdentityV5 = {
+    identityAbiVersion: 5,
+    dev64: 9007199254740997n,
+    ino64: 9007199254740999n,
+    mode: 0o40700,
+    uid: 1000,
+    gid: 1000,
+    identityValid: true
+  };
+  const identityAware: NativeReceiptDirectoryCapability = {
+    ...directory,
+    getDirectoryIdentity: () => current
+  };
+  const captured = requireNativeDirectoryIdentityV5(identityAware);
+  assert.deepEqual(assertNativeDirectoryIdentityV5Unchanged(identityAware, captured), captured);
+  current = { ...current, ino64: current.ino64 + 1n };
+  assert.throws(
+    () => assertNativeDirectoryIdentityV5Unchanged(identityAware, captured),
+    /native_participant_directory_identity_changed/
+  );
+});
+
+test("ABI v5 directory identity rejects malformed and non-directory identities", () => {
+  const identityAware: NativeReceiptDirectoryCapability = {
+    ...directory,
+    getDirectoryIdentity: () => ({
+      identityAbiVersion: 5,
+      dev64: 1n,
+      ino64: 2n,
+      mode: 0o100600,
+      uid: 1000,
+      gid: 1000,
+      identityValid: true
+    })
+  };
+  assert.throws(() => requireNativeDirectoryIdentityV5(identityAware), /descriptor-bound directory identity ABI v5/);
 });
 
 import { removePinnedDirectoryTree } from "../server/receiptArchive/nativeDirectoryCleanup.ts";
