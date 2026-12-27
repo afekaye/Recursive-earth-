@@ -183,7 +183,7 @@ test('Owner effect receipt retry preserves the first durable completion record',
       ...receipt,
       resultDigest: 'f'.repeat(64),
       completedAtMs: now,
-    }), /owner_proof_delivery_acknowledgement_conflict/);
+    }), /owner_proof_effect_receipt_conflict/);
     assert.equal(ledger.status(auth.authorizationId).state, 'completed');
   } finally {
     try { directory.close(); } catch {}
@@ -228,7 +228,7 @@ test('local protected effect and Owner receipt commit under one journal with com
       targetName: 'protected-state.json',
       expectedCurrentSha256: expected,
       bytes: Buffer.from('different-result'),
-    }), /owner_proof_delivery_acknowledgement_conflict/);
+    }), /owner_proof_effect_receipt_conflict/);
   } finally {
     try { directory.close(); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
