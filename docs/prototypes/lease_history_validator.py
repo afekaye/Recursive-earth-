@@ -6,6 +6,8 @@ import json
 import math
 from typing import Protocol, Any
 
+from bounded_validation import bounded_json_dumps, bounded_json_loads
+
 
 class LeaseHistoryError(ValueError):
     pass
@@ -27,6 +29,10 @@ def _is_finite_number(value):
 
 class LeaseHistoryLedger:
     VERSION = 1
+    MAX_HISTORY_BYTES = 8 * 1024 * 1024
+    MAX_RECORDS = 20_000
+    MAX_RECORD_BYTES = 256 * 1024
+    MAX_CERTIFICATE_BYTES = 64 * 1024
 
     def __init__(self, members, quorum, verifier: LeaseCertificateVerifier | None = None):
         if (not isinstance(members, (list, tuple)) or not members
@@ -43,7 +49,7 @@ class LeaseHistoryLedger:
 
     @staticmethod
     def canonical(value: Any) -> str:
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+        return bounded_json_dumps(value, max_bytes=cls.MAX_HISTORY_BYTES)
 
     @classmethod
     def digest(cls, value: Any) -> str:
@@ -51,6 +57,8 @@ class LeaseHistoryLedger:
 
     def grant(self, task_id, holder, epoch, issued_at, expires_at,
               certificate_id, acknowledgements, certificate):
+        if len(self.records) >= self.MAX_RECORDS:
+            raise LeaseHistoryError("Lease history record-count limit exceeded")
         if not isinstance(task_id, str) or not task_id or len(task_id) > 128:
             raise LeaseHistoryError("Invalid task ID")
         if not isinstance(holder, str) or holder not in self.members:
@@ -75,12 +83,20 @@ class LeaseHistoryLedger:
                   "epoch": epoch, "issued_at": issued_at, "expires_at": expires_at,
                   "certificate_id": certificate_id, "acknowledgements": list(acknowledgements)}
         intent_hash = self.digest(intent)
+        try:
+            bounded_json_dumps(certificate, max_bytes=self.MAX_CERTIFICATE_BYTES)
+        except ValueError as exc:
+            raise LeaseHistoryError("Lease certificate size or JSON validity limit exceeded") from exc
         if not self.verifier.verify(certificate, intent_hash):
             raise LeaseHistoryError("Lease quorum certificate failed verification")
         record = {**intent, "sequence": len(self.records) + 1,
                   "intent_hash": intent_hash, "certificate": copy.deepcopy(certificate),
                   "previous_hash": self.records[-1]["record_hash"] if self.records else "0" * 64}
         record["record_hash"] = self.digest(record)
+        try:
+            bounded_json_dumps(record, max_bytes=self.MAX_RECORD_BYTES)
+        except ValueError as exc:
+            raise LeaseHistoryError("Lease record size limit exceeded") from exc
         stored = copy.deepcopy(record)
         self.records.append(stored)
         self.current[task_id] = stored
@@ -108,15 +124,20 @@ class LeaseHistoryLedger:
         return lease
 
     def export_json(self):
-        return self.canonical({"version": self.VERSION, "members": self.members,
-                               "quorum": self.quorum, "records": self.records})
+        try:
+            return bounded_json_dumps({"version": self.VERSION, "members": self.members,
+                                       "quorum": self.quorum, "records": self.records},
+                                      max_bytes=self.MAX_HISTORY_BYTES)
+        except ValueError as exc:
+            raise LeaseHistoryError("Lease history export size limit exceeded") from exc
 
     @classmethod
     def restore_json(cls, raw, verifier: LeaseCertificateVerifier):
         try:
-            data = json.loads(raw)
-        except (TypeError, json.JSONDecodeError, RecursionError) as exc:
-            raise LeaseHistoryError("Malformed lease history JSON") from exc
+            data = bounded_json_loads(raw, max_bytes=cls.MAX_HISTORY_BYTES,
+                                      max_depth=32, max_items=200_000)
+        except ValueError as exc:
+            raise LeaseHistoryError("Malformed or unsafe lease history JSON: " + str(exc)) from exc
         if not isinstance(data, dict) or set(data) != {"version", "members", "quorum", "records"}:
             raise LeaseHistoryError("Lease history schema mismatch")
         if (isinstance(data["version"], bool) or data["version"] != cls.VERSION
@@ -127,12 +148,21 @@ class LeaseHistoryLedger:
         expected_fields = {"version", "task_id", "holder", "epoch", "issued_at", "expires_at",
                            "certificate_id", "acknowledgements", "sequence", "intent_hash",
                            "certificate", "previous_hash", "record_hash"}
+        if len(data["records"]) > cls.MAX_RECORDS:
+            raise LeaseHistoryError("Lease history record-count limit exceeded")
         for index, record in enumerate(data["records"], 1):
             if not isinstance(record, dict) or set(record) != expected_fields:
                 raise LeaseHistoryError("Lease record schema mismatch")
+            try:
+                bounded_json_dumps(record, max_bytes=cls.MAX_RECORD_BYTES)
+                bounded_json_dumps(record["certificate"], max_bytes=cls.MAX_CERTIFICATE_BYTES)
+            except ValueError as exc:
+                raise LeaseHistoryError("Lease record or certificate size limit exceeded") from exc
             unsigned = {k: v for k, v in record.items() if k != "record_hash"}
-            if (isinstance(record["version"], bool) or record["version"] != cls.VERSION
-                    or record["sequence"] != index or isinstance(record["sequence"], bool)
+            if (isinstance(record["version"], bool) or not isinstance(record["version"], int)
+                    or record["version"] != cls.VERSION
+                    or isinstance(record["sequence"], bool) or not isinstance(record["sequence"], int)
+                    or record["sequence"] != index
                     or record["previous_hash"] != previous_hash
                     or record["record_hash"] != cls.digest(unsigned)):
                 raise LeaseHistoryError("Lease history sequence or hash-chain mismatch")
