@@ -113,25 +113,41 @@ export class NativeParticipantJournalStore {
     }
   }
 
+  private participantLockDepth = 0;
   private withParticipantLock<T>(run: () => T): T {
+    if (this.participantLockDepth > 0) {
+      this.participantLockDepth += 1;
+      try { return run(); } finally { this.participantLockDepth -= 1; }
+    }
     this.participantDirectory.lockExclusive();
     try {
       this.participantDirectory.assertLocked();
+      this.participantLockDepth = 1;
       return run();
     } finally {
+      this.participantLockDepth = 0;
       this.participantDirectory.unlock();
     }
   }
+  runWithParticipantLock<T>(run: () => T): T { return this.withParticipantLock(run); }
 
+  private coordinatorLockDepth = 0;
   private withCoordinatorLock<T>(run: () => T): T {
+    if (this.coordinatorLockDepth > 0) {
+      this.coordinatorLockDepth += 1;
+      try { return run(); } finally { this.coordinatorLockDepth -= 1; }
+    }
     this.coordinatorDirectory.lockExclusive();
     try {
       this.coordinatorDirectory.assertLocked();
+      this.coordinatorLockDepth = 1;
       return run();
     } finally {
+      this.coordinatorLockDepth = 0;
       this.coordinatorDirectory.unlock();
     }
   }
+  runWithCoordinatorLock<T>(run: () => T): T { return this.withCoordinatorLock(run); }
 
   registerParticipant(record: ParticipantRecord, actualPolicySha256: string): ParticipantRecord {
     return this.withParticipantLock(() => {
@@ -206,8 +222,34 @@ export class NativeParticipantJournalStore {
     return previous;
   }
 
+  readJournalByDigest(participantId: string, journalSha256: string): ParticipantJournal | null {
+    return this.withParticipantLock(() => {
+      if (!/^[a-f0-9]{64}$/.test(journalSha256)) throw new Error('native_participant_journal_digest_invalid');
+      const names = this.participantDirectory.list().filter(name =>
+        name.endsWith(`-${journalSha256}.json`) &&
+        /^re-journal-[0-9]{12}-[a-f0-9]{64}\.json$/.test(name));
+      if (names.length === 0) return null;
+      if (names.length !== 1) throw new Error('native_participant_journal_digest_ambiguous');
+      const bytes = readOptional(this.participantDirectory, names[0]);
+      if (!bytes) throw new Error('native_participant_journal_disappeared');
+      const journal = decode(bytes, validateParticipantJournal);
+      if (journal.participant_id !== participantId || journal.journal_sha256 !== journalSha256) {
+        throw new Error('native_participant_journal_identity_mismatch');
+      }
+      return journal;
+    });
+  }
+
   readLatestJournal(participantId: string): ParticipantJournal | null {
     return this.withParticipantLock(() => this.readLatestJournalUnlocked(participantId));
+  }
+
+  readParticipantReceipt(epochId: string, transactionId: string): ParticipantReceipt | null {
+    return this.withParticipantLock(() => {
+      const name = `re-receipt-${epochId}-${transactionId}.json`;
+      const bytes = readOptional(this.participantDirectory, name);
+      return bytes ? decode(bytes, validateParticipantReceipt) : null;
+    });
   }
 
   writeParticipantReceipt(receipt: ParticipantReceipt): ParticipantReceipt {
