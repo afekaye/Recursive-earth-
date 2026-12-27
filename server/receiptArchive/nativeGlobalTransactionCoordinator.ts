@@ -37,11 +37,14 @@ export class NativeGlobalTransactionCoordinator {
   }
 
   execute(body: GlobalIntentBody): GlobalReceipt {
-    const intent = this.globalStore.runWithCoordinatorLock(() => {
+    return this.globalStore.runWithCoordinatorLock(() => {
+      // Never publish a successor intent while an earlier transaction is
+      // unresolved. Recover/validate the durable intent set under the same
+      // coordinator lock before admitting another global transaction.
+      this.recoverAll();
       const sealed = this.globalStore.writeGlobalIntent(body);
-      return validateGlobalIntent(sealed);
+      return this.rollForward(validateGlobalIntent(sealed));
     });
-    return this.rollForward(intent);
   }
 
   recoverAll(): GlobalReceipt[] {
