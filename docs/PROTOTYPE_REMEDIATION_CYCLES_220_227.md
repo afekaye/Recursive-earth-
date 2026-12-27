@@ -42,3 +42,10 @@ The consolidated branch now also ports the separate Cycle 220 strict-replay hard
 - bounded Owner/reason/operation fields and recursive validation of approval/quorum claims.
 
 This closes the control journal's parser/schema gap identified in the 27-Dec reconciliation. It does not close the distinct durable replication gap: \`PENDING_REPLICATION\` still requires a real durable outbox, remote acknowledgement/retry, and cross-process reconciliation. The emergency-stop evidence ledger remains a synthetic verifier model, not a peer transport or production trust anchor.
+
+
+### Cycle 227 approval binding against the actual Cycle 226 candidate
+
+The consolidated branch also ports \`cycle226_candidate_approval.py\` and its adversarial tests from the separate Owner-binding follow-up. It binds the actual Cycle 226 root and migration metadata schema, including the source semantic digest, lease-history digest, migration manifest digest and full candidate digest. It requires an injected candidate-validation callback before signature verification and nonce consumption.
+
+The production caller must adapt the Cycle 226 validator with its lease-certificate verifier (for example, a closure that calls \`validate_v2_candidate(candidate, lease_verifier)\`). The synthetic HMAC and in-memory nonce registry remain test-only. This is verification-only and performs no migration or cutover.

@@ -193,7 +193,7 @@ class OwnerControlJournalTests(unittest.TestCase):
             self.journal.append("PAUSE", "owner:owner-1", "reason", "bad-flags", {}, {}, 10, health_ok=1)
 
     def test_append_rejects_non_finite_receipt_claims(self):
-        with self.assertRaisesRegex(ControlError, "Non-finite"):
+        with self.assertRaisesRegex(ControlError, "non-finite"):
             self.journal.append("PAUSE", "owner:owner-1", "reason", "bad-receipt",
                                 {"x": float("nan")}, {}, 10)
 
