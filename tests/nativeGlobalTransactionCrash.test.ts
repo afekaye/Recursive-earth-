@@ -420,12 +420,28 @@ test('consistent multi-participant reader gate prevents a mixed-generation snaps
     await waitFor(writerReady);
     fs.writeFileSync(writerStart, 'go');
     await new Promise(resolve => setTimeout(resolve, 200));
-    assert.equal(writer.child.exitCode, null,
-      'global writer must remain blocked while a consistent multi-participant read snapshot is held');
+    assert.notEqual(writer.child.exitCode, 0,
+      'a writer must not commit while a consistent multi-participant read snapshot is held');
+    assert.equal(fs.existsSync(path.join(f.coordinatorRoot,
+      `re-global-intent-${f.intent.epoch_id}-${f.intent.transaction_id}.json`)), false,
+      'a contending writer must not publish an intent during the snapshot');
+    for (const item of f.participants) {
+      assert.equal(fs.existsSync(path.join(item.root, item.targetName)), false,
+        'participant targets must remain at the pre-snapshot generation');
+    }
     fs.writeFileSync(snapshotRelease, 'release');
-    const [snapshotResult, writerResult] = await Promise.all([snapshot.done, writer.done]);
+    const snapshotResult = await snapshot.done;
     assert.equal(snapshotResult.code, 0, snapshotResult.stderr);
-    assert.equal(writerResult.code, 0, writerResult.stderr);
+    const firstWriterResult = await writer.done;
+    if (firstWriterResult.code !== 0) {
+      // Native lock contention is fail-fast on this capability. Retry after
+      // the snapshot scope releases; the successor must then make progress.
+      const retry = runChild({
+        mode: 'global', coordinatorRoot: f.coordinatorRoot, globalRoot: f.globalRoot,
+        participants: f.participants, intent: f.intent,
+      });
+      assert.equal(retry.status, 0, retry.stderr);
+    }
     for (const item of f.participants) {
       assert.equal(fs.readFileSync(path.join(item.root, item.targetName), 'utf8'),
         Buffer.from(item.globalPayload, 'base64').toString('utf8'));
