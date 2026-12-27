@@ -58,9 +58,14 @@ test('Owner key provision, rotation and revocation are Owner-authorized, append-
     assert.equal(registry.activeKeyId(), null);
     assert.equal(registry.state(second.keyId), 'revoked');
 
+    const third = makeSigner('owner-key-admin-v3');
+    const reprovisioned = await admin.provision(context, third.keyId, third, { expiresAtMs: now + 30_000 });
+    assert.equal(reprovisioned.state, 'active');
+    assert.equal(registry.activeKeyId(), third.keyId);
+
     const names = fs.readdirSync(root);
-    assert.equal(names.filter(name => name.startsWith('.owner-proof-key-admin-') && name.endsWith('.receipt')).length, 3);
-    assert.equal(names.filter(name => name.startsWith('.owner-proof-key-admin-nonce-') && name.endsWith('.used')).length, 3);
+    assert.equal(names.filter(name => name.startsWith('.owner-proof-key-admin-') && name.endsWith('.receipt')).length, 4);
+    assert.equal(names.filter(name => name.startsWith('.owner-proof-key-admin-nonce-') && name.endsWith('.used')).length, 4);
     for (const name of names) {
       const bytes = fs.readFileSync(path.join(root, name));
       assert.equal(bytes.includes(Buffer.from('BEGIN PRIVATE KEY')), false, 'private key material must never enter the store');
