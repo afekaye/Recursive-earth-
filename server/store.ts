@@ -1986,6 +1986,7 @@ export class RecursiveEarthStore {
       payloadSha256: string;
       expiresAtMs: number;
       preview: StagedImportPreview;
+      preserveForRecovery?: boolean;
     }
   >();
 
@@ -10360,10 +10361,13 @@ export class RecursiveEarthStore {
       }
     }
     while (this.stagedEncryptedImports.size > 5) {
-      const oldestKey = this.stagedEncryptedImports.keys().next().value;
-      if (!oldestKey) break;
-      const oldest = this.stagedEncryptedImports.get(oldestKey);
-      if (!oldest) { this.stagedEncryptedImports.delete(oldestKey); continue; }
+      // Recovery-held imports are evidence for an interrupted/failed restore.
+      // Never evict them to enforce the ordinary preview-session count limit.
+      const oldestRetirable = Array.from(this.stagedEncryptedImports.entries()).find(
+        ([, entry]) => !entry.preserveForRecovery,
+      );
+      if (!oldestRetirable) break;
+      const [oldestKey, oldest] = oldestRetirable;
       try {
         this.removeStagedImportDirectory(oldest.stagedDir);
         this.stagedEncryptedImports.delete(oldestKey);
@@ -10607,6 +10611,7 @@ export class RecursiveEarthStore {
     let persistenceFailure = false;
     let attemptedRestoreSha256: string | null = null;
     let restoreAuditHistory: AuditLogEntry[] = [];
+    let restoreSucceeded = false;
 
     try {
       const approvalAudit = this.recordAuditDurably({
@@ -10762,6 +10767,7 @@ export class RecursiveEarthStore {
       }
       this.lastEncryptedRestoreAt = restoredAt;
       void syncAuditLogToSupabase(completedAuditEntry);
+      restoreSucceeded = true;
 
       return {
         ok: true,
@@ -10904,12 +10910,20 @@ export class RecursiveEarthStore {
       }
       return { ok: false, persistenceFailed: persistenceFailure, error: msg };
     } finally {
-      try {
-        this.removeStagedImportDirectory(staged.stagedDir);
-        this.stagedEncryptedImports.delete(stageId);
-      } catch (cleanupError) {
-        // Keep the record for a later descriptor-based reconciliation; do not mask the restore result.
-        this.lastPersistError = `Staged import cleanup is uncertain: ${cleanupError instanceof Error ? cleanupError.message : 'unknown error'}`;
+      if (!restoreSucceeded) {
+        // A failed or uncertain restore must retain both the staged bytes and
+        // the in-memory pointer needed for later Owner reconciliation.
+        staged.preserveForRecovery = true;
+      } else {
+        try {
+          this.removeStagedImportDirectory(staged.stagedDir);
+          this.stagedEncryptedImports.delete(stageId);
+        } catch (cleanupError) {
+          // Commit succeeded but cleanup did not: retain a recovery hold so
+          // expiry/count pruning cannot discard the remaining evidence.
+          staged.preserveForRecovery = true;
+          this.lastPersistError = `Staged import cleanup is uncertain: ${cleanupError instanceof Error ? cleanupError.message : 'unknown error'}`;
+        }
       }
     }
   }
