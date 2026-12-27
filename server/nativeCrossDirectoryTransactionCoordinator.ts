@@ -168,7 +168,8 @@ function exactFileIdentity(entry: NativeReceiptEntryMetadata): ExactFileIdentity
 function validExactFileIdentity(value: unknown): value is ExactFileIdentity {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const item = value as Partial<ExactFileIdentity>;
-  if (Object.keys(value as Record<string, unknown>).sort().join('|') !==\n      'ctime_nsec|ctime_sec64|dev64|identity_version|ino64|mode|mtime_nsec|mtime_sec64|size64|type') return false;
+  if (Object.keys(value as Record<string, unknown>).sort().join('|') !==
+      'ctime_nsec|ctime_sec64|dev64|identity_version|ino64|mode|mtime_nsec|mtime_sec64|size64|type') return false;
   const unsigned = (v: unknown) => typeof v === 'string' && /^(0|[1-9][0-9]*)$/.test(v);
   const signed = (v: unknown) => typeof v === 'string' && /^(0|-?[1-9][0-9]*)$/.test(v);
   return item.identity_version === 3 && item.type === 'file' &&
