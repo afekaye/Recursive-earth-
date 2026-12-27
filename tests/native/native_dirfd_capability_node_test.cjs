@@ -144,6 +144,16 @@ try {
   assert.equal(nestedMetadata.size64, BigInt(nestedMetadata.size));
   assert.equal(nestedMetadata.type, 'directory');
 
+  const mountIdentity = dir.getMountIdentity();
+  assert.equal(mountIdentity.identityAbiVersion, 4, 'participant mount identity ABI v4 is emitted');
+  assert.equal(mountIdentity.mntIdUniqueValid, true, 'unique mount ID validity is explicit');
+  assert.equal(typeof mountIdentity.mntIdUnique, 'bigint', '64-bit unique mount ID crosses Node-API as BigInt');
+  assert.deepEqual(dir.getMountIdentity(), mountIdentity, 'repeated descriptor queries preserve the unique mount identity');
+  const nestedMountDirectory = dir.openChild('nested');
+  assert.equal(nestedMountDirectory.getMountIdentity().mntIdUnique, mountIdentity.mntIdUnique,
+    'ordinary child directories on the same mount share the same unique mount ID');
+  nestedMountDirectory.close();
+
   // Archive-only component API accepts valid Unicode while the original receipt
   // capability retains its unchanged ASCII allowlist.
   fs.mkdirSync(path.join(archive, 'café'), { mode: 0o700 });
