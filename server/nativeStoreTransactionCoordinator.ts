@@ -378,6 +378,8 @@ export class NativeStoreTransactionCoordinator {
     private readonly onPhase?: (phase: NativeStoreTransactionPhase, index?: number) => void,
     /** Shared store-root directory used as the global-first fence for non-primary persistence domains. */
     private readonly globalWriterDirectory?: NativeReceiptDirectoryCapability,
+    /** True only when the caller already owns this directory's participant lock for the full operation. */
+    private readonly localLockAlreadyHeld = false,
   ) {}
 
   /** True only while this coordinator deliberately retains its native lock after an uncertain durable outcome. */
@@ -747,6 +749,14 @@ export class NativeStoreTransactionCoordinator {
   private acquire(): void {
     if (this.lockHeld) throw new NativeStoreTransactionError('Store transaction lock is already held by this coordinator', 'LOCKED');
     this.directory.assertPrivate();
+    if (this.localLockAlreadyHeld) {
+      // The enclosing participant scope owns the flock. Verify it, but never
+      // reacquire or release it here: doing so would self-deadlock on Linux flock
+      // and could prematurely release the global transaction's lock set.
+      this.directory.assertLocked();
+      this.lockHeld = true;
+      return;
+    }
     lockExclusiveWithRetry(this.directory);
     this.lockHeld = true;
     this.directory.assertLocked();
@@ -755,7 +765,7 @@ export class NativeStoreTransactionCoordinator {
   private release(): void {
     if (!this.lockHeld) return;
     this.directory.assertLocked();
-    this.directory.unlock();
+    if (!this.localLockAlreadyHeld) this.directory.unlock();
     this.lockHeld = false;
   }
 
