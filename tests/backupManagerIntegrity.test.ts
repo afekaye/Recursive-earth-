@@ -3757,7 +3757,7 @@ test('AT-133: uncertain rollback preserves staged import and blocks ordinary sta
     (fs as unknown as { renameSync: typeof fs.renameSync }).renameSync = ((oldPath, newPath) => {
       if (String(newPath) === dataFile) {
         primaryRenameCount += 1;
-        if (primaryRenameCount === 3 || primaryRenameCount === 4) {
+        if (primaryRenameCount >= 3 && primaryRenameCount <= 5) {
           injectedFailures += 1;
           const error = new Error('Injected encrypted restore and rollback failure') as NodeJS.ErrnoException;
           error.code = 'EIO';
@@ -3770,7 +3770,7 @@ test('AT-133: uncertain rollback preserves staged import and blocks ordinary sta
       stageId, confirmPhrase: 'CONFIRM RESTORE LIVE STATE', expectedBackupId: 'at-133-backup', owner,
     });
     assert.equal(result.ok, false);
-    assert.equal(injectedFailures, 2, 'both restore publication and rollback must fail to model uncertainty');
+    assert.equal(injectedFailures, 3, 'restore publication, its internal rollback, and the outer exact rollback must fail to model uncertainty');
     assert.equal(internals.persistenceBlockedOnCorruption, true, 'uncertain rollback must fail closed');
     assert.equal(fs.existsSync(stagedFilePath), true, 'uncertain rollback must preserve staged payload');
     assert.equal(internals.stagedEncryptedImports.get(stageId)?.preserveForRecovery, true);
