@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
+import { createHash, createPrivateKey, createPublicKey, sign, verify } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -82,7 +82,7 @@ class MemoryStorage implements EmergencyStopOutboxStorage {
   }
 }
 function awaitlessHash(bytes: Buffer): string {
-  return require("node:crypto").createHash("sha256").update(bytes).digest("hex") as string;
+  return createHash("sha256").update(bytes).digest("hex");
 }
 
 test("emergency-stop outbox durably enqueues canonical events and exact idempotent replays", async () => {
