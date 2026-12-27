@@ -30,3 +30,5 @@ jobs:
       - name: Run strict control journal tests
         working-directory: docs/prototypes
         run: python -m unittest -v test_innovation_engine_control_events.py
+
+# Exact-head strict replay qualification trigger.
