@@ -1,0 +1,32 @@
+name: Cross-directory transaction reference model
+
+on:
+  pull_request:
+    paths:
+      - "docs/prototypes/cross_directory_transaction_model.py"
+      - "docs/prototypes/test_cross_directory_transaction_model.py"
+      - ".github/workflows/cross-directory-transaction-model.yml"
+  push:
+    branches:
+      - "agent1/cross-directory-root-cas-reference-model-20261227"
+    paths:
+      - "docs/prototypes/cross_directory_transaction_model.py"
+      - "docs/prototypes/test_cross_directory_transaction_model.py"
+      - ".github/workflows/cross-directory-transaction-model.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  reference-model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile reference model
+        run: python -m py_compile docs/prototypes/cross_directory_transaction_model.py docs/prototypes/test_cross_directory_transaction_model.py
+      - name: Run reference-model tests
+        working-directory: docs/prototypes
+        run: python -m unittest -v test_cross_directory_transaction_model.py
