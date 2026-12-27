@@ -64,7 +64,7 @@ def validate_v2_candidate(candidate, verifier: LeaseCertificateVerifier):
         bounded_json_dumps(candidate, max_bytes=16 * 1024 * 1024)
     except ValueError as exc:
         raise MigrationError("V2 candidate size or JSON validity limit exceeded") from exc
-    v1_reconstruction = {k: candidate[k] for
+    v1_reconstruction = {k: candidate[k] for k in
                          ("members", "quorum", "events", "leases", "checkpoints", "paused")}
     v1_reconstruction = {"version": 1, **v1_reconstruction}
     if _sha256(_canonical(v1_reconstruction).encode()) != migration["source_semantic_hash"]:
