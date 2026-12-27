@@ -81,6 +81,18 @@ def candidate_bindings(candidate: dict) -> dict:
         bounded_json_dumps(candidate, max_bytes=8 * 1024 * 1024)
     except ValueError as exc:
         raise ApprovalError("Migration candidate size or JSON validity limit exceeded") from exc
+    root_fields = {"version", "members", "quorum", "events", "leases", "checkpoints",
+                   "paused", "lease_history", "migration"}
+    if (set(candidate) != root_fields or isinstance(candidate.get("version"), bool)
+            or not isinstance(candidate.get("version"), int) or candidate.get("version") != 2
+            or not isinstance(candidate.get("members"), list)
+            or isinstance(candidate.get("quorum"), bool) or not isinstance(candidate.get("quorum"), int)
+            or not isinstance(candidate.get("events"), list)
+            or not isinstance(candidate.get("leases"), dict)
+            or not isinstance(candidate.get("checkpoints"), list)
+            or not isinstance(candidate.get("lease_history"), list)
+            or not isinstance(candidate.get("paused"), bool)):
+        raise ApprovalError("Migration candidate root schema mismatch")
     migration = candidate["migration"]
     required = ("source_sha256", "lease_history_hash", "migration_id",
                 "source_schema_version", "target_schema_version")
