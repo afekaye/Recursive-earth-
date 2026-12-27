@@ -188,6 +188,8 @@ jobs:
             chmod 0644 /tmp/native_dirfd_capability.node /tmp/native_archive_acceptor.node
             chmod 0755 /tmp/native_state_lock_systemd_test
           '
+      - name: Qualify unique mount identity across a self bind-mount attachment
+        run: docker exec re-systemd-qualification unshare --mount --propagation private --fork bash -lc 'cd /workspace && NATIVE_DIRFD_ADDON=/tmp/native_dirfd_capability.node node tests/native/native_mount_identity_bind_test.cjs'
       - name: Qualify DynamicUser, systemd socket activation, peer credentials and restart
         run: |
           docker exec re-systemd-qualification sudo -u ci -- bash -lc 'cd /workspace && bash tests/native/qualify_archive_service_systemd.sh'
