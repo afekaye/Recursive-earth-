@@ -560,7 +560,17 @@ export class NativeCrossDirectoryTransactionCoordinator {
         }
         pinned.assertUnchanged();
         target.assertEntryIdentity(operation.target_name, pinned);
-        const moved = target.movePinnedToTombstone(operation.target_name, operation.tombstone_name, pinned);
+        // The native pinned-tombstone primitive requires the target participant
+        // directory inode itself to be exclusively locked, in addition to the
+        // coordinator root gate. Keep the lock only around this namespace mutation.
+        target.lockExclusive();
+        let moved: ReturnType<typeof target.movePinnedToTombstone>;
+        try {
+          target.assertLocked();
+          moved = target.movePinnedToTombstone(operation.target_name, operation.tombstone_name, pinned);
+        } finally {
+          target.unlock();
+        }
         if (moved !== 'moved') {
           throw new NativeCrossDirectoryTransactionError(`Expected-predecessor CAS failed: ${moved}`, 'CONFLICT');
         }
