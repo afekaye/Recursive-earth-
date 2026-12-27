@@ -900,3 +900,45 @@ test('Owner-proof key revocation invalidates a previously captured effect precon
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('v3 Owner-proof reservation, issuance and consumption survive a fresh descriptor reopen', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-v3-ledger-reopen-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  let reopened: ReturnType<typeof openNativeReceiptStoreDirectory> | undefined;
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const registry = new NativeOwnerProofKeyRegistry(directory, coordinator);
+    registry.registerActive(signer.keyId);
+    const auth = authorization({
+      authorizationId: 'authz-v3-reopen',
+      nonce: 'nonce-v3-reopen',
+      issuedAtMs: Date.now(),
+      expiresAtMs: Date.now() + 30_000,
+    });
+    const canonical = canonicalizeOwnerProofTargetSet([
+      { name: 'reopen-target.json', expectedCurrentSha256: null, bytes: Buffer.from('reopen-result') },
+    ]);
+    const capability = await issueOwnerProofTargetSetCapabilityV3(signer, auth, 3, canonical, registry);
+    const ledger = new NativeOwnerProofTargetSetV3Ledger(
+      directory, coordinator, signer, registry, () => auth.issuedAtMs + 1,
+    );
+    assert.equal(await ledger.reserveAndIssue(capability), 'recorded');
+    assert.equal(await ledger.consume(capability, auth), 'consumed');
+    directory.close();
+
+    reopened = openNativeReceiptStoreDirectory(addon, root);
+    const restartedCoordinator = new NativeStoreTransactionCoordinator(reopened);
+    const restartedRegistry = new NativeOwnerProofKeyRegistry(reopened, restartedCoordinator);
+    const restartedLedger = new NativeOwnerProofTargetSetV3Ledger(
+      reopened, restartedCoordinator, signer, restartedRegistry, () => auth.issuedAtMs + 2,
+    );
+    assert.doesNotThrow(() => restartedLedger.assertConsumed(capability.payloadSha256, auth.authorizationId));
+    assert.equal(await restartedLedger.consume(capability, auth), 'already_consumed');
+  } finally {
+    try { directory.close(); } catch {}
+    try { reopened?.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
