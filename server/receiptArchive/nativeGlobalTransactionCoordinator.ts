@@ -1,11 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
   assertGlobalReceiptCompletesIntent,
-  assertParticipantJournalExtends,
   createParticipantReceipt,
   validateGlobalIntent,
   validateGlobalReceipt,
-  validateParticipantRecord,
   type GlobalIntent,
   type GlobalIntentBody,
   type GlobalReceipt,
@@ -23,7 +21,8 @@ function resultSetSha256(journal: { operations: readonly unknown[] }): string {
 /**
  * Roll-forward-only coordinator. Global intent is durably published before
  * the first participant journal is changed. Every participant is locked in
- * UUID order while recovery/commit runs; locks are released in reverse order.
+ * stable participant UUID order. Each participant's native transaction journal
+ * supplies its own directory-inode lock and crash-recovery boundary.
  */
 export class NativeGlobalTransactionCoordinator {
   private readonly participants: Map<string, NativeParticipantJournalStore>;
@@ -134,4 +133,5 @@ export class NativeGlobalTransactionCoordinator {
       assertGlobalReceiptCompletesIntent(intent, participantReceipts, globalReceipt);
       return globalReceipt;
     });
+}
 }
