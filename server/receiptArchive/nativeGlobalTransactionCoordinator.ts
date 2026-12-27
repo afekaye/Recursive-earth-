@@ -38,7 +38,7 @@ export class NativeGlobalTransactionCoordinator {
     private readonly globalStore: NativeParticipantJournalStore,
     participants: ReadonlyMap<string, NativeParticipantJournalStore>,
     private readonly policyDigestByParticipant: ReadonlyMap<string, string>,
-    private readonly onPhase?: (phase: NativeGlobalTransactionPhase) => void,
+    private readonly onPhase?: (phase: NativeGlobalTransactionPhase, participantId?: string) => void,
   ) {
     this.participants = new Map(participants);
   }
@@ -126,7 +126,7 @@ export class NativeGlobalTransactionCoordinator {
             throw new Error('global_transaction_applied_journal_digest_mismatch');
           }
           committed = store.appendJournal(committed, applied);
-          this.onPhase?.('after_participant_applied_journal_published');
+          this.onPhase?.('after_participant_applied_journal_published', expected.participant_id);
         }
 
         committed = store.readLatestJournal(expected.participant_id);
@@ -157,7 +157,7 @@ export class NativeGlobalTransactionCoordinator {
           });
           participantReceipts.push(store.writeParticipantReceipt(receipt));
         }
-        this.onPhase?.('after_participant_receipt_published');
+        this.onPhase?.('after_participant_receipt_published', expected.participant_id);
       }
 
       const receiptBody = {
