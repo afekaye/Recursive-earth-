@@ -7,7 +7,7 @@ This isolated branch adds a TypeScript root-journal coordinator using the existi
 ## Transaction shape
 
 - The retained store-root directory capability is the single exclusive transaction/read gate.
-- Every participant is opened as a child of that root; participant names are canonicalized and participant device/inode/mode identities are recorded in the root journal.
+- Every participant is opened as a child of that root; participant names are canonicalized and participant device/inode/mode identities are recorded in the root journal. Lock order is root first, then participant directories in sorted-name order; release is reverse participant order, then root.
 - Staged bytes are written and synced in their staging participant before the root journal is published and the root directory synced.
 - The root journal records all participants and operations, exact target component names, stage/tombstone names, content digest/length, and expected predecessor identity plus digest.
 - Cross-participant publication uses the existing Node-API `publishFileBetween` binding to the C descriptor-relative `re_dir_publish_file_between` primitive with no-replace semantics.
