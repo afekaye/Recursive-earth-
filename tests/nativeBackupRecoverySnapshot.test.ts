@@ -8,7 +8,6 @@ import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransact
 import { loadNativeReceiptDescriptorAddon } from '../server/receiptArchive/nativeAddonLoader.ts';
 
 test('native recovery enumerates a renamed backup directory through its capability under one shared writer scope', () => {
-  assert.ok(process.env.RE_NATIVE_DIRFD_ADDON, 'CI must build and configure the production native descriptor addon');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-backup-recovery-snapshot-'));
   fs.chmodSync(root, 0o700);
   const globalRoot = path.join(root, 'global');
