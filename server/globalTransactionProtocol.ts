@@ -242,7 +242,10 @@ export function assertPredecessorOrResult(actualSha256: string | null, predecess
 }
 
 
-/** Validate that a newly sealed journal extends exactly one known predecessor. */
+/** Validate a journal successor across transaction and restart-epoch boundaries.
+ * The participant identity, exact predecessor digest, and monotonic sequence bind
+ * the chain; epoch and transaction IDs identify each record, not the whole chain.
+ */
 export function assertParticipantJournalExtends(
   previous: ParticipantJournal | null,
   next: ParticipantJournal,
@@ -254,8 +257,6 @@ export function assertParticipantJournalExtends(
   }
   validateParticipantJournal(previous);
   if (next.participant_id !== previous.participant_id ||
-      next.epoch_id !== previous.epoch_id ||
-      next.transaction_id !== previous.transaction_id ||
       next.sequence !== previous.sequence + 1 ||
       next.previous_journal_sha256 !== previous.journal_sha256) fail('journal_chain_predecessor_mismatch');
 }
