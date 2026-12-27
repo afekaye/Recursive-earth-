@@ -98,6 +98,7 @@ export class NativeGlobalTransactionCoordinator {
         const existing = store.readParticipantReceipt(intent.epoch_id, intent.transaction_id);
         if (existing) {
           if (existing.journal_sha256 !== committed.journal_sha256 ||
+              existing.result_set_sha256 !== resultSetSha256(committed) ||
               existing.participant_id !== expected.participant_id ||
               existing.epoch_id !== intent.epoch_id ||
               existing.transaction_id !== intent.transaction_id) {
