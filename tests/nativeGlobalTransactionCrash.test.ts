@@ -61,6 +61,7 @@ const childProgram = `
     } else if (args.mode === 'successor-after-sigkill') {
       const item = args.participants[0];
       const store = stores.get(item.participantId);
+      fs.writeFileSync(args.attemptFile, 'successor-attempting-lock-acquisition');
       store.runWithParticipantLock(() => {
         store.readLatestJournal(item.participantId);
       });
@@ -314,12 +315,13 @@ for (const phase of ['after_participant_applied_journal_published', 'after_parti
   });
 }
 
-test('SIGKILL releases participant and coordinator kernel locks to a fresh-process successor', async () => {
+test('SIGKILL releases participant and coordinator kernel locks to a blocked fresh-process successor', async () => {
   const f = fixture();
   const readyFile = path.join(f.root, 'participant-lock-held');
+  const attemptFile = path.join(f.root, 'successor-attempting-locks');
   const successorFile = path.join(f.root, 'successor-acquired-locks');
-  let stderr = '';
-  let stdout = '';
+  let holderStderr = '';
+  let successorStderr = '';
   const holder = spawn(process.execPath, [
     '--import', 'tsx', '--input-type=module', '-e', childProgram,
     JSON.stringify({
@@ -330,36 +332,63 @@ test('SIGKILL releases participant and coordinator kernel locks to a fresh-proce
       readyFile,
     }),
   ], { cwd: process.cwd(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
-  holder.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  holder.stderr.setEncoding('utf8').on('data', chunk => { holderStderr += chunk; });
   const holderClosed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
     holder.once('close', (code, signal) => resolve({ code, signal }));
   });
+  let successor: ReturnType<typeof spawn> | undefined;
+  let successorClosed: Promise<{ code: number | null; signal: NodeJS.Signals | null }> | undefined;
   try {
-    const deadline = Date.now() + 15_000;
+    const holderDeadline = Date.now() + 15_000;
     while (!fs.existsSync(readyFile)) {
-      if (Date.now() > deadline) throw new Error(`lock-holder child did not acquire both locks: ${stderr}`);
+      if (Date.now() > holderDeadline) throw new Error(`lock-holder child did not acquire both locks: ${holderStderr}`);
       if (holder.exitCode !== null || holder.signalCode !== null) {
-        throw new Error(`lock-holder child exited before acquiring locks: ${stderr}`);
+        throw new Error(`lock-holder child exited before acquiring locks: ${holderStderr}`);
       }
       await new Promise(resolve => setTimeout(resolve, 10));
     }
 
+    successor = spawn(process.execPath, [
+      '--import', 'tsx', '--input-type=module', '-e', childProgram,
+      JSON.stringify({
+        mode: 'successor-after-sigkill',
+        coordinatorRoot: f.coordinatorRoot,
+        globalRoot: f.globalRoot,
+        participants: f.participants,
+        attemptFile,
+        successorFile,
+      }),
+    ], { cwd: process.cwd(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+    successor.stderr.setEncoding('utf8').on('data', chunk => { successorStderr += chunk; });
+    successorClosed = new Promise(resolve => {
+      successor!.once('close', (code, signal) => resolve({ code, signal }));
+    });
+
+    const successorDeadline = Date.now() + 15_000;
+    while (!fs.existsSync(attemptFile)) {
+      if (Date.now() > successorDeadline) throw new Error(`successor did not reach lock acquisition: ${successorStderr}`);
+      if (successor.exitCode !== null || successor.signalCode !== null) {
+        throw new Error(`successor exited before attempting lock acquisition: ${successorStderr}`);
+      }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(fs.existsSync(successorFile), false,
+      'successor must remain fenced while the original process holds participant and coordinator locks');
+
     holder.kill('SIGKILL');
     const killed = await holderClosed;
-    assert.equal(killed.signal, 'SIGKILL', `lock holder must be killed while both native locks are held: ${stderr}`);
-
-    const successor = runChild({
-      mode: 'successor-after-sigkill',
-      coordinatorRoot: f.coordinatorRoot,
-      globalRoot: f.globalRoot,
-      participants: f.participants,
-      successorFile,
-    });
-    assert.equal(successor.status, 0, `fresh successor must reacquire both kernel locks: ${successor.stderr}`);
+    assert.equal(killed.signal, 'SIGKILL',
+      `lock holder must be killed while both native locks are held: ${holderStderr}`);
+    const successorResult = await successorClosed;
+    assert.equal(successorResult.signal, null, `successor must exit normally: ${successorStderr}`);
+    assert.equal(successorResult.code, 0, `successor must acquire both kernel locks after SIGKILL: ${successorStderr}`);
     assert.equal(fs.readFileSync(successorFile, 'utf8'), 'successor-acquired-both-fences');
   } finally {
     if (holder.exitCode === null && holder.signalCode === null) holder.kill('SIGKILL');
+    if (successor && successor.exitCode === null && successor.signalCode === null) successor.kill('SIGKILL');
     if (holder.exitCode === null && holder.signalCode === null) await holderClosed;
+    if (successor && successorClosed && successor.exitCode === null && successor.signalCode === null) await successorClosed;
     f.cleanup();
   }
 });
