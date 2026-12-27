@@ -236,7 +236,7 @@ const crashBoundaries = [
 ] as const;
 
 for (const crashAt of crashBoundaries) {
-  test(`fresh-process two-participant SIGKILL recovery is repeatable at ${crashAt}`, () => {
+  test(`fresh-process three-participant SIGKILL recovery is repeatable at ${crashAt}`, () => {
     const f = fixture();
     try {
       const child = runChild({
@@ -311,6 +311,8 @@ test('simultaneous global/local writers serialize on the participant directory u
       } else {
         assert.equal(globalReceipt, false, 'losing global writer must not publish a terminal receipt');
         assert.equal(actual, Buffer.from(localArgs.participants[0].localPayload, 'base64').toString('utf8'));
+        assert.throws(() => recover(f), /global_transaction_predecessor_cas_conflict/,
+          'restart recovery must keep the stale global intent fail-closed after the local winner');
       }
     } finally {
       f.cleanup();
