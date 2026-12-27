@@ -593,6 +593,10 @@ export class NativeOwnerProofLedger {
       ]);
       return 'recorded';
     } catch (error) {
+      // A receipt visible after an uncertain journal failure is not proof that
+      // recovery completed. Reconcile only a pre-intent CAS conflict; all other
+      // failures retain the coordinator's recovery fence and must propagate.
+      if ((error as { code?: unknown })?.code !== 'CONFLICT') throw error;
       const winner = this.readRecord(receiptName);
       if (winner) {
         let existing: { authorizationId?: string; payloadSha256?: string; receipt?: OwnerProofEffectReceipt; atomicCommit?: boolean };
