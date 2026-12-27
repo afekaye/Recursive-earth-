@@ -341,6 +341,7 @@ function validateReceipt(value: unknown): Receipt {
 export class NativeCrossDirectoryTransactionCoordinator {
   private locked = false;
   private readonly opened = new Map<string, NativeReceiptDirectoryCapability>();
+  private readonly lockedParticipants = new Set<string>();
 
   constructor(
     private readonly root: NativeReceiptDirectoryCapability,
@@ -371,6 +372,9 @@ export class NativeCrossDirectoryTransactionCoordinator {
         this.root.assertChildIdentity(name, directory);
         directory.assertPrivate();
         this.opened.set(name, directory);
+        directory.lockExclusive();
+        directory.assertLocked();
+        this.lockedParticipants.add(name);
         return { name, identity };
       });
       const operations: OperationRecord[] = [];
@@ -510,6 +514,9 @@ export class NativeCrossDirectoryTransactionCoordinator {
         this.root.assertChildIdentity(participant.name, directory);
         directory.assertPrivate();
         this.opened.set(participant.name, directory);
+        directory.lockExclusive();
+        directory.assertLocked();
+        this.lockedParticipants.add(participant.name);
       }
     }
   }
@@ -679,7 +686,13 @@ export class NativeCrossDirectoryTransactionCoordinator {
   }
 
   private closeParticipants(): void {
-    for (const directory of this.opened.values()) {
+    const names = [...this.opened.keys()].sort().reverse();
+    for (const name of names) {
+      const directory = this.opened.get(name)!;
+      if (this.lockedParticipants.has(name)) {
+        try { directory.unlock(); } catch { /* preserve primary transaction outcome */ }
+        this.lockedParticipants.delete(name);
+      }
       try { directory.close(); } catch { /* preserve primary transaction outcome */ }
     }
     this.opened.clear();
