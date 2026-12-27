@@ -189,9 +189,17 @@ class DurableEmergencyStopPeerOutbox:
                 if key in state or not isinstance(record["intent"], dict):
                     raise DurableReplicationError("Duplicate or malformed peer outbox intent")
                 intent = record["intent"]
+                peer_set = intent.get("peer_set")
+                quorum = intent.get("quorum")
                 if (record["intent_hash"] != self._digest({k: v for k, v in intent.items() if k != "intent_hash"})
+                        or record["intent_hash"] != intent.get("intent_hash")
                         or intent.get("peer_id") != record["peer_id"]
-                        or intent.get("stop_event_hash") != record["stop_event_hash"]):
+                        or intent.get("stop_event_hash") != record["stop_event_hash"]
+                        or not isinstance(peer_set, list) or not peer_set
+                        or len(peer_set) > self.MAX_PEERS or len(set(peer_set)) != len(peer_set)
+                        or record["peer_id"] not in peer_set
+                        or isinstance(quorum, bool) or not isinstance(quorum, int)
+                        or not 1 <= quorum <= len(peer_set)):
                     raise DurableReplicationError("Peer outbox intent binding mismatch")
                 state[key] = {"intent": intent, "attempt": 0,
                               "next_attempt_at": record["next_attempt_at"], "ack": None}
@@ -268,6 +276,11 @@ class DurableEmergencyStopPeerOutbox:
         try:
             records = self._read(fd)
             state = self._state(records)
+            existing_for_stop = [value["intent"] for (digest, _), value in state.items()
+                                 if digest == event_hash]
+            for prior in existing_for_stop:
+                if prior.get("peer_set") != peer_ids or prior.get("quorum") != quorum:
+                    raise DurableReplicationError("Emergency-stop peer membership or quorum changed after enqueue")
             for peer_id in peer_ids:
                 key = (event_hash, peer_id)
                 if key in state:
@@ -275,7 +288,8 @@ class DurableEmergencyStopPeerOutbox:
                 intent = {
                     "version": self.VERSION, "stop_operation_id": stop_event["operation_id"],
                     "stop_sequence": stop_event["sequence"], "stop_event_hash": event_hash,
-                    "peer_id": peer_id, "queued_at": now,
+                    "peer_id": peer_id, "peer_set": list(peer_ids), "quorum": quorum,
+                    "queued_at": now,
                 }
                 intent["intent_hash"] = self._digest(intent)
                 self._append_locked(dir_fd, fd, records, kind="ENQUEUE",
@@ -369,14 +383,20 @@ class DurableEmergencyStopPeerOutbox:
             os.close(fd)
             os.close(dir_fd)
 
-    def is_quorum_replicated(self, stop_event_hash: str, quorum: int):
-        if isinstance(quorum, bool) or not isinstance(quorum, int) or quorum < 1:
-            raise DurableReplicationError("Quorum must be a positive integer")
+    def is_quorum_replicated(self, stop_event_hash: str):
         dir_fd, fd = self._open_locked()
         try:
             state = self._state(self._read(fd))
-            acknowledgements = [value["ack"] for (event_hash, _), value in state.items()
-                                if event_hash == stop_event_hash and value["ack"] is not None]
+            entries = [value for (event_hash, _), value in state.items() if event_hash == stop_event_hash]
+            if not entries:
+                return False
+            quorum = entries[0]["intent"]["quorum"]
+            peer_set = entries[0]["intent"]["peer_set"]
+            if any(value["intent"]["quorum"] != quorum or value["intent"]["peer_set"] != peer_set
+                   for value in entries):
+                raise DurableReplicationError("Emergency-stop peer membership is inconsistent")
+            acknowledgements = {peer_id for (event_hash, peer_id), value in state.items()
+                                if event_hash == stop_event_hash and value["ack"] is not None}
             return len(acknowledgements) >= quorum
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
