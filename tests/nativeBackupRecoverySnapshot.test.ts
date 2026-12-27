@@ -42,7 +42,7 @@ test('native recovery enumerates a renamed backup directory through its capabili
       state,
       trigger: 'manual_owner',
       actorEmail: 'owner@test.invalid',
-      backupDir,
+      backupDir: backupRoot,
       reason: 'prove native capability recovery enumeration and generation fencing',
       nativeDirectory: backupDirectory,
       nativeTransactions: coordinator,
