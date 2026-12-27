@@ -1165,11 +1165,17 @@ export function recoverStateFromBackups<T>(params: {
 } | null {
   const { lastGoodFile, backupDir, validateState, nativeDirectory, nativeStoreDirectory, nativeBackupTransactions } = params;
 
-  const lastGoodName = path.basename(lastGoodFile);
-  const lastGoodExists = nativeStoreDirectory
-    ? nativeStoreDirectory.list().includes(lastGoodName)
-    : fs.existsSync(lastGoodFile);
-  if (lastGoodExists) {
+  const readLastGood = (): {
+    recoveredState: T;
+    source: 'last_good';
+    backupId: null;
+    verification: null;
+  } | null => {
+    const lastGoodName = path.basename(lastGoodFile);
+    const lastGoodExists = nativeStoreDirectory
+      ? nativeStoreDirectory.list().includes(lastGoodName)
+      : fs.existsSync(lastGoodFile);
+    if (!lastGoodExists) return null;
     try {
       const raw = nativeStoreDirectory
         ? readNativeBackupFile(nativeStoreDirectory, lastGoodName, MAX_BACKUP_PLAINTEXT_BYTES).toString('utf-8')
@@ -1187,7 +1193,12 @@ export function recoverStateFromBackups<T>(params: {
     } catch {
       // Fall through to verified gzip backup archives
     }
-  }
+    return null;
+  };
+  const recoveredLastGood = nativeBackupTransactions
+    ? nativeBackupTransactions.runWithConsistentReadSnapshot(readLastGood)
+    : readLastGood();
+  if (recoveredLastGood) return recoveredLastGood;
 
   // Recovery must enumerate manifests through the retained directory capability in native mode.
   // A pathname fallback here would bypass the descriptor-relative backup namespace.
