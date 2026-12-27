@@ -73,6 +73,7 @@ const childProgram = `
         } catch (error) {
           const code = error && typeof error === 'object' ? error.code : undefined;
           if (code !== 'EBUSY' || Date.now() >= lockDeadline) throw error;
+          fs.writeFileSync(args.busyFile, 'successor-observed-lock-contention');
           await new Promise(resolve => setTimeout(resolve, 10));
         }
       }
@@ -330,6 +331,7 @@ test('SIGKILL releases participant and coordinator kernel locks to a blocked fre
   const f = fixture();
   const readyFile = path.join(f.root, 'participant-lock-held');
   const attemptFile = path.join(f.root, 'successor-attempting-locks');
+  const busyFile = path.join(f.root, 'successor-observed-lock-contention');
   const successorFile = path.join(f.root, 'successor-acquired-locks');
   let holderStderr = '';
   let successorStderr = '';
@@ -367,6 +369,7 @@ test('SIGKILL releases participant and coordinator kernel locks to a blocked fre
         globalRoot: f.globalRoot,
         participants: f.participants,
         attemptFile,
+        busyFile,
         successorFile,
       }),
     ], { cwd: process.cwd(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -376,7 +379,7 @@ test('SIGKILL releases participant and coordinator kernel locks to a blocked fre
     });
 
     const successorDeadline = Date.now() + 15_000;
-    while (!fs.existsSync(attemptFile)) {
+    while (!fs.existsSync(attemptFile) || !fs.existsSync(busyFile)) {
       if (Date.now() > successorDeadline) throw new Error(`successor did not reach lock acquisition: ${successorStderr}`);
       if (successor.exitCode !== null || successor.signalCode !== null) {
         throw new Error(`successor exited before attempting lock acquisition: ${successorStderr}`);
