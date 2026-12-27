@@ -499,6 +499,7 @@ test('global coordinator lock remains poisoned after durable intent roll-forward
 
 test('global intent publication directory-sync failure retains the published intent and every participant lock', () => {
   const f = fixture();
+  let syncCalls = 0;
   const coordinatorRaw = addon.openTrusted(f.coordinatorRoot);
   const coordinatorDirectory = new Proxy(coordinatorRaw, {
     get(target, property) {
@@ -513,7 +514,6 @@ test('global intent publication directory-sync failure retains the published int
       return typeof value === 'function' ? value.bind(target) : value;
     },
   }) as typeof coordinatorRaw;
-  let syncCalls = 0;
   const globalDirectory = addon.openTrusted(f.globalRoot);
   const globalStore = new NativeParticipantJournalStore(globalDirectory, coordinatorDirectory);
   const stores = new Map<string, NativeParticipantJournalStore>();
