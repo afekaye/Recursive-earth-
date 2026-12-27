@@ -106,7 +106,11 @@ def prepare_v1_to_v2(raw_v1: str, lease_history_raw: str | None,
         return _quarantined(locals().get("source_sha", "0" * 64), "Legacy journal validation failed: " + str(exc))
     if not isinstance(lease_history_raw, str) or not lease_history_raw:
         return _quarantined(source_sha, "Verified historical lease evidence is missing")
-    if len(lease_history_raw.encode("utf-8")) > LeaseHistoryLedger.MAX_HISTORY_BYTES:
+    try:
+        lease_history_bytes = lease_history_raw.encode("utf-8")
+    except UnicodeEncodeError:
+        return _quarantined(source_sha, "Lease history is not valid UTF-8 text")
+    if len(lease_history_bytes) > LeaseHistoryLedger.MAX_HISTORY_BYTES:
         return _quarantined(source_sha, "Lease history byte limit exceeded")
     if not isinstance(migration_id, str) or not migration_id:
         return _quarantined(source_sha, "Migration ID is missing")
