@@ -10,6 +10,7 @@ import {
   type GlobalIntentBody,
   type GlobalReceipt,
   type ParticipantReceipt,
+  type ParticipantJournal,
 } from '../globalTransactionProtocol.ts';
 import { NativeParticipantJournalStore } from './nativeParticipantJournalStore.ts';
 
@@ -25,6 +26,21 @@ function resultSetSha256(journal: { operations: readonly unknown[] }): string {
  * the first participant journal is changed. Every participant is locked in
  * UUID order while recovery/commit runs; locks are released in reverse order.
  */
+export interface NativeParticipantRollForwardExecutor {
+  /**
+   * Must apply every operation through the participant's native transaction
+   * coordinator using exact predecessor CAS, verify target readback, and return
+   * only after the exact desired result is durable. It must be idempotent after
+   * a crash between target publication and journal publication.
+   */
+  apply(input: {
+    intent: GlobalIntent;
+    participantId: string;
+    previous: ParticipantJournal | null;
+    desired: ParticipantJournal;
+  }): void;
+}
+
 export class NativeGlobalTransactionCoordinator {
   private readonly participants: Map<string, NativeParticipantJournalStore>;
 
@@ -32,6 +48,7 @@ export class NativeGlobalTransactionCoordinator {
     private readonly globalStore: NativeParticipantJournalStore,
     participants: ReadonlyMap<string, NativeParticipantJournalStore>,
     private readonly policyDigestByParticipant: ReadonlyMap<string, string>,
+    private readonly executor: NativeParticipantRollForwardExecutor,
   ) {
     this.participants = new Map(participants);
   }
@@ -88,7 +105,11 @@ export class NativeGlobalTransactionCoordinator {
             }
             const next = store.readJournalByDigest(expected.participant_id, expected.next_journal_sha256);
             if (!next) throw new Error('global_transaction_prepared_journal_missing');
+            if (next.phase !== 'applied') throw new Error('global_transaction_desired_journal_not_applied');
             assertParticipantJournalExtends(current, next);
+            // No target is mutated by this coordinator itself. A separately
+            // implemented native executor must prove exact durable target state.
+            this.executor.apply({ intent, participantId: expected.participant_id, previous: current, desired: next });
             store.appendJournal(current, next);
           }
 
