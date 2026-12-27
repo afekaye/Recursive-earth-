@@ -44,6 +44,11 @@ class EmergencyStopReplicationTests(unittest.TestCase):
         self.assertEqual(receipt["stop_event_hash"], self.stop["event_hash"])
         self.assertTrue(self.ledger.is_replicated(self.stop["event_hash"]))
 
+    def test_replication_recomputes_immutable_stop_event_hash(self):
+        altered = dict(self.stop, reason="tampered after local latch")
+        with self.assertRaisesRegex(ReplicationEvidenceError, "event hash"):
+            self.ledger.record_replication(altered, self.cert(self.stop, 12), 12)
+
     def test_invalid_certificate_does_not_mark_stop_replicated(self):
         with self.assertRaisesRegex(ReplicationEvidenceError, "certificate"):
             self.ledger.record_replication(self.stop, {}, 12)
