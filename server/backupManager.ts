@@ -738,7 +738,27 @@ export function listBackupManifests(backupDir: string, nativeDirectory?: NativeR
   return manifests.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
 }
 
+/**
+ * Verify one exact backup generation while holding the shared primary-root
+ * writer fence. The manifest verification receipt is itself a write, so the
+ * archive/manifest read, verification and receipt publication must not race
+ * another backup-domain writer.
+ */
 export function verifyBackupRestorability(
+  backupId: string,
+  backupDir: string,
+  nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
+): BackupVerificationReport {
+  const verify = () => verifyBackupRestorabilityUnlocked(
+    backupId, backupDir, nativeDirectory, nativeTransactions,
+  );
+  return nativeTransactions
+    ? nativeTransactions.runWithSharedWriterScope(verify)
+    : verify();
+}
+
+function verifyBackupRestorabilityUnlocked(
   backupId: string,
   backupDir: string,
   nativeDirectory?: NativeReceiptDirectoryCapability,
@@ -1059,7 +1079,32 @@ export function verifyBackupRestorability(
   return report;
 }
 
+/**
+ * Verify and consume the same backup generation under the shared writer
+ * fence. The second manifest/archive open is deliberately inside the same
+ * scope as verification so no backup writer can substitute a generation.
+ */
+/**
+ * Verify and consume the same backup generation under the shared writer
+ * fence. The second manifest/archive open is deliberately inside the same
+ * scope as verification so no backup writer can substitute a generation.
+ */
 export function readVerifiedBackupState<T>(
+  backupId: string,
+  backupDir: string,
+  validateState: (obj: unknown) => obj is T,
+  nativeDirectory?: NativeReceiptDirectoryCapability,
+  nativeTransactions?: NativeStoreTransactionCoordinator,
+): { state: T; report: BackupVerificationReport } | null {
+  const read = () => readVerifiedBackupStateUnlocked(
+    backupId, backupDir, validateState, nativeDirectory, nativeTransactions,
+  );
+  return nativeTransactions
+    ? nativeTransactions.runWithSharedWriterScope(read)
+    : read();
+}
+
+function readVerifiedBackupStateUnlocked<T>(
   backupId: string,
   backupDir: string,
   validateState: (obj: unknown) => obj is T,
@@ -1101,7 +1146,13 @@ export function recoverStateFromBackups<T>(params: {
   backupId: string | null;
   verification: BackupVerificationReport | null;
 } | null {
-  const { lastGoodFile, backupDir, validateState, nativeDirectory, nativeStoreDirectory, nativeBackupTransactions } = params;
+  const recover = (): {
+    recoveredState: T;
+    source: 'last_good' | 'backup_archive';
+    backupId: string | null;
+    verification: BackupVerificationReport | null;
+  } | null => {
+    const { lastGoodFile, backupDir, validateState, nativeDirectory, nativeStoreDirectory, nativeBackupTransactions } = params;
 
   const lastGoodName = path.basename(lastGoodFile);
   const lastGoodExists = nativeStoreDirectory
@@ -1127,7 +1178,7 @@ export function recoverStateFromBackups<T>(params: {
     }
   }
 
-  const manifests = listBackupManifests(backupDir);
+  const manifests = listBackupManifests(backupDir, nativeDirectory);
   for (const m of manifests) {
     try {
       const loaded = readVerifiedBackupState(m.id, backupDir, validateState, nativeDirectory, nativeBackupTransactions);
@@ -1144,7 +1195,11 @@ export function recoverStateFromBackups<T>(params: {
     }
   }
 
-  return null;
+    return null;
+  };
+  return params.nativeBackupTransactions
+    ? params.nativeBackupTransactions.runWithSharedWriterScope(recover)
+    : recover();
 }
 
 // -----------------------------------------------------------------------------
