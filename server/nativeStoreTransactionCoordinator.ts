@@ -423,6 +423,81 @@ export class NativeStoreTransactionCoordinator {
     }
   }
 
+  /**
+   * Hold the global store-root writer fence while performing descriptor-relative
+   * mutations that cannot be expressed as a single local coordinator commit.
+   *
+   * The callback must call markUncertain() if a mutation may have begun but its
+   * durable outcome cannot be proved. That permanently poisons this in-process
+   * fence and deliberately retains the native lock until capability close or
+   * process exit, so only fresh-process recovery can resume writers.
+   *
+   * Nested shared scopes and secondary-domain coordinator commits are
+   * re-entrant. A primary coordinator commit cannot be nested while its own
+   * directory is serving as the global fence; perform those primary commits
+   * outside this callback. Read snapshots may nest; writers may not enter from
+   * a read snapshot.
+   */
+  runWithSharedWriterScope<T>(write: (scope: { markUncertain(): void }) => T): T {
+    const fence = this.sharedFenceDirectory();
+    const state = getSharedWriterFenceState(fence);
+    if (state.poisoned) {
+      throw new NativeStoreTransactionError('Shared writer fence is poisoned pending fresh-process recovery', 'LOCKED');
+    }
+    if (state.readDepth > 0) {
+      throw new NativeStoreTransactionError('A writer cannot enter a consistent-read snapshot', 'LOCKED');
+    }
+
+    let uncertain = false;
+    const scope = Object.freeze({
+      markUncertain: () => { uncertain = true; },
+    });
+
+    if (state.depth > 0) {
+      state.depth += 1;
+      try {
+        const result = write(scope);
+        if (uncertain) {
+          state.poisoned = true;
+          throw new NativeStoreTransactionError(
+            'Shared writer scope outcome is uncertain; the global fence is retained for fresh-process recovery',
+            'UNCERTAIN',
+          );
+        }
+        return result;
+      } catch (error) {
+        if (uncertain) state.poisoned = true;
+        throw error;
+      } finally {
+        state.depth -= 1;
+      }
+    }
+
+    fence.assertPrivate();
+    lockExclusiveWithRetry(fence);
+    try {
+      fence.assertLocked();
+      state.depth = 1;
+      const result = write(scope);
+      if (uncertain) {
+        state.poisoned = true;
+        throw new NativeStoreTransactionError(
+          'Shared writer scope outcome is uncertain; the global fence is retained for fresh-process recovery',
+          'UNCERTAIN',
+        );
+      }
+      return result;
+    } catch (error) {
+      if (uncertain) state.poisoned = true;
+      throw error;
+    } finally {
+      state.depth = 0;
+      if (!state.poisoned) {
+        releaseSharedWriterFence(fence, state);
+      }
+    }
+  }
+
   /** Hold the shared store-root fence across a complete cross-domain read snapshot. */
   runWithConsistentReadSnapshot<T>(read: () => T): T {
     const fence = this.sharedFenceDirectory();
