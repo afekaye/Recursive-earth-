@@ -145,10 +145,13 @@ test('cross-directory transaction publishes multiple participants and retains re
     assertRecovered(root);
     const receiptName = fs.readdirSync(root).find(name => name.startsWith('.re-cross-dir-receipt-'));
     assert.ok(receiptName, 'completion receipt is durable');
-    const receipt = JSON.parse(fs.readFileSync(path.join(root, receiptName), 'utf8'));
+    const receipt = JSON.parse(fs.readFileSync(path.join(root, receiptName), 'utf8')) as {
+      format_version: number; mount_epoch: string;
+      participants: Array<{ identity: { identity_version: number; mnt_id_unique: string } }>;
+    };
     assert.equal(receipt.format_version, 2, 'receipt uses mount-bound schema v2');
     assert.equal(receipt.mount_epoch, MOUNT_EPOCH, 'receipt binds the trusted restart epoch');
-    assert.ok(receipt.participants.every((participant: any) => participant.identity.identity_version === 4 &&
+    assert.ok(receipt.participants.every(participant => participant.identity.identity_version === 4 &&
       typeof participant.identity.mnt_id_unique === 'string'), 'every participant receipt binds a unique mount ID');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
@@ -226,6 +229,33 @@ test('stale expected predecessor is rejected before root intent publication', { 
     staging.close();
     root.close();
     fs.rmSync(rootPathValue, { recursive: true, force: true });
+  }
+});
+
+test('bind mounts of the same filesystem have distinct unique mount identities when provisioned', {
+  skip: !addonPath || !process.env.RE_BIND_MOUNT_IDENTITY_ROOT,
+}, () => {
+  const root = process.env.RE_BIND_MOUNT_IDENTITY_ROOT!;
+  const sourcePath = path.join(root, 'source');
+  const bindPath = path.join(root, 'bind');
+  const sourceStat = fs.statSync(sourcePath);
+  const bindStat = fs.statSync(bindPath);
+  assert.equal(sourceStat.dev, bindStat.dev, 'bind pair must resolve to the same filesystem device');
+  const addon = loadNativeReceiptDescriptorAddon();
+  const source = addon.openTrusted(sourcePath);
+  const bind = addon.openTrusted(bindPath);
+  try {
+    const sourceMount = source.getMountIdentity();
+    const bindMount = bind.getMountIdentity();
+    assert.equal(sourceMount.identityAbiVersion, 4);
+    assert.equal(bindMount.identityAbiVersion, 4);
+    assert.equal(sourceMount.mntIdUniqueValid, true);
+    assert.equal(bindMount.mntIdUniqueValid, true);
+    assert.notEqual(sourceMount.mntIdUnique, bindMount.mntIdUnique,
+      'distinct bind mounts must not collapse to the same unique mount identity');
+  } finally {
+    source.close();
+    bind.close();
   }
 });
 
