@@ -618,3 +618,56 @@ test('proof reservation, issue, consume and effect receipt recover after real ch
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('Owner proof status verifies the issued signature and strict atomic receipt schema', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-status-integrity-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  try {
+    const oldBytes = Buffer.from('status-integrity-before');
+    const nextBytes = Buffer.from('status-integrity-after');
+    fs.writeFileSync(path.join(root, 'protected-state.json'), oldBytes);
+    const expected = createHash('sha256').update(oldBytes).digest('hex');
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const ledger = new NativeOwnerProofLedger(directory, signer, Date.now, coordinator);
+    const auth = authorization({
+      authorizationId: 'authz-status-integrity',
+      nonce: 'nonce-status-integrity',
+      targetIdentity: 'protected-state.json',
+      expectedPredecessorSha256: expected,
+      expiresAtMs: Date.now() + 5 * 60_000,
+    });
+    const capability = await ledger.reserveAndIssue(auth, 12);
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'issued');
+
+    const prefix = `.owner-proof-${createHash('sha256').update(auth.authorizationId).digest('hex')}`;
+    const issuePath = path.join(root, `${prefix}.issued`);
+    const originalIssueBytes = fs.readFileSync(issuePath);
+    const tamperedIssue = JSON.parse(originalIssueBytes.toString('utf8')) as { signatureBase64: string };
+    tamperedIssue.signatureBase64 = Buffer.alloc(64, 0x5a).toString('base64');
+    fs.writeFileSync(issuePath, JSON.stringify(tamperedIssue));
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'corrupt',
+      'status must verify the cryptographic signature rather than trusting a structurally present issue record');
+    fs.writeFileSync(issuePath, originalIssueBytes);
+
+    assert.equal(await ledger.consume(capability, auth), 'consumed');
+    assert.equal(ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
+      effectId: 'effect-status-integrity',
+      targetName: 'protected-state.json',
+      expectedCurrentSha256: expected,
+      bytes: nextBytes,
+    }), 'recorded');
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'completed');
+
+    const receiptPath = path.join(root, `${prefix}.receipt`);
+    const malformedReceipt = JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as { atomicCommit: boolean };
+    (malformedReceipt as { atomicCommit: unknown }).atomicCommit = 'true';
+    fs.writeFileSync(receiptPath, JSON.stringify(malformedReceipt));
+    assert.equal((await ledger.status(auth.authorizationId)).state, 'corrupt',
+      'a string-valued atomicCommit flag must not be interpreted as a valid atomic completion receipt');
+  } finally {
+    try { directory.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
