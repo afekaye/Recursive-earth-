@@ -309,6 +309,11 @@ function validateJournal(value: unknown): Journal {
       throw new NativeCrossDirectoryTransactionError('Cross-directory operation schema mismatch', 'CORRUPT');
     }
     assertTargetComponent(op.target_name); component(op.stage_name); component(op.tombstone_name);
+    const stageIdentity = participants.find(p => p.name === op.stage_participant)!.identity;
+    const targetIdentity = participants.find(p => p.name === op.target_participant)!.identity;
+    if (stageIdentity.dev64 !== targetIdentity.dev64) {
+      throw new NativeCrossDirectoryTransactionError('Stage and target participants are on different devices; cross-filesystem rename is forbidden', 'CORRUPT');
+    }
     const targetKey = op.target_participant + '/' + op.target_name;
     if (targets.has(targetKey)) throw new NativeCrossDirectoryTransactionError('Duplicate transaction target', 'CORRUPT');
     targets.add(targetKey);
@@ -411,6 +416,11 @@ export class NativeCrossDirectoryTransactionCoordinator {
         const stageName = `${STAGE_PREFIX}${transactionId}-${index}`;
         const tombstoneName = `${TOMBSTONE_PREFIX}${transactionId}-${index}`;
         component(stageName); component(tombstoneName);
+        const stageIdentity = participantByName.get(write.stageParticipant)!;
+        const targetIdentity = participantByName.get(write.targetParticipant)!;
+        if (stageIdentity.dev64 !== targetIdentity.dev64) {
+          throw new NativeCrossDirectoryTransactionError('Stage and target participants are on different devices; cross-filesystem rename is forbidden', 'INVALID');
+        }
         const sourceDir = this.participant(write.stageParticipant);
         const staged = sourceDir.createExclusive(stageName, 0o600);
         try {
