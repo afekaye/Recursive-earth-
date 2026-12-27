@@ -32,15 +32,18 @@ def verify_rollback_source(raw_v1: str, manifest: dict) -> str:
     expected = manifest.get("source_sha256")
     try:
         raw_bytes = raw_v1.encode("utf-8")
-        if len(raw_bytes) > InnovationJournal.MAX_JOURNAL_BYTES:
-            raise DualReadError("Rollback source byte limit exceeded")
-        bounded_json_loads(raw_v1, max_bytes=InnovationJournal.MAX_JOURNAL_BYTES,
-                           max_depth=32, max_items=250_000)
-    except (ValueError, UnicodeEncodeError) as exc:
-        raise DualReadError("Rollback source is not bounded strict JSON: " + str(exc)) from exc
+    except UnicodeEncodeError as exc:
+        raise DualReadError("Rollback source is not valid UTF-8 text") from exc
     actual = _sha256(raw_bytes)
     if actual != expected:
         raise DualReadError("Original version-1 source bytes changed")
+    if len(raw_bytes) > InnovationJournal.MAX_JOURNAL_BYTES:
+        raise DualReadError("Rollback source byte limit exceeded")
+    try:
+        bounded_json_loads(raw_v1, max_bytes=InnovationJournal.MAX_JOURNAL_BYTES,
+                           max_depth=32, max_items=250_000)
+    except ValueError as exc:
+        raise DualReadError("Rollback source is not bounded strict JSON: " + str(exc)) from exc
     return raw_v1
 
 
@@ -51,9 +54,9 @@ def prepare_dual_read_review(raw_v1: str, candidate_v2: dict,
                 "cutover_performed": False, "rollback_available": False}
     try:
         source_bytes = raw_v1.encode("utf-8")
+        source_sha = _sha256(source_bytes)
         if len(source_bytes) > InnovationJournal.MAX_JOURNAL_BYTES:
             raise DualReadError("Dual-read source byte limit exceeded")
-        source_sha = _sha256(source_bytes)
         bounded_json_dumps(candidate_v2, max_bytes=16 * 1024 * 1024)
         source = bounded_json_loads(raw_v1, max_bytes=InnovationJournal.MAX_JOURNAL_BYTES,
                                     max_depth=32, max_items=250_000)
