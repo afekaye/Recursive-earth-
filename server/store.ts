@@ -10351,7 +10351,7 @@ export class RecursiveEarthStore {
   private pruneExpiredStagedImports(): void {
     const now = Date.now();
     for (const [stageId, entry] of this.stagedEncryptedImports.entries()) {
-      if (entry.expiresAtMs <= now) {
+      if (entry.expiresAtMs <= now && !entry.preserveForRecovery) {
         try {
           this.removeStagedImportDirectory(entry.stagedDir);
           this.stagedEncryptedImports.delete(stageId);
