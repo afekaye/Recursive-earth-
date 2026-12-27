@@ -68,17 +68,26 @@ function fixture(): string {
   const addon = loadNativeReceiptDescriptorAddon();
   const root = openNativeReceiptStoreDirectory(addon, rootPathValue);
   try {
+    root.lockExclusive();
+    root.assertLocked();
     root.mkdir('primary', 0o700);
     root.mkdir('backup', 0o700);
     root.mkdir('staging', 0o700);
     const primary = root.openChild('primary');
     try {
+      primary.lockExclusive();
+      primary.assertLocked();
       const file = primary.createExclusive('state.json', 0o600);
-      try { file.write(Buffer.from('old-state-generation')); file.sync(); }
-      finally { file.close(); }
+      try {
+        const written = file.write(Buffer.from('old-state-generation'));
+        assert.equal(written, Buffer.byteLength('old-state-generation'));
+        file.sync();
+      } finally { file.close(); }
       primary.sync();
+      primary.unlock();
     } finally { primary.close(); }
     root.sync();
+    root.unlock();
   } finally { root.close(); }
   return rootPathValue;
 }
