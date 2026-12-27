@@ -50,7 +50,23 @@ const childProgram = `
     policies.set(item.participantId, item.policy);
   }
   try {
-    if (args.mode === 'global') {
+    if (args.mode === 'hold-participant-lock') {
+      const item = args.participants[0];
+      const store = stores.get(item.participantId);
+      store.runWithParticipantLock(() => {
+        fs.writeFileSync(args.readyFile, 'participant-and-coordinator-locks-held');
+        const pause = new Int32Array(new SharedArrayBuffer(4));
+        while (true) Atomics.wait(pause, 0, 0, 60_000);
+      });
+    } else if (args.mode === 'successor-after-sigkill') {
+      const item = args.participants[0];
+      const store = stores.get(item.participantId);
+      store.runWithParticipantLock(() => {
+        store.readLatestJournal(item.participantId);
+      });
+      globalStore.runWithCoordinatorLock(() => 'successor-acquired-global-fence');
+      fs.writeFileSync(args.successorFile, 'successor-acquired-both-fences');
+    } else if (args.mode === 'global') {
       const coordinator = new NativeGlobalTransactionCoordinator(
         globalStore, stores, policies, (phase, participantId) => crash(phase, participantId),
       );
@@ -297,6 +313,57 @@ for (const phase of ['after_participant_applied_journal_published', 'after_parti
     }
   });
 }
+
+test('SIGKILL releases participant and coordinator kernel locks to a fresh-process successor', async () => {
+  const f = fixture();
+  const readyFile = path.join(f.root, 'participant-lock-held');
+  const successorFile = path.join(f.root, 'successor-acquired-locks');
+  let stderr = '';
+  let stdout = '';
+  const holder = spawn(process.execPath, [
+    '--import', 'tsx', '--input-type=module', '-e', childProgram,
+    JSON.stringify({
+      mode: 'hold-participant-lock',
+      coordinatorRoot: f.coordinatorRoot,
+      globalRoot: f.globalRoot,
+      participants: f.participants,
+      readyFile,
+    }),
+  ], { cwd: process.cwd(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  holder.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; });
+  holder.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+  const holderClosed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(resolve => {
+    holder.once('close', (code, signal) => resolve({ code, signal }));
+  });
+  try {
+    const deadline = Date.now() + 15_000;
+    while (!fs.existsSync(readyFile)) {
+      if (Date.now() > deadline) throw new Error(`lock-holder child did not acquire both locks: ${stderr}`);
+      if (holder.exitCode !== null || holder.signalCode !== null) {
+        throw new Error(`lock-holder child exited before acquiring locks: ${stderr}`);
+      }
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+
+    holder.kill('SIGKILL');
+    const killed = await holderClosed;
+    assert.equal(killed.signal, 'SIGKILL', `lock holder must be killed while both native locks are held: ${stderr}`);
+
+    const successor = runChild({
+      mode: 'successor-after-sigkill',
+      coordinatorRoot: f.coordinatorRoot,
+      globalRoot: f.globalRoot,
+      participants: f.participants,
+      successorFile,
+    });
+    assert.equal(successor.status, 0, `fresh successor must reacquire both kernel locks: ${successor.stderr}`);
+    assert.equal(fs.readFileSync(successorFile, 'utf8'), 'successor-acquired-both-fences');
+  } finally {
+    if (holder.exitCode === null && holder.signalCode === null) holder.kill('SIGKILL');
+    if (holder.exitCode === null && holder.signalCode === null) await holderClosed;
+    f.cleanup();
+  }
+});
 
 test('simultaneous global/local writers serialize on the participant directory under process contention', async () => {
   for (let iteration = 0; iteration < 12; iteration += 1) {
