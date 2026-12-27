@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { NativeStoreTransactionCoordinator } from '../nativeStoreTransactionCoordinator.ts';
 import {
   assertDurableParticipantIdentityMatches,
   assertParticipantJournalExtends,
@@ -11,6 +12,7 @@ import {
   validateParticipantJournal,
   validateParticipantReceipt,
   validateParticipantRecord,
+  type ParticipantOperation,
   type GlobalIntent,
   type GlobalIntentBody,
   type GlobalReceipt,
@@ -44,11 +46,12 @@ function decode<T>(bytes: Buffer, validate: (value: unknown) => T): T {
 function readOptional(
   directory: NativeReceiptDirectoryCapability,
   name: string,
+  maxBytes = MAX_RECORD_BYTES,
 ): Buffer | null {
   try {
     const file = directory.openRead(name);
     try {
-      const bytes = file.read(MAX_RECORD_BYTES);
+      const bytes = file.read(maxBytes);
       file.assertUnchanged();
       return bytes;
     } finally {
@@ -178,6 +181,91 @@ export class NativeParticipantJournalStore {
       }, actualPolicySha256);
       return record;
     });
+  }
+
+  stageOperationPayload(transactionId: string, index: number, bytes: Buffer): string {
+    if (!/^[0-9a-f-]{36}$/.test(transactionId) || !Number.isInteger(index) || index < 0 || index >= 8 ||
+        !Buffer.isBuffer(bytes) || bytes.byteLength > 128 * 1024 * 1024) {
+      throw new Error('native_participant_operation_payload_invalid');
+    }
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    const name = `re-op-${transactionId}-${index}-${sha}.bin`;
+    this.withParticipantLock(() => this.publishImmutable(this.participantDirectory, name, bytes));
+    return name;
+  }
+
+  stagePreparedJournal(previous: ParticipantJournal | null, prepared: ParticipantJournal): ParticipantJournal {
+    const checked = validateParticipantJournal(prepared);
+    if (checked.phase !== 'prepared') throw new Error('native_participant_prepared_phase_required');
+    assertParticipantJournalExtends(previous, checked);
+    const name = `re-prepared-${checked.epoch_id}-${checked.transaction_id}-${checked.journal_sha256}.json`;
+    return this.withParticipantLock(() => {
+      const recordBytes = readOptional(this.participantDirectory, 're-participant-v1.json');
+      if (!recordBytes) throw new Error('native_participant_not_registered');
+      const record = decode(recordBytes, validateParticipantRecord);
+      if (record.participant_id !== checked.participant_id) throw new Error('native_participant_journal_owner_mismatch');
+      const current = this.readLatestJournalUnlocked(checked.participant_id);
+      if ((current?.journal_sha256 ?? null) !== (previous?.journal_sha256 ?? null)) {
+        throw new Error('native_participant_prepared_journal_predecessor_conflict');
+      }
+      const readback = this.publishImmutable(this.participantDirectory, name, encode(checked));
+      return decode(readback, validateParticipantJournal);
+    });
+  }
+
+  readPreparedJournal(participantId: string, epochId: string, transactionId: string, digest: string): ParticipantJournal | null {
+    if (!/^[0-9a-f-]{36}$/.test(epochId) || !/^[0-9a-f-]{36}$/.test(transactionId) || !/^[a-f0-9]{64}$/.test(digest)) {
+      throw new Error('native_participant_prepared_journal_locator_invalid');
+    }
+    return this.withParticipantLock(() => {
+      const name = `re-prepared-${epochId}-${transactionId}-${digest}.json`;
+      const bytes = readOptional(this.participantDirectory, name);
+      if (!bytes) return null;
+      const journal = decode(bytes, validateParticipantJournal);
+      if (journal.participant_id !== participantId || journal.epoch_id !== epochId ||
+          journal.transaction_id !== transactionId || journal.phase !== 'prepared') {
+        throw new Error('native_participant_prepared_journal_identity_mismatch');
+      }
+      return journal;
+    });
+  }
+
+  applyPreparedJournal(previous: ParticipantJournal | null, prepared: ParticipantJournal): ParticipantJournal {
+    const checked = validateParticipantJournal(prepared);
+    if (checked.phase !== 'prepared') throw new Error('native_participant_prepared_phase_required');
+    assertParticipantJournalExtends(previous, checked);
+    const entries = [];
+    for (const operation of checked.operations) {
+      const current = readOptional(this.participantDirectory, operation.name, 128 * 1024 * 1024);
+      if (current && current.byteLength === operation.byte_length &&
+          createHash('sha256').update(current).digest('hex') === operation.result_sha256) {
+        continue;
+      }
+      if (current === null ? operation.predecessor_sha256 !== null :
+          createHash('sha256').update(current).digest('hex') !== operation.predecessor_sha256) {
+        throw new Error('native_participant_operation_predecessor_cas_conflict');
+      }
+      const staged = readOptional(this.participantDirectory, operation.staged_name, 128 * 1024 * 1024);
+      if (!staged || staged.byteLength !== operation.byte_length ||
+          createHash('sha256').update(staged).digest('hex') !== operation.result_sha256) {
+        throw new Error('native_participant_staged_payload_missing_or_corrupt');
+      }
+      entries.push({ name: operation.name, bytes: staged, expectedCurrentSha256: operation.predecessor_sha256 });
+    }
+    if (entries.length > 0) {
+      const coordinator = new NativeStoreTransactionCoordinator(this.participantDirectory);
+      coordinator.recover();
+      coordinator.commit(entries);
+    }
+    for (const operation of checked.operations) {
+      const current = readOptional(this.participantDirectory, operation.name, 128 * 1024 * 1024);
+      if (!current || current.byteLength !== operation.byte_length ||
+          createHash('sha256').update(current).digest('hex') !== operation.result_sha256) {
+        throw new Error('native_participant_operation_result_readback_mismatch');
+      }
+    }
+    const { journal_sha256: _preparedDigest, ...body } = checked;
+    return createParticipantJournal({ ...body, phase: 'applied' });
   }
 
   appendJournal(
