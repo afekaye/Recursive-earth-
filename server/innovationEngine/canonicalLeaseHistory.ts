@@ -343,8 +343,10 @@ export class CanonicalLeaseHistory {
   }
 
   async appendGrantDurably(command: LeaseGrantCommand): Promise<LeaseHistoryReceipt> {
-    if (!record(command) || !validId(command.operationId) || !validId(command.idempotencyKey) ||
-        !validId(command.actor)) fail("lease_history_append_command_invalid");
+    if (!exactKeys(command, ["operationId", "idempotencyKey", "actor", "certificate"]) ||
+        !validId(command.operationId) || !validId(command.idempotencyKey) || !validId(command.actor)) {
+      fail("lease_history_append_command_invalid");
+    }
     const certificate = JSON.parse(canonical(command.certificate)) as LeaseGrantCertificate;
     await verifyCertificate(certificate, this.verifier);
     const normalized: LeaseGrantCommand = { ...command, certificate };
@@ -352,6 +354,9 @@ export class CanonicalLeaseHistory {
     for (let attempt = 0; attempt < this.maxCasAttempts; attempt += 1) {
       const currentBytes = this.storage.readCanonicalLeaseHistoryBytes();
       const current = decode(currentBytes);
+      // Never append or replay on top of structurally valid but cryptographically
+      // untrusted history. Every persisted grant is re-verified at this boundary.
+      for (const prior of current.grants) await verifyCertificate(prior.certificate, this.verifier);
       const existing = current.grants.find(grant =>
         grant.operation_id === command.operationId || grant.idempotency_key === command.idempotencyKey
       );
@@ -365,7 +370,8 @@ export class CanonicalLeaseHistory {
       if (current.grants.length >= MAX_CANONICAL_LEASE_GRANTS) fail("lease_history_grant_count_limit_exceeded", "LIMIT");
       const last = current.grants.at(-1);
       if (last && (certificate.cluster_id !== last.certificate.cluster_id ||
-          certificate.epoch <= last.certificate.epoch)) {
+          certificate.epoch <= last.certificate.epoch ||
+          current.grants.some(grant => grant.certificate.lease_id === certificate.lease_id))) {
         fail("lease_history_epoch_not_monotonic", "CONFLICT");
       }
       const body = {
@@ -417,6 +423,9 @@ export class CanonicalLeaseHistory {
     try {
       this.storage.commitCanonicalLeaseHistoryBytes(bytes, currentBytes === null ? null : sha256(currentBytes));
     } catch (error) {
+      if ((error as { code?: unknown })?.code === "CONFLICT") {
+        throw new CanonicalLeaseHistoryError("lease_history_restore_compare_and_swap_conflict", "CONFLICT", { cause: error });
+      }
       throw new CanonicalLeaseHistoryError("lease_history_restore_commit_failed", "STORAGE", { cause: error });
     }
     const grant = candidate.grants.at(-1);
