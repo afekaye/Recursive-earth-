@@ -18,6 +18,7 @@ import {
   MAX_BACKUP_COMPRESSED_BYTES,
   MAX_BACKUP_PLAINTEXT_BYTES,
   readVerifiedBackupState,
+  recoverStateFromBackups,
   readArchivedAuditEntries,
   readAuditArchiveSummary,
   listBackupManifests,
@@ -4721,5 +4722,33 @@ test('exported backup, quarantine and audit readers enter the shared snapshot fe
     assert.equal(calls, 4, 'each exported reader must establish its own shared snapshot when called directly');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('last-good startup recovery reads through the shared backup snapshot fence', () => {
+  const fixture = isolatedBackupState();
+  const lastGoodFile = path.join(fixture.root, 'recursive-earth-state.last-good.json');
+  fs.writeFileSync(lastGoodFile, JSON.stringify(fixture.state));
+  let calls = 0;
+  const coordinator = {
+    runWithConsistentReadSnapshot<T>(read: () => T): T {
+      calls += 1;
+      return read();
+    },
+  } as unknown as NativeStoreTransactionCoordinator;
+  try {
+    const recovered = recoverStateFromBackups({
+      lastGoodFile,
+      backupDir: fixture.backupDir,
+      validateState: (value): value is Record<string, unknown> =>
+        Boolean(value && typeof value === 'object' && !Array.isArray(value)),
+      nativeBackupTransactions: coordinator,
+    });
+    assert.equal(recovered?.source, 'last_good');
+    assert.deepEqual(recovered?.recoveredState, fixture.state);
+    assert.equal(calls, 1, 'last-good existence and bytes are observed under one shared snapshot');
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
