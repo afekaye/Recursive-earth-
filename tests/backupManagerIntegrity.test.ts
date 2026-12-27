@@ -3748,7 +3748,7 @@ test('AT-133: uncertain rollback preserves staged import and blocks ordinary sta
   internals.stagedEncryptedImports.set(stageId, {
     stageId, backupId: 'at-133-backup', stagedDir, stagedFilePath,
     payloadSha256: crypto.createHash('sha256').update(stagedRaw).digest('hex'),
-    expiresAtMs: Date.now() - 1, preview: {},
+    expiresAtMs: Date.now() + 60_000, preview: {},
   });
   const originalRename = fs.renameSync;
   let primaryRenameCount = 0;
@@ -3774,6 +3774,7 @@ test('AT-133: uncertain rollback preserves staged import and blocks ordinary sta
     assert.equal(internals.persistenceBlockedOnCorruption, true, 'uncertain rollback must fail closed');
     assert.equal(fs.existsSync(stagedFilePath), true, 'uncertain rollback must preserve staged payload');
     assert.equal(internals.stagedEncryptedImports.get(stageId)?.preserveForRecovery, true);
+    internals.stagedEncryptedImports.get(stageId)!.expiresAtMs = Date.now() - 1;
     internals.pruneExpiredStagedImports();
     assert.equal(fs.existsSync(stagedFilePath), true, 'expiry pruning must not remove recovery-held evidence');
     assert.equal(internals.stagedEncryptedImports.has(stageId), true);
