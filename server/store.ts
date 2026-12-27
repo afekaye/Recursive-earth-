@@ -95,6 +95,7 @@ import type {
 } from './receiptArchive/nativeCapability.ts';
 import { removePinnedDirectoryTree } from './receiptArchive/nativeDirectoryCleanup.ts';
 import { NativeStoreTransactionCoordinator } from './nativeStoreTransactionCoordinator.ts';
+import { NativeOwnerProofLedger, type OwnerProofSigner } from './receiptArchive/ownerProofLifecycle.ts';
 import { CANONICAL_INNOVATION_JOURNAL_FILE, MAX_CANONICAL_JOURNAL_BYTES } from './innovationEngine/canonicalJournal.ts';
 import { CANONICAL_LEASE_HISTORY_FILE, MAX_CANONICAL_LEASE_HISTORY_BYTES } from './innovationEngine/canonicalLeaseHistory.ts';
 import { CANONICAL_EMERGENCY_STOP_OUTBOX_FILE, MAX_EMERGENCY_STOP_OUTBOX_BYTES } from './innovationEngine/canonicalEmergencyStopOutbox.ts';
@@ -10181,6 +10182,23 @@ export class RecursiveEarthStore {
   // ---------------------------------------------------------------------------
   // Stage 1A: Local Crash-Safety, Pre-Operation Backups & Restorability Verification
   // ---------------------------------------------------------------------------
+  /**
+   * Construct the inert Owner proof ledger over the exact retained store descriptor
+   * and the same coordinator instance used for primary/.last-good persistence.
+   * No secondary directory, pathname fallback, or new coordinator is permitted.
+   */
+  public getNativeOwnerProofLedger(signer: OwnerProofSigner): NativeOwnerProofLedger {
+    if (this.lifecycleClosed || !this.nativeStoreDirectory || !this.nativeStoreTransactions) {
+      throw new Error('native_owner_proof_storage_unavailable');
+    }
+    return new NativeOwnerProofLedger(
+      this.nativeStoreDirectory,
+      signer,
+      Date.now,
+      this.nativeStoreTransactions,
+    );
+  }
+
   public getBackupStatusSnapshot(): BackupSystemStatus {
     const dataFileExists = fs.existsSync(this.dataFile);
     const lastGoodExists = fs.existsSync(this.lastGoodFile);

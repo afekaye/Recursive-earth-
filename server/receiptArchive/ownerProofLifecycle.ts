@@ -116,7 +116,7 @@ export class NativeOwnerProofLedger {
     private readonly directory: NativeReceiptDirectoryCapability,
     private readonly signer: OwnerProofSigner,
     private readonly now: () => number = Date.now,
-    private readonly transactionCoordinator?: NativeStoreTransactionCoordinator,
+    private readonly transactionCoordinator: NativeStoreTransactionCoordinator,
   ) {
     if (!SAFE_KEY_ID.test(signer.keyId)) throw new Error('owner_proof_signing_key_id_invalid');
     directory.assertPrivate();
@@ -449,7 +449,7 @@ export class NativeOwnerProofLedger {
         !Buffer.isBuffer(effect.bytes) || effect.bytes.length > 128 * 1024 * 1024) {
       throw new Error('owner_proof_local_effect_invalid');
     }
-    const coordinator = this.transactionCoordinator ?? new NativeStoreTransactionCoordinator(this.directory);
+    const coordinator = this.transactionCoordinator;
     // Reconcile any earlier effect/receipt journal before deciding whether this
     // authorization is a new effect or an already-committed retry.
     coordinator.recover();
