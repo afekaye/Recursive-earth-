@@ -306,7 +306,7 @@ function validateJournal(value: unknown): Journal {
         ((op.expected_predecessor === null) !== (op.expected_predecessor_sha256 === null))) {
       throw new NativeCrossDirectoryTransactionError('Cross-directory operation schema mismatch', 'CORRUPT');
     }
-    component(op.target_name); component(op.stage_name); component(op.tombstone_name);
+    assertTargetComponent(op.target_name); component(op.stage_name); component(op.tombstone_name);
     const targetKey = op.target_participant + '/' + op.target_name;
     if (targets.has(targetKey)) throw new NativeCrossDirectoryTransactionError('Duplicate transaction target', 'CORRUPT');
     targets.add(targetKey);
@@ -440,7 +440,6 @@ export class NativeCrossDirectoryTransactionCoordinator {
       this.onPhase?.('after_intent_durable');
       this.applyJournal(journal);
       this.writeReceipt(journal);
-      this.onPhase?.('after_receipt_durable_before_journal_unlink');
       this.removeJournal();
       this.onPhase?.('after_journal_unlinked_before_root_sync');
       this.root.sync();
