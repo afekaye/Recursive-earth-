@@ -1009,3 +1009,103 @@ test('v3 Owner-proof ledger recovers reservation and consumption after durable-i
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+
+test('v3 protected target and atomic receipt recover across every coordinator crash boundary', async () => {
+  const boundaries: Array<{ phase: string; index?: number }> = [
+    { phase: 'after_intent_durable' },
+    { phase: 'after_target_published', index: 0 },
+    { phase: 'after_targets_synced' },
+    { phase: 'after_journal_unlinked_before_sync' },
+    { phase: 'after_journal_removed' },
+  ];
+
+  for (const [caseIndex, boundary] of boundaries.entries()) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), `re-owner-proof-v3-effect-boundary-${caseIndex}-`));
+    const addon = loadNativeReceiptDescriptorAddon();
+    let directory = openNativeReceiptStoreDirectory(addon, root);
+    try {
+      const setupCoordinator = new NativeStoreTransactionCoordinator(directory);
+      const registry = new NativeOwnerProofKeyRegistry(directory, setupCoordinator);
+      registry.registerActive(signer.keyId);
+      const auth = authorization({
+        authorizationId: `authz-v3-boundary-${caseIndex}`,
+        nonce: `nonce-v3-boundary-${caseIndex}`,
+        issuedAtMs: Date.now(),
+        expiresAtMs: Date.now() + 60_000,
+      });
+      const canonical = canonicalizeOwnerProofTargetSet([
+        {
+          name: 'protected-target.json',
+          expectedCurrentSha256: null,
+          bytes: Buffer.from(`protected-result-${caseIndex}`),
+        },
+      ]);
+      const capability = await issueOwnerProofTargetSetCapabilityV3(
+        signer, auth, 3, canonical, registry,
+      );
+      const ledger = new NativeOwnerProofTargetSetV3Ledger(
+        directory, setupCoordinator, signer, registry, () => auth.issuedAtMs + 1,
+      );
+      assert.equal(await ledger.reserveAndIssue(capability), 'recorded');
+      assert.equal(await ledger.consume(capability, auth), 'consumed');
+
+      const crashingCoordinator = new NativeStoreTransactionCoordinator(directory, (phase, index) => {
+        if (phase === boundary.phase &&
+            (boundary.index === undefined || index === boundary.index)) {
+          throw new Error(`simulated-v3-effect-crash:${boundary.phase}:${caseIndex}`);
+        }
+      });
+      const readRecord = (name: string): Buffer | null => {
+        const metadata = directory.listEntries().find((entry) => entry.name === name);
+        if (!metadata) return null;
+        if (metadata.type !== 'file') throw new Error('test_record_type_mismatch');
+        const file = directory.openReadArchive(name, metadata);
+        try {
+          const chunks: Buffer[] = [];
+          for (;;) {
+            const chunk = file.read(8192);
+            if (!chunk.length) break;
+            chunks.push(chunk);
+          }
+          directory.assertArchiveEntryIdentity(name, file);
+          file.assertUnchanged();
+          return Buffer.concat(chunks);
+        } finally {
+          file.close();
+        }
+      };
+
+      await assert.rejects(
+        commitOwnerProofTargetSetV3({
+          signer,
+          coordinator: crashingCoordinator,
+          capability,
+          authorization: auth,
+          canonical,
+          keyRegistry: registry,
+          effectId: `effect-v3-boundary-${caseIndex}`,
+          ledger,
+          readRecord,
+          now: () => auth.issuedAtMs + 2,
+        }),
+        new RegExp(`simulated-v3-effect-crash:${boundary.phase}:${caseIndex}`),
+      );
+
+      directory.close();
+      directory = openNativeReceiptStoreDirectory(addon, root);
+      const recoveryCoordinator = new NativeStoreTransactionCoordinator(directory);
+      recoveryCoordinator.recover();
+
+      const target = fs.readFileSync(path.join(root, 'protected-target.json'));
+      assert.deepEqual(target, Buffer.from(`protected-result-${caseIndex}`),
+        `recovery must preserve the complete target for ${boundary.phase}`);
+      const receiptName = `.owner-proof-${createHash('sha256').update(auth.authorizationId).digest('hex')}.receipt`;
+      assert.equal(directory.list().includes(receiptName), true,
+        `recovery must preserve the atomic proof receipt for ${boundary.phase}`);
+    } finally {
+      try { directory.close(); } catch {}
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
