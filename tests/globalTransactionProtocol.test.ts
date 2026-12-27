@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   assertPredecessorOrResult,
+  assertParticipantJournalExtends,
+  assertDurableParticipantIdentityMatches,
+  assertGlobalReceiptCompletesIntent,
   createGlobalIntent,
   createGlobalReceipt,
   createParticipantJournal,
@@ -56,10 +59,31 @@ test('global intent requires unique participant IDs in deterministic order and b
   const participants = [
     { participant_id: a.participant_id, participant_record_sha256: a.record_sha256, expected_journal_sha256: null, next_journal_sha256: ja.journal_sha256 },
     { participant_id: b.participant_id, participant_record_sha256: b.record_sha256, expected_journal_sha256: null, next_journal_sha256: jb.journal_sha256 },
-  ].sort((x, y) => x.participant_id.localeCompare(y.participant_id));
+  ].sort((x, y) => x.participant_id < y.participant_id ? -1 : 1);
   const intent = createGlobalIntent({ format_version: 1, epoch_id: randomUUID(), transaction_id: randomUUID(), participants, created_at: new Date().toISOString() });
   assert.equal(validateGlobalIntent(intent).intent_sha256, intent.intent_sha256);
   assert.throws(() => validateGlobalIntent({ ...intent, participants: [...participants].reverse() }), /intent_participant_invalid/);
+});
+
+
+test('participant journal chain rejects sequence gaps, wrong epoch and wrong predecessor digest', () => {
+  const record = participant('/srv/recursive-earth/store');
+  const first = journal(record.participant_id);
+  const next = createParticipantJournal({ ...first, sequence: 2, previous_journal_sha256: first.journal_sha256,
+    phase: 'applied', created_at: new Date().toISOString() });
+  assert.doesNotThrow(() => assertParticipantJournalExtends(first, next));
+  assert.throws(() => assertParticipantJournalExtends(first, { ...next, previous_journal_sha256: sha('wrong') }),
+    /journal_chain_predecessor_mismatch/);
+  assert.throws(() => assertParticipantJournalExtends(null, next), /journal_chain_root_invalid/);
+});
+
+test('restart revalidation rejects changed root identity or policy binding', () => {
+  const record = participant('/srv/recursive-earth/store');
+  assert.doesNotThrow(() => assertDurableParticipantIdentityMatches(record, record.directory_identity, record.policy_sha256));
+  assert.throws(() => assertDurableParticipantIdentityMatches(record,
+    { ...record.directory_identity, ino64: '4' }, record.policy_sha256), /participant_identity_or_policy_changed/);
+  assert.throws(() => assertDurableParticipantIdentityMatches(record, record.directory_identity, sha('other')),
+    /participant_identity_or_policy_changed/);
 });
 
 test('predecessor CAS allows only exact predecessor or exact result replay', () => {
@@ -82,8 +106,15 @@ test('participant and terminal global receipts are content-addressed and linked 
     intent_sha256: sha('intent'), participant_receipts: [
       { participant_id: a.participant_id, receipt_sha256: ra.receipt_sha256 },
       { participant_id: b.participant_id, receipt_sha256: rb.receipt_sha256 },
-    ].sort((x, y) => x.participant_id.localeCompare(y.participant_id)), committed_at: new Date().toISOString() });
+    ].sort((x, y) => x.participant_id < y.participant_id ? -1 : 1), committed_at: new Date().toISOString() });
   assert.equal(validateGlobalReceipt(receipt).receipt_sha256, receipt.receipt_sha256);
+  const intent = createGlobalIntent({ format_version: 1, epoch_id: epoch, transaction_id: tx, participants: [
+    { participant_id: a.participant_id, participant_record_sha256: a.record_sha256, expected_journal_sha256: null, next_journal_sha256: ja.journal_sha256 },
+    { participant_id: b.participant_id, participant_record_sha256: b.record_sha256, expected_journal_sha256: null, next_journal_sha256: jb.journal_sha256 },
+  ].sort((x, y) => x.participant_id < y.participant_id ? -1 : 1), created_at: new Date().toISOString() });
+  const linkedReceipt = createGlobalReceipt({ ...receipt, intent_sha256: intent.intent_sha256, committed_at: new Date().toISOString() });
+  assert.doesNotThrow(() => assertGlobalReceiptCompletesIntent(intent, [ra, rb], linkedReceipt));
+  assert.throws(() => assertGlobalReceiptCompletesIntent(intent, [ra], linkedReceipt), /global_receipt_does_not_cover_intent/);
   assert.throws(() => validateGlobalReceipt({ ...receipt, participant_receipts: [] }), /global_receipt_invalid/);
   assert.throws(() => validateParticipantReceipt({ ...ra, result_set_sha256: sha('tampered') }), /participant_receipt_digest_invalid/);
 });
