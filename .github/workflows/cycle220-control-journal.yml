@@ -1,0 +1,32 @@
+name: Cycle 220 strict Owner control journal
+
+on:
+  push:
+    branches:
+      - "agent1/cycle220-control-journal-strict-replay-20261227"
+    paths:
+      - "docs/prototypes/innovation_engine_control_events.py"
+      - "docs/prototypes/test_innovation_engine_control_events.py"
+      - ".github/workflows/cycle220-control-journal.yml"
+  pull_request:
+    paths:
+      - "docs/prototypes/innovation_engine_control_events.py"
+      - "docs/prototypes/test_innovation_engine_control_events.py"
+      - ".github/workflows/cycle220-control-journal.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  strict-control-journal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile control journal and tests
+        run: python -m py_compile docs/prototypes/innovation_engine_control_events.py docs/prototypes/test_innovation_engine_control_events.py
+      - name: Run strict control journal tests
+        working-directory: docs/prototypes
+        run: python -m unittest -v test_innovation_engine_control_events.py
