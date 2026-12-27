@@ -1111,21 +1111,6 @@ function readVerifiedBackupStateUnlocked<T>(
   nativeDirectory?: NativeReceiptDirectoryCapability,
   nativeTransactions?: NativeStoreTransactionCoordinator,
 ): { state: T; report: BackupVerificationReport } | null {
-  const read = () => readVerifiedBackupStateUnlocked(
-    backupId, backupDir, validateState, nativeDirectory, nativeTransactions,
-  );
-  return nativeTransactions
-    ? nativeTransactions.runWithSharedWriterScope(read)
-    : read();
-}
-
-function readVerifiedBackupStateUnlocked<T>(
-  backupId: string,
-  backupDir: string,
-  validateState: (obj: unknown) => obj is T,
-  nativeDirectory?: NativeReceiptDirectoryCapability,
-  nativeTransactions?: NativeStoreTransactionCoordinator,
-): { state: T; report: BackupVerificationReport } | null {
   const report = verifyBackupRestorability(backupId, backupDir, nativeDirectory, nativeTransactions);
   if (!report.valid_and_recoverable) return null;
   const manifestPath = path.join(backupDir, `${backupId}.manifest.json`);
