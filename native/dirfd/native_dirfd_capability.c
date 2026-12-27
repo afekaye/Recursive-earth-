@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <linux/openat2.h>
 #include <linux/fs.h>
+#include <linux/stat.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -160,6 +161,38 @@ static void dir_release(re_dir *dir) {
   if (!dir->active) pthread_cond_broadcast(&dir->changed);
   pthread_mutex_unlock(&dir->mutex);
 }
+
+int re_dir_get_mount_identity_v4(re_dir *dir, re_mount_identity_v4 *out) {
+  if (!out) return EINVAL;
+  memset(out, 0, sizeof(*out));
+  int fd = -1;
+  int rc = dir_acquire(dir, &fd);
+  if (rc) return rc;
+#if defined(STATX_MNT_ID_UNIQUE) && defined(SYS_statx)
+  struct statx metadata;
+  memset(&metadata, 0, sizeof(metadata));
+  long result;
+  do {
+    result = syscall(SYS_statx, fd, "", AT_EMPTY_PATH,
+                     STATX_MNT_ID_UNIQUE, &metadata);
+  } while (result != 0 && errno == EINTR);
+  if (result != 0) {
+    rc = (errno == ENOSYS || errno == EINVAL || errno == EOPNOTSUPP ||
+          errno == EPERM) ? ENOTSUP : errno;
+  } else if ((metadata.stx_mask & STATX_MNT_ID_UNIQUE) == 0) {
+    rc = ENOTSUP;
+  } else {
+    out->identity_abi_version = RE_MOUNT_IDENTITY_ABI_V4;
+    out->flags = RE_MOUNT_ID_UNIQUE_VALID;
+    out->mnt_id_unique = metadata.stx_mnt_id;
+  }
+#else
+  rc = ENOTSUP;
+#endif
+  dir_release(dir);
+  return rc;
+}
+
 
 int re_dir_lock_exclusive(re_dir *dir) {
   if (!dir) return EINVAL;
