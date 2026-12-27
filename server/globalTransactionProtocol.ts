@@ -218,7 +218,7 @@ export function createGlobalReceipt(body: GlobalReceiptBody): GlobalReceipt {
 export function validateGlobalReceipt(value: unknown): GlobalReceipt {
   const item = object(value);
   const { receipt_sha256, ...body } = item;
-  const expected = createGlobalReceipt(body as GlobalReceiptBody);
+  const expected = createGlobalReceipt(body as unknown as GlobalReceiptBody);
   if (expected.receipt_sha256 !== receipt_sha256) fail('global_receipt_digest_invalid');
   return item as unknown as GlobalReceipt;
 }
