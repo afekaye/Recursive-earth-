@@ -435,7 +435,7 @@ export class NativeStoreTransactionCoordinator {
       finally { state.readDepth -= 1; state.depth -= 1; }
     }
     fence.assertPrivate();
-    fence.lockExclusive();
+    lockExclusiveWithRetry(fence);
     try {
       fence.assertLocked();
       state.depth = 1;
@@ -445,8 +445,7 @@ export class NativeStoreTransactionCoordinator {
       state.readDepth = 0;
       state.depth = 0;
       if (!state.poisoned) {
-        fence.assertLocked();
-        fence.unlock();
+        releaseSharedWriterFence(fence, state);
       }
     }
   }
