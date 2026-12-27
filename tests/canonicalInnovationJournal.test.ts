@@ -157,7 +157,7 @@ test("RecursiveEarthStore-backed journal survives close and fresh-store startup 
   }
 });
 
-test("fresh RecursiveEarthStore process recovers a journal append interrupted after durable transaction intent", () => {
+test("fresh RecursiveEarthStore process recovers a journal append interrupted after durable transaction intent", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "re-canonical-journal-crash-"));
   const fixture = path.join(process.cwd(), "tests/fixtures/canonicalInnovationJournalCrashChild.ts");
   const crashed = spawnSync("bun", ["run", fixture], {
@@ -176,11 +176,10 @@ test("fresh RecursiveEarthStore process recovers a journal append interrupted af
   const store = new RecursiveEarthStore(options);
   try {
     const snapshot = new CanonicalInnovationJournal(store);
-    return snapshot.readSnapshot().then(result => {
-      assert.equal(result.events.length, 1);
-      assert.equal(result.events[0].operation_id, "op-crash-recovery");
-      assert.equal(fs.existsSync(path.join(root, "re-store-transaction.json")), false);
-    });
+    const result = await snapshot.readSnapshot();
+    assert.equal(result.events.length, 1);
+    assert.equal(result.events[0].operation_id, "op-crash-recovery");
+    assert.equal(fs.existsSync(path.join(root, "re-store-transaction.json")), false);
   } finally {
     store.close();
     fs.rmSync(root, { recursive: true, force: true });
