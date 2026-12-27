@@ -195,6 +195,8 @@ class DurableEmergencyStopPeerOutbox:
                         or record["intent_hash"] != intent.get("intent_hash")
                         or intent.get("peer_id") != record["peer_id"]
                         or intent.get("stop_event_hash") != record["stop_event_hash"]
+                        or intent.get("stop_operation_id") != record["stop_operation_id"]
+                        or intent.get("stop_sequence") != record["stop_sequence"]
                         or not isinstance(peer_set, list) or not peer_set
                         or len(peer_set) > self.MAX_PEERS or len(set(peer_set)) != len(peer_set)
                         or record["peer_id"] not in peer_set
@@ -272,6 +274,7 @@ class DurableEmergencyStopPeerOutbox:
                 or isinstance(quorum, bool) or not isinstance(quorum, int)
                 or not 1 <= quorum <= len(peer_ids)):
             raise DurableReplicationError("Peer membership or quorum is invalid")
+        peer_ids = sorted(peer_ids)
         dir_fd, fd = self._open_locked()
         try:
             records = self._read(fd)
