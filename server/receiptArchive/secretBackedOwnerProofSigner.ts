@@ -22,7 +22,7 @@ export class EnvironmentOwnerProofSecretProvider implements OwnerProofSecretProv
   constructor(private readonly environment: Readonly<Record<string, string | undefined>> = process.env) {}
 
   getSecret(reference: string): string | null {
-    if (!/^[A-Z][A-Z0-9_]{2,127}$/.test(reference)) {
+    if (typeof reference !== 'string' || !/^[A-Z][A-Z0-9_]{2,127}$/.test(reference)) {
       throw new Error('owner_proof_secret_reference_invalid');
     }
     const value = this.environment[reference];
@@ -48,14 +48,15 @@ export class SecretBackedOwnerProofSigner implements OwnerProofSigner {
     references: readonly OwnerProofKeySecretReferences[],
     private readonly secrets: OwnerProofSecretProvider,
   ) {
-    if (!SAFE_KEY_ID.test(activeKeyId) || !Array.isArray(references) || references.length === 0) {
+    if (typeof activeKeyId !== 'string' || !SAFE_KEY_ID.test(activeKeyId) || !Array.isArray(references) || references.length === 0) {
       throw new Error('owner_proof_signer_configuration_invalid');
     }
     const map = new Map<string, OwnerProofKeySecretReferences>();
     for (const entry of references) {
-      if (!entry || !SAFE_KEY_ID.test(entry.keyId) ||
-          !SAFE_SECRET_REF.test(entry.publicKeySecretRef) ||
-          (entry.privateKeySecretRef !== undefined && !SAFE_SECRET_REF.test(entry.privateKeySecretRef)) ||
+      if (!entry || typeof entry.keyId !== 'string' || !SAFE_KEY_ID.test(entry.keyId) ||
+          typeof entry.publicKeySecretRef !== 'string' || !SAFE_SECRET_REF.test(entry.publicKeySecretRef) ||
+          (entry.privateKeySecretRef !== undefined &&
+            (typeof entry.privateKeySecretRef !== 'string' || !SAFE_SECRET_REF.test(entry.privateKeySecretRef))) ||
           map.has(entry.keyId)) {
         throw new Error('owner_proof_signer_key_reference_invalid');
       }
@@ -94,8 +95,8 @@ export class SecretBackedOwnerProofSigner implements OwnerProofSigner {
   }
 
   async verify(payload: Buffer, signature: Buffer, keyId: string): Promise<boolean> {
-    if (!Buffer.isBuffer(payload) || !Buffer.isBuffer(signature) ||
-        !SAFE_KEY_ID.test(keyId)) return false;
+    if (!Buffer.isBuffer(payload) || !Buffer.isBuffer(signature) || signature.length < 1 || signature.length > 4096 ||
+        typeof keyId !== 'string' || !SAFE_KEY_ID.test(keyId)) return false;
     const reference = this.references.get(keyId)?.publicKeySecretRef;
     if (!reference) return false;
     const pem = await this.resolveSecret(reference, 'public');
