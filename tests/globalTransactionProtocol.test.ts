@@ -69,7 +69,8 @@ test('global intent requires unique participant IDs in deterministic order and b
 test('participant journal chain rejects sequence gaps, wrong epoch and wrong predecessor digest', () => {
   const record = participant('/srv/recursive-earth/store');
   const first = journal(record.participant_id);
-  const next = createParticipantJournal({ ...first, sequence: 2, previous_journal_sha256: first.journal_sha256,
+  const { journal_sha256: _firstDigest, ...firstBody } = first;
+  const next = createParticipantJournal({ ...firstBody, sequence: 2, previous_journal_sha256: first.journal_sha256,
     phase: 'applied', created_at: new Date().toISOString() });
   assert.doesNotThrow(() => assertParticipantJournalExtends(first, next));
   assert.throws(() => assertParticipantJournalExtends(first, { ...next, previous_journal_sha256: sha('wrong') }),
