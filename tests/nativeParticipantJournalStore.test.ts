@@ -5,9 +5,11 @@ import {
   createParticipantJournal,
   createParticipantRecord,
   createGlobalIntent,
+  createParticipantReceipt,
   deriveAppliedParticipantJournal,
 } from '../server/globalTransactionProtocol.ts';
 import { NativeParticipantJournalStore } from '../server/receiptArchive/nativeParticipantJournalStore.ts';
+import { NativeGlobalTransactionCoordinator } from '../server/receiptArchive/nativeGlobalTransactionCoordinator.ts';
 import { reopenGlobalParticipants } from '../server/receiptArchive/nativeParticipantResolver.ts';
 
 function sha(value: string): string { return createHash('sha256').update(value).digest('hex'); }
@@ -208,4 +210,77 @@ test('participant journal storage rejects stale predecessor CAS and preserves th
   assert.equal(store.appendJournal(first, second).journal_sha256, second.journal_sha256);
   assert.throws(() => store.appendJournal(null, first), /native_participant_journal_predecessor_cas_conflict/);
   assert.equal(store.readLatestJournal(record.participant_id)?.journal_sha256, second.journal_sha256);
+});
+
+test('recovery accepts a completed historical global intent after participant journal advances', () => {
+  const participantDir = memoryDirectory();
+  const coordinatorDir = memoryDirectory();
+  const globalParticipantDir = memoryDirectory();
+  const policy = sha('historical-policy');
+  const participantStore = new NativeParticipantJournalStore(participantDir.capability, coordinatorDir.capability);
+  const globalStore = new NativeParticipantJournalStore(globalParticipantDir.capability, coordinatorDir.capability);
+  const record = createParticipantRecord({
+    trusted_root: '/srv/recursive-earth/historical-participant',
+    directory_identity: { dev64: '55', ino64: '77', mode: 0o40700, uid: 1000, gid: 1000 },
+    policy_sha256: policy,
+  });
+  participantStore.registerParticipant(record, policy);
+
+  const epoch = randomUUID();
+  const transaction = randomUUID();
+  const prepared = createParticipantJournal({
+    format_version: 1, participant_id: record.participant_id, epoch_id: epoch, transaction_id: transaction,
+    sequence: 1, previous_journal_sha256: null,
+    operations: [{ name: 'state.json', staged_name: `re-op-${transaction}-0-${sha('first-state')}.bin`,
+      predecessor_sha256: null, result_sha256: sha('first-state'), byte_length: 11 }],
+    phase: 'prepared', created_at: new Date().toISOString(),
+  });
+  const applied = deriveAppliedParticipantJournal(prepared);
+  participantStore.appendJournal(null, applied);
+  const participantReceipt = participantStore.writeParticipantReceipt(createParticipantReceipt({
+    format_version: 1, epoch_id: epoch, transaction_id: transaction,
+    participant_id: record.participant_id, journal_sha256: applied.journal_sha256,
+    result_set_sha256: sha(JSON.stringify(applied.operations)), committed_at: prepared.created_at,
+  }));
+
+  const intentBody = {
+    format_version: 1 as const, epoch_id: epoch, transaction_id: transaction,
+    participants: [{
+      participant_id: record.participant_id,
+      participant_record_sha256: record.record_sha256,
+      expected_journal_sha256: null,
+      prepared_journal_sha256: prepared.journal_sha256,
+      next_journal_sha256: applied.journal_sha256,
+    }],
+    created_at: prepared.created_at,
+  };
+  const intent = createGlobalIntent(intentBody);
+  assert.equal(globalStore.writeGlobalIntent(intentBody).intent_sha256, intent.intent_sha256);
+  const terminal = globalStore.writeGlobalReceipt({
+    format_version: 1, epoch_id: epoch, transaction_id: transaction,
+    intent_sha256: intent.intent_sha256,
+    participant_receipts: [{ participant_id: record.participant_id, receipt_sha256: participantReceipt.receipt_sha256 }],
+    committed_at: prepared.created_at,
+  });
+
+  // A later local transaction advances the participant chain. Replaying the
+  // earlier global intent must validate its terminal receipt rather than compare
+  // the old result generation against the now-newer journal head.
+  const laterEpoch = randomUUID();
+  const laterTransaction = randomUUID();
+  const later = createParticipantJournal({
+    format_version: 1, participant_id: record.participant_id, epoch_id: laterEpoch,
+    transaction_id: laterTransaction, sequence: 2, previous_journal_sha256: applied.journal_sha256,
+    operations: [{ name: 'state.json', staged_name: `re-op-${laterTransaction}-0-${sha('later-state')}.bin`,
+      predecessor_sha256: sha('first-state'), result_sha256: sha('later-state'), byte_length: 11 }],
+    phase: 'applied', created_at: new Date().toISOString(),
+  });
+  participantStore.appendJournal(applied, later);
+
+  const recovery = new NativeGlobalTransactionCoordinator(
+    globalStore,
+    new Map([[record.participant_id, participantStore]]),
+    new Map([[record.participant_id, policy]]),
+  );
+  assert.deepEqual(recovery.recoverAll().map(receipt => receipt.receipt_sha256), [terminal.receipt_sha256]);
 });
