@@ -52,25 +52,62 @@ export class NativeOwnerProofKeyRegistry {
     directory.assertPrivate();
   }
 
-  private recordName(keyId: string): string {
+  private keyPrefix(keyId: string): string {
     if (!SAFE_KEY_ID.test(keyId)) throw new Error('owner_proof_key_id_invalid');
-    return `.owner-proof-key-${createHash('sha256').update(keyId).digest('hex')}.state`;
+    return `.owner-proof-key-${createHash('sha256').update(keyId).digest('hex')}-`;
   }
 
-  private readBytes(keyId: string): Buffer | null {
-    const name = this.recordName(keyId);
+  private recordName(keyId: string, generation: number): string {
+    return `${this.keyPrefix(keyId)}${generation}.state`;
+  }
+
+  private readRecordBytes(name: string): Buffer {
     const metadata = this.directory.listEntries().find((entry) => entry.name === name);
-    if (!metadata) return null;
-    if (metadata.type !== 'file') throw new Error('owner_proof_key_state_artifact_type_conflict');
+    if (!metadata || metadata.type !== 'file') throw new Error('owner_proof_key_state_artifact_missing_or_invalid');
     const file = this.directory.openReadArchive(name, metadata);
     try {
       const bytes = readAll(file);
       this.directory.assertArchiveEntryIdentity(name, file);
       file.assertUnchanged();
       return bytes;
-    } finally {
-      file.close();
+    } finally { file.close(); }
+  }
+
+  private readChain(keyId: string): Array<{ record: OwnerProofKeyStateRecord; bytes: Buffer }> {
+    const prefix = this.keyPrefix(keyId);
+    const names = this.directory.listEntries()
+      .map((entry) => entry.name)
+      .filter((name) => name.startsWith(prefix))
+      .sort((a, b) => {
+        const an = Number(a.slice(prefix.length, -'.state'.length));
+        const bn = Number(b.slice(prefix.length, -'.state'.length));
+        return an - bn;
+      });
+    const chain: Array<{ record: OwnerProofKeyStateRecord; bytes: Buffer }> = [];
+    let priorBytes: Buffer | null = null;
+    for (let index = 0; index < names.length; index += 1) {
+      const expectedGeneration = index + 1;
+      const expectedName = this.recordName(keyId, expectedGeneration);
+      if (names[index] !== expectedName) throw new Error('owner_proof_key_state_chain_gap_or_name_invalid');
+      const bytes = this.readRecordBytes(names[index]);
+      const record = this.decode(keyId, bytes);
+      if (record.generation !== expectedGeneration ||
+          record.previousRecordSha256 !== (priorBytes ? sha256(priorBytes) : null)) {
+        throw new Error('owner_proof_key_state_chain_corrupt');
+      }
+      if (expectedGeneration === 1 && record.state !== 'active') {
+        throw new Error('owner_proof_key_state_chain_corrupt');
+      }
+      if (expectedGeneration > 1) {
+        const prior = chain[chain.length - 1].record;
+        const allowed = (prior.state === 'active' && (record.state === 'retired' || record.state === 'revoked')) ||
+          (prior.state === 'retired' && record.state === 'revoked');
+        if (!allowed) throw new Error('owner_proof_key_state_chain_corrupt');
+      }
+      chain.push({ record, bytes });
+      priorBytes = bytes;
     }
+    return chain;
   }
 
   private decode(keyId: string, bytes: Buffer): OwnerProofKeyStateRecord {
@@ -92,8 +129,8 @@ export class NativeOwnerProofKeyRegistry {
   }
 
   get(keyId: string): OwnerProofKeyStateRecord | null {
-    const bytes = this.readBytes(keyId);
-    return bytes ? this.decode(keyId, bytes) : null;
+    const chain = this.readChain(keyId);
+    return chain.length ? chain[chain.length - 1].record : null;
   }
 
   state(keyId: string): OwnerProofKeyState {
@@ -119,9 +156,10 @@ export class NativeOwnerProofKeyRegistry {
     next: Exclude<OwnerProofKeyState, 'unknown'>,
     expectedGeneration: number,
   ): OwnerProofKeyStateRecord {
-    const name = this.recordName(keyId);
-    const priorBytes = this.readBytes(keyId);
-    const prior = priorBytes ? this.decode(keyId, priorBytes) : null;
+    const chain = this.readChain(keyId);
+    const priorBytes = chain.length ? chain[chain.length - 1].bytes : null;
+    const prior = chain.length ? chain[chain.length - 1].record : null;
+    const name = this.recordName(keyId, expectedGeneration + 1);
     if (!Number.isSafeInteger(expectedGeneration) ||
         (prior?.generation ?? 0) !== expectedGeneration) {
       throw new Error('owner_proof_key_state_generation_conflict');
@@ -144,11 +182,9 @@ export class NativeOwnerProofKeyRegistry {
       previousRecordSha256: priorBytes ? sha256(priorBytes) : null,
     });
     const bytes = Buffer.from(JSON.stringify(record), 'utf8');
-    this.coordinator.commit([{
-      name,
-      bytes,
-      expectedCurrentSha256: priorBytes ? sha256(priorBytes) : null,
-    }]);
+    // One immutable generation per state transition; the predecessor digest
+    // links the complete chain and no prior key-state record is overwritten.
+    this.coordinator.commit([{ name, bytes, expectedCurrentSha256: null }]);
     return record;
   }
 
