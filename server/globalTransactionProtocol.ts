@@ -230,6 +230,68 @@ export function assertPredecessorOrResult(actualSha256: string | null, predecess
   fail('predecessor_cas_conflict');
 }
 
+
+/** Validate that a newly sealed journal extends exactly one known predecessor. */
+export function assertParticipantJournalExtends(
+  previous: ParticipantJournal | null,
+  next: ParticipantJournal,
+): void {
+  validateParticipantJournal(next);
+  if (previous === null) {
+    if (next.sequence !== 1 || next.previous_journal_sha256 !== null) fail('journal_chain_root_invalid');
+    return;
+  }
+  validateParticipantJournal(previous);
+  if (next.participant_id !== previous.participant_id ||
+      next.epoch_id !== previous.epoch_id ||
+      next.transaction_id !== previous.transaction_id ||
+      next.sequence !== previous.sequence + 1 ||
+      next.previous_journal_sha256 !== previous.journal_sha256) fail('journal_chain_predecessor_mismatch');
+}
+
+/** Require a reopened descriptor and policy to match the durable participant record exactly. */
+export function assertDurableParticipantIdentityMatches(
+  record: ParticipantRecord,
+  actual: DurableDirectoryIdentity,
+  actualPolicySha256: string,
+): void {
+  validateParticipantRecord(record);
+  if (!actual || actual.dev64 !== record.directory_identity.dev64 ||
+      actual.ino64 !== record.directory_identity.ino64 ||
+      actual.mode !== record.directory_identity.mode ||
+      actual.uid !== record.directory_identity.uid ||
+      actual.gid !== record.directory_identity.gid ||
+      actualPolicySha256 !== record.policy_sha256) fail('participant_identity_or_policy_changed');
+}
+
+/** The terminal receipt must cover exactly the participants and receipts named by the durable intent. */
+export function assertGlobalReceiptCompletesIntent(
+  intent: GlobalIntent,
+  receipts: readonly ParticipantReceipt[],
+  globalReceipt: GlobalReceipt,
+): void {
+  validateGlobalIntent(intent);
+  validateGlobalReceipt(globalReceipt);
+  if (globalReceipt.epoch_id !== intent.epoch_id ||
+      globalReceipt.transaction_id !== intent.transaction_id ||
+      globalReceipt.intent_sha256 !== intent.intent_sha256 ||
+      receipts.length !== intent.participants.length ||
+      globalReceipt.participant_receipts.length !== intent.participants.length) fail('global_receipt_does_not_cover_intent');
+  const receiptById = new Map<string, ParticipantReceipt>();
+  for (const raw of receipts) {
+    const receipt = validateParticipantReceipt(raw);
+    if (receipt.epoch_id !== intent.epoch_id || receipt.transaction_id !== intent.transaction_id ||
+        receiptById.has(receipt.participant_id)) fail('participant_receipt_set_invalid');
+    receiptById.set(receipt.participant_id, receipt);
+  }
+  for (const expected of intent.participants) {
+    const receipt = receiptById.get(expected.participant_id);
+    const terminal = globalReceipt.participant_receipts.find((item) => item.participant_id === expected.participant_id);
+    if (!receipt || receipt.journal_sha256 !== expected.next_journal_sha256 ||
+        !terminal || terminal.receipt_sha256 !== receipt.receipt_sha256) fail('global_receipt_participant_mismatch');
+  }
+}
+
 export type RecoveryGateState = 'closed' | 'recovering' | 'ready' | 'failed';
 /** Startup remains closed until every global intent is verified and rolled forward. Failure is sticky for this process. */
 export class StartupRecoveryGate {
