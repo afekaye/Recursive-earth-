@@ -91,7 +91,7 @@ class DurableEmergencyStopPeerOutboxTests(unittest.TestCase):
 
         second = self.outbox.drain_due(FakeTransport(), now=102)
         self.assertEqual(second["acknowledged"], 1)
-        self.assertTrue(self.outbox.is_quorum_replicated(self.stop["event_hash"]))
+        self.assertTrue(restarted.is_quorum_replicated(self.stop["event_hash"]))
         restarted = DurableEmergencyStopPeerOutbox(self.path, VERIFIER, 2, 16)
         self.assertTrue(restarted.is_quorum_replicated(self.stop["event_hash"]))
 
@@ -107,13 +107,14 @@ class DurableEmergencyStopPeerOutboxTests(unittest.TestCase):
         self.assertFalse(self.outbox.is_quorum_replicated(self.stop["event_hash"]))
         self.assertEqual(self.outbox.pending_count(), 1)
 
-    def test_retry_after_transport_crash_reuses_same_idempotency_intent(self):
+    def test_retry_after_restart_reuses_same_idempotency_intent(self):
         self.outbox.enqueue(self.stop, ["peer-a"], 1, now=100)
         transport = FakeTransport({"peer-a"})
         self.outbox.drain_due(transport, now=100)
         first_intent_hash = transport.calls[0][1]
+        restarted = DurableEmergencyStopPeerOutbox(self.path, VERIFIER, 2, 16)
         retry = FakeTransport()
-        self.outbox.drain_due(retry, now=102)
+        restarted.drain_due(retry, now=102)
         self.assertEqual(retry.calls[0][1], first_intent_hash)
         self.assertTrue(self.outbox.is_quorum_replicated(self.stop["event_hash"]))
 
