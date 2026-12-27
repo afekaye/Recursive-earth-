@@ -46,6 +46,8 @@ class LeaseHistoryLedger:
         self.verifier = verifier or DenyAllLeaseCertificateVerifier()
         self.records = []
         self.current = {}
+        self.by_task_epoch = {}
+        self.superseded_at = {}
 
     @staticmethod
     def canonical(value: Any) -> str:
@@ -98,8 +100,11 @@ class LeaseHistoryLedger:
         except ValueError as exc:
             raise LeaseHistoryError("Lease record size limit exceeded") from exc
         stored = copy.deepcopy(record)
+        if prior:
+            self.superseded_at[prior["record_hash"]] = issued_at
         self.records.append(stored)
         self.current[task_id] = stored
+        self.by_task_epoch[(task_id, holder, epoch)] = stored
         return copy.deepcopy(stored)
 
     def validate_event_lease(self, event):
@@ -111,15 +116,13 @@ class LeaseHistoryLedger:
                 or isinstance(epoch, bool) or not isinstance(epoch, int)
                 or not _is_finite_number(at)):
             raise LeaseHistoryError("Invalid event lease reference")
-        matches = [r for r in self.records if r["task_id"] == task_id and
-                   r["holder"] == layer and r["epoch"] == epoch]
-        if len(matches) != 1:
-            raise LeaseHistoryError("Event does not reference exactly one granted lease")
-        lease = matches[0]
+        lease = self.by_task_epoch.get((task_id, layer, epoch))
+        if lease is None:
+            raise LeaseHistoryError("Event does not reference a granted lease")
         if at < lease["issued_at"] or at >= lease["expires_at"]:
             raise LeaseHistoryError("Event occurred outside lease validity")
-        later = [r for r in self.records if r["task_id"] == task_id and r["sequence"] > lease["sequence"]]
-        if later and at >= min(r["issued_at"] for r in later):
+        rotated_at = self.superseded_at.get(lease["record_hash"])
+        if rotated_at is not None and at >= rotated_at:
             raise LeaseHistoryError("Event used a lease after fencing rotation")
         return lease
 
