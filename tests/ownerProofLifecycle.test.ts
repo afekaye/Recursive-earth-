@@ -10,6 +10,7 @@ import { loadNativeReceiptDescriptorAddon, openNativeReceiptStoreDirectory } fro
 import { NativeOwnerProofLedger, type OwnerProofSigner } from '../server/receiptArchive/ownerProofLifecycle.ts';
 import { assertCanonicalOwnerProofTargetSetUnchanged, canonicalizeOwnerProofTargetSet } from '../server/receiptArchive/ownerProofTargetSet.ts';
 import { commitOwnerProofTargetSetV3, issueOwnerProofTargetSetCapabilityV3 } from '../server/receiptArchive/ownerProofTargetSetV3.ts';
+import { NativeOwnerProofKeyRegistry } from '../server/receiptArchive/ownerProofKeyRegistry.ts';
 import { NativeStoreTransactionCoordinator } from '../server/nativeStoreTransactionCoordinator.ts';
 import type { OwnerSessionAuthorization } from '../server/receiptArchive/ownerSessionAdapter.ts';
 
@@ -763,12 +764,14 @@ test('v3 Owner proof binds the complete target and predecessor sets and atomical
   const directory = openNativeReceiptStoreDirectory(addon, root);
   try {
     const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const keyRegistry = new NativeOwnerProofKeyRegistry(directory, coordinator);
+    keyRegistry.registerActive(signer.keyId);
     const auth = authorization({ authorizationId: 'authz-v3-atomic', nonce: 'nonce-v3-atomic' });
     const canonical = canonicalizeOwnerProofTargetSet([
       { name: 'beta.json', expectedCurrentSha256: null, bytes: Buffer.from('beta-v3') },
       { name: 'alpha.json', expectedCurrentSha256: null, bytes: Buffer.from('alpha-v3') },
     ]);
-    const capability = await issueOwnerProofTargetSetCapabilityV3(signer, auth, 3, canonical);
+    const capability = await issueOwnerProofTargetSetCapabilityV3(signer, auth, 3, canonical, keyRegistry);
     assert.equal(capability.payload.formatVersion, 3);
     assert.equal(capability.payload.targetSetIdentitySha256, canonical.targetSetIdentitySha256);
     assert.equal(capability.payload.predecessorSetSha256, canonical.predecessorSetSha256);
@@ -794,7 +797,7 @@ test('v3 Owner proof binds the complete target and predecessor sets and atomical
     };
     const now = () => auth.issuedAtMs + 1;
     const input = {
-      signer, coordinator, capability, authorization: auth, canonical,
+      signer, coordinator, capability, authorization: auth, canonical, keyRegistry,
       effectId: 'restore-v3-multi-target',
       assertConsumed: (payloadSha256: string) => {
         assert.equal(payloadSha256, capability.payloadSha256);
@@ -811,6 +814,52 @@ test('v3 Owner proof binds the complete target and predecessor sets and atomical
     assert.equal(await commitOwnerProofTargetSetV3(input), 'already_recorded');
   } finally {
     directory.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+
+test('Owner proof key lifecycle is durable, monotonic and fail-closed across reopen', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-key-registry-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  let reopened: ReturnType<typeof openNativeReceiptStoreDirectory> | undefined;
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const registry = new NativeOwnerProofKeyRegistry(directory, coordinator, () => 1_900_000_000_000);
+    assert.equal(registry.state('unknown-key'), 'unknown');
+    assert.throws(() => registry.assertCanSign('unknown-key'), /owner_proof_signing_key_not_active/);
+    assert.throws(() => registry.assertCanVerify('unknown-key'), /owner_proof_verification_key_not_trusted/);
+
+    const active = registry.registerActive('owner-lifecycle-test-key');
+    assert.equal(active.state, 'active');
+    assert.equal(active.generation, 1);
+    registry.assertCanSign('owner-lifecycle-test-key');
+    registry.assertCanVerify('owner-lifecycle-test-key');
+
+    const retired = registry.retire('owner-lifecycle-test-key', 1);
+    assert.equal(retired.state, 'retired');
+    assert.equal(retired.generation, 2);
+    assert.throws(() => registry.assertCanSign('owner-lifecycle-test-key'), /owner_proof_signing_key_not_active/);
+    registry.assertCanVerify('owner-lifecycle-test-key');
+
+    const revoked = registry.revoke('owner-lifecycle-test-key', 2);
+    assert.equal(revoked.state, 'revoked');
+    assert.throws(() => registry.assertCanVerify('owner-lifecycle-test-key'), /owner_proof_verification_key_not_trusted/);
+    assert.throws(() => registry.retire('owner-lifecycle-test-key', 3), /owner_proof_key_state_transition_denied/);
+    assert.throws(() => registry.registerActive('owner-lifecycle-test-key'), /owner_proof_key_already_registered/);
+
+    directory.close();
+    reopened = openNativeReceiptStoreDirectory(addon, root);
+    const restarted = new NativeOwnerProofKeyRegistry(
+      reopened, new NativeStoreTransactionCoordinator(reopened), () => 1_900_000_000_100,
+    );
+    assert.equal(restarted.state('owner-lifecycle-test-key'), 'revoked');
+    assert.throws(() => restarted.assertCanVerify('owner-lifecycle-test-key'), /owner_proof_verification_key_not_trusted/);
+    assert.equal(reopened.list().some((name) => name.includes('private-key')), false);
+  } finally {
+    try { directory.close(); } catch {}
+    try { reopened?.close(); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
