@@ -27,6 +27,7 @@ function memoryDirectory() {
     list() { return [...files.keys()].sort(); },
     assertEntryIdentity() {},
     sync() {},
+    close() {},
     createExclusive(name: string) {
       if (files.has(name)) throw new Error('EEXIST');
       let bytes = Buffer.alloc(0);
