@@ -103,7 +103,10 @@ def verify_checkpoint_attestation(checkpoint: dict, receipt: dict, *,
     message = signing_bytes(receipt)
     if not verifier.verify(receipt["key_id"], message, receipt["signature"]):
         raise CheckpointTrustError("Checkpoint attestation signature verification failed")
-    nonce_registry.consume(receipt["nonce"])
+    try:
+        nonce_registry.consume(receipt["nonce"])
+    except ValueError as exc:
+        raise CheckpointTrustError("Checkpoint nonce has already been used") from exc
     return {"status": "KEYED_CHECKPOINT_PREFIX_VERIFIED_IN_MEMORY",
             "checkpoint_sha256": digest, "prefix_sequence": checkpoint["global_seq"],
             "owner_id": expected_owner_id, "writes_performed": False}
