@@ -386,6 +386,7 @@ export class NativeCrossDirectoryTransactionCoordinator {
         directory.assertLocked();
         return { name, identity };
       });
+      const participantByName = new Map(participants.map(participant => [participant.name, participant.identity]));
       const operations: OperationRecord[] = [];
       const seenTargets = new Set<string>();
       for (let index = 0; index < writes.length; index += 1) {
