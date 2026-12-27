@@ -60,7 +60,7 @@ export class OwnerProofKeyAdministration {
       : null;
     const result = await authorizeOwnerArchiveSession(context, {
       operation,
-      archiveId: `owner-proof-key-${keyId}`,
+      archiveId: `owner-proof-key:${keyId}`,
       generation: expectedGeneration,
       manifestSha256,
       targetIdentity,
