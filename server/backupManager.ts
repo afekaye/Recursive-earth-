@@ -1127,7 +1127,9 @@ export function recoverStateFromBackups<T>(params: {
     }
   }
 
-  const manifests = listBackupManifests(backupDir);
+  // Recovery must enumerate manifests through the retained directory capability in native mode.
+  // A pathname fallback here would bypass the descriptor-relative backup namespace.
+  const manifests = listBackupManifests(backupDir, nativeDirectory);
   for (const m of manifests) {
     try {
       const loaded = readVerifiedBackupState(m.id, backupDir, validateState, nativeDirectory, nativeBackupTransactions);
