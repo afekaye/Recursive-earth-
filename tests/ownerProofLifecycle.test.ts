@@ -26,6 +26,9 @@ function authorization(overrides: Partial<OwnerSessionAuthorization> = {}): Owne
     archiveId: 'archive-1',
     generation: 7,
     manifestSha256: 'b'.repeat(64),
+    targetIdentity: 'store-generation-8',
+    expectedPredecessorSha256: null,
+    issuedAtMs: Date.now(),
     expiresAtMs: Date.now() + 30_000,
     nonce: 'nonce-unique-1',
     authorizationId: 'authz-unique-1',
@@ -40,8 +43,9 @@ test('Owner proof lifecycle durably reserves nonce, issues, consumes once and re
   const directoryB = openNativeReceiptStoreDirectory(addon, root);
   let reopened: ReturnType<typeof openNativeReceiptStoreDirectory> | undefined;
   try {
-    const ledgerA = new NativeOwnerProofLedger(directoryA, signer);
-    const ledgerB = new NativeOwnerProofLedger(directoryB, signer);
+    const sharedCoordinator = new NativeStoreTransactionCoordinator(directoryA);
+    const ledgerA = new NativeOwnerProofLedger(directoryA, signer, Date.now, sharedCoordinator);
+    const ledgerB = new NativeOwnerProofLedger(directoryB, signer, Date.now, sharedCoordinator);
     const auth = authorization();
     const capability = await ledgerA.reserveAndIssue(auth, 3);
     assert.equal(ledgerA.status(auth.authorizationId).state, 'issued');
@@ -57,13 +61,15 @@ test('Owner proof lifecycle durably reserves nonce, issues, consumes once and re
     const receipt = {
       effectId: 'restore-effect-1',
       targetIdentity: 'store-generation-8',
+      expectedPredecessorSha256: null,
       resultDigest: 'c'.repeat(64),
       completedAtMs: Date.now(),
       outcome: 'committed' as const,
     };
     assert.equal(ledgerB.recordEffectReceipt(auth.authorizationId, receipt), 'recorded');
     assert.equal(ledgerA.recordEffectReceipt(auth.authorizationId, receipt), 'already_recorded');
-    assert.equal(ledgerA.status(auth.authorizationId).state, 'completed');
+    assert.equal(ledgerA.status(auth.authorizationId).state, 'pending_unknown',
+      'an independently appended receipt is not evidence of an atomic protected effect');
 
     await assert.rejects(
       ledgerA.consume({ ...capability, signatureBase64: Buffer.from('tampered').toString('base64') }, auth),
@@ -75,15 +81,16 @@ test('Owner proof lifecycle durably reserves nonce, issues, consumes once and re
     );
     await assert.rejects(
       ledgerA.reserveAndIssue(authorization({ authorizationId: 'authz-duplicate-nonce' }), 3),
-      /owner_proof_immutable_record_conflict/,
+      /owner_proof_nonce_reservation_conflict/,
       'the same nonce cannot be reserved for a second authorization ID',
     );
 
     directoryA.close();
     directoryB.close();
     reopened = openNativeReceiptStoreDirectory(addon, root);
-    const restartedLedger = new NativeOwnerProofLedger(reopened, signer);
-    assert.equal(restartedLedger.status(auth.authorizationId).state, 'completed',
+    const restartCoordinator = new NativeStoreTransactionCoordinator(reopened);
+    const restartedLedger = new NativeOwnerProofLedger(reopened, signer, Date.now, restartCoordinator);
+    assert.equal(restartedLedger.status(auth.authorizationId).state, 'pending_unknown',
       'the receipt state must survive a fresh descriptor/process-style reopen');
     assert.equal(reopened.list().some((name) => name.includes('private-key')), false,
       'the signing private key is never stored in the proof directory');
@@ -101,7 +108,8 @@ test('Owner proof expiry is checked again at consume time', async () => {
   const directory = openNativeReceiptStoreDirectory(addon, root);
   let now = 1_900_000_000_000;
   try {
-    const ledger = new NativeOwnerProofLedger(directory, signer, () => now);
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const ledger = new NativeOwnerProofLedger(directory, signer, () => now, coordinator);
     const auth = authorization({ expiresAtMs: now + 1_000, authorizationId: 'authz-expiring', nonce: 'nonce-expiring' });
     const capability = await ledger.reserveAndIssue(auth, 1);
     now += 1_001;
@@ -120,7 +128,8 @@ test('Owner proof issue retry survives clock changes and signing-key rotation; c
   const directory = openNativeReceiptStoreDirectory(addon, root);
   let now = 1_900_000_000_000;
   try {
-    const oldLedger = new NativeOwnerProofLedger(directory, signer, () => now);
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const oldLedger = new NativeOwnerProofLedger(directory, signer, () => now, coordinator);
     const auth = authorization({
       authorizationId: 'authz-key-rotation',
       nonce: 'nonce-key-rotation',
@@ -138,7 +147,7 @@ test('Owner proof issue retry survives clock changes and signing-key rotation; c
       },
     };
     now += 10;
-    const rotatedLedger = new NativeOwnerProofLedger(directory, rotatingSigner, () => now);
+    const rotatedLedger = new NativeOwnerProofLedger(directory, rotatingSigner, () => now, coordinator);
     const retried = await rotatedLedger.reserveAndIssue(auth, 4);
     assert.equal(retried.keyId, 'owner-test-key-v1');
     assert.equal(retried.signatureBase64, original.signatureBase64);
@@ -158,10 +167,13 @@ test('Owner effect receipt retry preserves the first durable completion record',
   const directory = openNativeReceiptStoreDirectory(addon, root);
   let now = 1_900_000_000_000;
   try {
-    const ledger = new NativeOwnerProofLedger(directory, signer, () => now);
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const ledger = new NativeOwnerProofLedger(directory, signer, () => now, coordinator);
     const auth = authorization({
       authorizationId: 'authz-effect-retry',
       nonce: 'nonce-effect-retry',
+      targetIdentity: 'store-generation-12',
+      expectedPredecessorSha256: null,
       expiresAtMs: now + 30_000,
     });
     const capability = await ledger.reserveAndIssue(auth, 5);
@@ -169,6 +181,7 @@ test('Owner effect receipt retry preserves the first durable completion record',
     const receipt = {
       effectId: 'restore-effect-retry',
       targetIdentity: 'store-generation-12',
+      expectedPredecessorSha256: null,
       resultDigest: 'e'.repeat(64),
       completedAtMs: now + 1,
       outcome: 'committed' as const,
@@ -184,7 +197,7 @@ test('Owner effect receipt retry preserves the first durable completion record',
       resultDigest: 'f'.repeat(64),
       completedAtMs: now,
     }), /owner_proof_effect_receipt_conflict/);
-    assert.equal(ledger.status(auth.authorizationId).state, 'completed');
+    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
   } finally {
     try { directory.close(); } catch {}
     fs.rmSync(root, { recursive: true, force: true });
@@ -197,18 +210,27 @@ test('local protected effect and Owner receipt commit under one journal with com
   const addon = loadNativeReceiptDescriptorAddon();
   const directory = openNativeReceiptStoreDirectory(addon, root);
   try {
-    const ledger = new NativeOwnerProofLedger(directory, signer);
-    const auth = authorization({
-      authorizationId: 'authz-local-effect',
-      nonce: 'nonce-local-effect',
-      expiresAtMs: Date.now() + 30_000,
-    });
-    const proof = await ledger.reserveAndIssue(auth, 6);
-    assert.equal(await ledger.consume(proof, auth), 'consumed');
+    const initialCoordinator = new NativeStoreTransactionCoordinator(directory);
+    const ledger = new NativeOwnerProofLedger(directory, signer, Date.now, initialCoordinator);
     const oldBytes = Buffer.from('generation-1');
     const nextBytes = Buffer.from('generation-2-protected');
     fs.writeFileSync(path.join(root, 'protected-state.json'), oldBytes);
     const expected = createHash('sha256').update(oldBytes).digest('hex');
+    const auth = authorization({
+      authorizationId: 'authz-local-effect',
+      nonce: 'nonce-local-effect',
+      targetIdentity: 'protected-state.json',
+      expectedPredecessorSha256: expected,
+      expiresAtMs: Date.now() + 30_000,
+    });
+    const proof = await ledger.reserveAndIssue(auth, 6);
+    assert.equal(await ledger.consume(proof, auth), 'consumed');
+    assert.throws(() => ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
+      effectId: 'effect-local-wrong-target',
+      targetName: 'different-protected-state.json',
+      expectedCurrentSha256: expected,
+      bytes: nextBytes,
+    }), /owner_proof_effect_scope_mismatch/);
     assert.equal(ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
       effectId: 'effect-local-1',
       targetName: 'protected-state.json',
@@ -235,22 +257,56 @@ test('local protected effect and Owner receipt commit under one journal with com
   }
 });
 
+test('an already-present desired target without its atomic receipt remains pending unknown', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-preexisting-target-'));
+  const addon = loadNativeReceiptDescriptorAddon();
+  const directory = openNativeReceiptStoreDirectory(addon, root);
+  try {
+    const coordinator = new NativeStoreTransactionCoordinator(directory);
+    const ledger = new NativeOwnerProofLedger(directory, signer, Date.now, coordinator);
+    const desired = Buffer.from('already-present-target');
+    fs.writeFileSync(path.join(root, 'protected-state.json'), desired);
+    const auth = authorization({
+      authorizationId: 'authz-preexisting-target',
+      nonce: 'nonce-preexisting-target',
+      targetIdentity: 'protected-state.json',
+      expectedPredecessorSha256: null,
+      expiresAtMs: Date.now() + 30_000,
+    });
+    const proof = await ledger.reserveAndIssue(auth, 8);
+    assert.equal(await ledger.consume(proof, auth), 'consumed');
+    assert.throws(() => ledger.commitLocalEffectWithReceipt(auth.authorizationId, {
+      effectId: 'effect-preexisting-target',
+      targetName: 'protected-state.json',
+      expectedCurrentSha256: null,
+      bytes: desired,
+    }), /owner_proof_effect_receipt_pending_unknown/);
+    assert.equal(ledger.status(auth.authorizationId).state, 'pending_unknown');
+  } finally {
+    try { directory.close(); } catch {}
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('fresh-process recovery completes a local protected effect and its receipt together', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-owner-proof-effect-crash-'));
   const addon = loadNativeReceiptDescriptorAddon();
   const directory = openNativeReceiptStoreDirectory(addon, root);
   let reopened: ReturnType<typeof openNativeReceiptStoreDirectory> | undefined;
   try {
-    const auth = authorization({
-      authorizationId: 'authz-local-effect-crash',
-      nonce: 'nonce-local-effect-crash',
-      expiresAtMs: Date.now() + 30_000,
-    });
     const oldBytes = Buffer.from('state-before');
     const nextBytes = Buffer.from('state-after');
     fs.writeFileSync(path.join(root, 'protected-state.json'), oldBytes);
     const expected = createHash('sha256').update(oldBytes).digest('hex');
-    const ledger = new NativeOwnerProofLedger(directory, signer);
+    const auth = authorization({
+      authorizationId: 'authz-local-effect-crash',
+      nonce: 'nonce-local-effect-crash',
+      targetIdentity: 'protected-state.json',
+      expectedPredecessorSha256: expected,
+      expiresAtMs: Date.now() + 30_000,
+    });
+    const initialCoordinator = new NativeStoreTransactionCoordinator(directory);
+    const ledger = new NativeOwnerProofLedger(directory, signer, Date.now, initialCoordinator);
     const proof = await ledger.reserveAndIssue(auth, 7);
     assert.equal(await ledger.consume(proof, auth), 'consumed');
 
