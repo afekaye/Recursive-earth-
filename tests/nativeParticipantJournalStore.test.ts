@@ -4,8 +4,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   createParticipantJournal,
   createParticipantRecord,
+  createGlobalIntent,
+  deriveAppliedParticipantJournal,
 } from '../server/globalTransactionProtocol.ts';
 import { NativeParticipantJournalStore } from '../server/receiptArchive/nativeParticipantJournalStore.ts';
+import { reopenGlobalParticipants } from '../server/receiptArchive/nativeParticipantResolver.ts';
 
 function sha(value: string): string { return createHash('sha256').update(value).digest('hex'); }
 
@@ -14,6 +17,7 @@ function memoryDirectory() {
   let locked = false;
   const capability = {
     assertPrivate() {},
+    getMountIdentity() { return { identityAbiVersion: 4, mntIdUnique: 99n, mntIdUniqueValid: true as const }; },
     getDirectoryIdentity() {
       return { identityAbiVersion: 5, dev64: 55n, ino64: 77n, mode: 0o40700, uid: 1000, gid: 1000, identityValid: true as const };
     },
@@ -89,6 +93,58 @@ test('participant identity and append-only journal survive a fresh store instanc
   assert.throws(() => restarted.readParticipant(sha('different policy')), /participant_identity_or_policy_changed/);
 });
 
+
+
+test('restart resolver opens only allowlisted roots and captures fresh mount identity', () => {
+  const epoch = randomUUID(), transaction = randomUUID();
+  const coordinatorDir = memoryDirectory();
+  const roots = [memoryDirectory(), memoryDirectory()];
+  const policies = [sha('policy-a'), sha('policy-b')];
+  const records = roots.map((root, index) => {
+    const store = new NativeParticipantJournalStore(root.capability, coordinatorDir.capability);
+    const record = createParticipantRecord({
+      trusted_root: `/srv/recursive-earth/participant-${index}`,
+      directory_identity: { dev64: '55', ino64: '77', mode: 0o40700, uid: 1000, gid: 1000 },
+      policy_sha256: policies[index],
+    });
+    store.registerParticipant(record, policies[index]);
+    const payload = Buffer.from(`participant-${index}-result`);
+    const payloadSha = createHash('sha256').update(payload).digest('hex');
+    const stagedName = store.stageOperationPayload(transaction, 0, payload);
+    const prepared = createParticipantJournal({
+      format_version: 1, participant_id: record.participant_id, epoch_id: epoch, transaction_id: transaction,
+      sequence: 1, previous_journal_sha256: null,
+      operations: [{ name: `state-${index}.json`, staged_name: stagedName, predecessor_sha256: null,
+        result_sha256: payloadSha, byte_length: payload.byteLength }],
+      phase: 'prepared', created_at: new Date().toISOString(),
+    });
+    store.stagePreparedJournal(null, prepared);
+    return { record, prepared, policy: policies[index], root };
+  });
+  const participants = records.map(item => ({
+    participant_id: item.record.participant_id,
+    participant_record_sha256: item.record.record_sha256,
+    expected_journal_sha256: null,
+    prepared_journal_sha256: item.prepared.journal_sha256,
+    next_journal_sha256: deriveAppliedParticipantJournal(item.prepared).journal_sha256,
+  })).sort((a, b) => a.participant_id < b.participant_id ? -1 : 1);
+  const intent = createGlobalIntent({ format_version: 1, epoch_id: epoch, transaction_id: transaction,
+    participants, created_at: new Date().toISOString() });
+  const byRoot = new Map(records.map(item => [item.record.trusted_root, item.root.capability]));
+  const addon = { openTrusted: (root: string) => byRoot.get(root) } as never;
+  const allowlist = new Map(records.map(item => [item.record.participant_id, {
+    participant_id: item.record.participant_id, trusted_root: item.record.trusted_root, policy_sha256: item.policy,
+  }]));
+  const reopened = reopenGlobalParticipants(intent, allowlist, addon, coordinatorDir.capability);
+  assert.equal(reopened.participants.size, 2);
+  for (const item of records) {
+    assert.equal(reopened.mountIdentityByParticipant.get(item.record.participant_id)?.mntIdUnique, 99n);
+    assert.equal(reopened.policyDigestByParticipant.get(item.record.participant_id), item.policy);
+  }
+  reopened.close();
+  assert.throws(() => reopenGlobalParticipants(intent, new Map(), addon, coordinatorDir.capability),
+    /global_transaction_participant_not_allowlisted/);
+});
 
 test('prepared participant manifest is durable only when every staged payload hash and length match', () => {
   const participantDir = memoryDirectory();
