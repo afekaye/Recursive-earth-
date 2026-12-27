@@ -9,6 +9,13 @@ const MAX_RECORD_BYTES = 16 * 1024;
 
 export type OwnerProofKeyState = 'active' | 'retired' | 'revoked' | 'unknown';
 
+interface OwnerProofActiveKeyHead {
+  formatVersion?: number;
+  generation?: number;
+  keyId?: string | null;
+  keyGeneration?: number;
+}
+
 export interface OwnerProofKeyStateRecord {
   readonly formatVersion: 1;
   readonly keyId: string;
@@ -199,9 +206,9 @@ export class NativeOwnerProofKeyRegistry {
     const currentActiveBytes = this.readOptionalRecord(activeHeadName);
     const currentActiveSha = currentActiveBytes ? sha256(currentActiveBytes) : null;
     if (currentActiveSha !== expectedActiveHeadSha256) throw new Error('owner_proof_active_key_head_conflict');
-    let currentActive: { formatVersion?: number; generation?: number; keyId?: string | null; keyGeneration?: number } | null = null;
+    let currentActive: OwnerProofActiveKeyHead | null = null;
     if (currentActiveBytes) {
-      try { currentActive = JSON.parse(currentActiveBytes.toString('utf8')) as typeof currentActive; }
+      try { currentActive = JSON.parse(currentActiveBytes.toString('utf8')) as OwnerProofActiveKeyHead; }
       catch { throw new Error('owner_proof_active_key_head_corrupt'); }
       if (currentActive?.formatVersion !== 1 || !Number.isSafeInteger(currentActive.generation) ||
           (currentActive.keyId !== null && (typeof currentActive.keyId !== 'string' || !SAFE_KEY_ID.test(currentActive.keyId))) ||
@@ -309,8 +316,8 @@ export class NativeOwnerProofKeyRegistry {
   activeKeyId(): string | null {
     const bytes = this.readOptionalRecord('.owner-proof-active-key.head');
     if (!bytes) return null;
-    let value: { formatVersion?: number; generation?: number; keyId?: string | null; keyGeneration?: number };
-    try { value = JSON.parse(bytes.toString('utf8')) as typeof value; }
+    let value: OwnerProofActiveKeyHead;
+    try { value = JSON.parse(bytes.toString('utf8')) as OwnerProofActiveKeyHead; }
     catch { throw new Error('owner_proof_active_key_head_corrupt'); }
     if (value.formatVersion !== 1 || !Number.isSafeInteger(value.generation) ||
         (value.keyId !== null && (typeof value.keyId !== 'string' || !SAFE_KEY_ID.test(value.keyId))) ||
