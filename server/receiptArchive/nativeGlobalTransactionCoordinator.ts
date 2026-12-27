@@ -49,22 +49,42 @@ export class NativeGlobalTransactionCoordinator {
     return this.globalStore.runWithCoordinatorLock(() => {
       // Resolve earlier durable intents before admitting a successor.
       this.recoverAll();
-      // Validate the proposed body before any durable publication. The shared
-      // coordinator scope is already held, and participant reads re-enter it.
       const proposed = createGlobalIntent(body);
-      this.assertPredecessors(proposed);
-      const sealed = this.globalStore.writeGlobalIntent(body);
-      try {
-        this.onPhase?.('after_global_intent_durable');
-        return this.rollForward(validateGlobalIntent(sealed));
-      } catch (error) {
-        // Once intent publication succeeds, any incomplete roll-forward is a
-        // durable uncertainty. Retain the shared global lock until process or
-        // capability teardown; recovery must run in a fresh process.
-        this.globalStore.poisonCoordinatorLock();
-        throw error;
-      }
+      // Acquire every participant lock after the global fence and retain all
+      // locks in stable participant-ID order through intent, journals, receipts
+      // and the terminal global receipt. No participant is released mid-commit.
+      return this.withParticipantLocks(proposed.participants.map(item => item.participant_id), () => {
+        this.assertPredecessors(proposed);
+        const sealed = this.globalStore.writeGlobalIntent(body);
+        try {
+          this.onPhase?.('after_global_intent_durable');
+          return this.rollForward(validateGlobalIntent(sealed));
+        } catch (error) {
+          // Once intent publication succeeds, any incomplete roll-forward is a
+          // durable uncertainty. Retain the global lock and all participant locks
+          // until capability/process teardown; recovery must run in a fresh process.
+          this.globalStore.poisonCoordinatorLock();
+          throw error;
+        }
+      });
     });
+  }
+
+  private withParticipantLocks<T>(participantIds: readonly string[], run: () => T): T {
+    const ordered = [...participantIds].sort();
+    if (ordered.length < 2 || new Set(ordered).size !== ordered.length) {
+      throw new Error('global_transaction_participant_lock_set_invalid');
+    }
+    const stores = ordered.map(id => {
+      const store = this.participants.get(id);
+      if (!store) throw new Error('global_transaction_participant_unavailable');
+      return store;
+    });
+    const acquire = (index: number): T => {
+      if (index === stores.length) return run();
+      return stores[index].runWithParticipantLock(() => acquire(index + 1));
+    };
+    return acquire(0);
   }
 
   recoverAll(): GlobalReceipt[] {
@@ -110,7 +130,8 @@ export class NativeGlobalTransactionCoordinator {
 
   private rollForward(rawIntent: GlobalIntent): GlobalReceipt {
     const intent = validateGlobalIntent(rawIntent);
-    return this.globalStore.runWithCoordinatorLock(() => {
+    return this.globalStore.runWithCoordinatorLock(() =>
+      this.withParticipantLocks(intent.participants.map(item => item.participant_id), () => {
       // A terminal receipt makes this intent historical and complete. Participant
       // journals may legitimately have advanced since then, so validate the
       // terminal receipt chain before inspecting the current journal head.
@@ -221,6 +242,6 @@ export class NativeGlobalTransactionCoordinator {
       if (!existingGlobal) this.onPhase?.('after_terminal_global_receipt_published');
       assertGlobalReceiptCompletesIntent(intent, participantReceipts, globalReceipt);
       return globalReceipt;
-    });
-}
+    }));
+  }
 }
