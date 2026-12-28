@@ -1162,7 +1162,7 @@ test('development-only completion journal adapter is not wired into production s
   }
   for (const sourceFile of sourceFiles) {
     const source = fs.readFileSync(sourceFile, 'utf8');
-    assert.doesNotMatch(source, /\\bFileCompletionAgentJournal\\b/, `development-only journal class must not be wired into production module: ${path.relative(process.cwd(), sourceFile)}`);
-    assert.doesNotMatch(source, /from\\s+['\"][^'\"]*completionAgentJournal(?:\\.ts)?['\"]/i, `production module must not import the development-only journal: ${path.relative(process.cwd(), sourceFile)}`);
+    assert.doesNotMatch(source, /\bFileCompletionAgentJournal\b/, `development-only journal class must not be wired into production module: ${path.relative(process.cwd(), sourceFile)}`);
+    assert.doesNotMatch(source, /from\s+['"][^'"]*completionAgentJournal(?:\.ts)?['"]/i, `production module must not import the development-only journal: ${path.relative(process.cwd(), sourceFile)}`);
   }
 });
