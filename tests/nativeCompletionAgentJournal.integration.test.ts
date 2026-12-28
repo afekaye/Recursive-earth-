@@ -59,12 +59,21 @@ const verifier = async (_proof: unknown, task: CompletionTask) => ({
   verified_at: '2026-12-17T00:01:02.000Z',
 });
 
-test('native completion journal pins one private directory for lock, snapshot, publish, sync and read-back', async () => {
+test('native completion journal never calls legacy pathname lock read/removal', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-native-journal-'));
   const directory = addon.openTrusted(root);
   try {
     const journalPath = path.join(root, 'completion.journal.json');
-    const journal = new FileCompletionAgentJournal(journalPath, fs, verifier, directory);
+    const nativeOnlyIo = new Proxy(fs, {
+      get(target, property) {
+        if (property === 'readFileSync' || property === 'unlinkSync') {
+          return () => { throw new Error(`legacy pathname lock operation is forbidden in native mode: ${String(property)}`); };
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }) as typeof fs;
+    const journal = new FileCompletionAgentJournal(journalPath, nativeOnlyIo, verifier, directory);
     await journal.createIfAbsent(base, event(base, 'created', 'native-event-created'));
     const leased = claimCompletionTask(base, 'worker-native', 'native-lease', '2026-12-17T00:01:00.000Z', 30_000);
     assert.equal(await journal.commit(base.task_id, 0, leased, event(leased, 'leased', 'native-event-leased')), 'committed');

@@ -1144,3 +1144,25 @@ test('Owner approval rejects stale task revision or mismatched payload scope wit
     f.cleanup();
   }
 });
+
+
+test('development-only completion journal adapter is not wired into production server modules', () => {
+  const serverRoot = path.resolve('server');
+  const pending = [serverRoot];
+  const sourceFiles: string[] = [path.resolve('server.ts')];
+  while (pending.length > 0) {
+    const current = pending.pop()!;
+    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
+      const candidate = path.join(current, entry.name);
+      if (entry.isDirectory()) pending.push(candidate);
+      else if (entry.isFile() && candidate.endsWith('.ts') && candidate !== path.join(serverRoot, 'completionAgentJournal.ts')) {
+        sourceFiles.push(candidate);
+      }
+    }
+  }
+  for (const sourceFile of sourceFiles) {
+    const source = fs.readFileSync(sourceFile, 'utf8');
+    assert.doesNotMatch(source, /\bFileCompletionAgentJournal\b/, `development-only journal class must not be wired into production module: ${path.relative(process.cwd(), sourceFile)}`);
+    assert.doesNotMatch(source, /from\s+['"][^'"]*completionAgentJournal(?:\.ts)?['"]/i, `production module must not import the development-only journal: ${path.relative(process.cwd(), sourceFile)}`);
+  }
+});
