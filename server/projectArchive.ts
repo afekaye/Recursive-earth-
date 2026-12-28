@@ -30,6 +30,32 @@ const EXCLUDED_EXACT_FILES = new Set(['.DS_Store', 'Thumbs.db', 'debug.keystore'
 
 const MAX_ARCHIVE_FILES = 10_000;
 const MAX_ARCHIVE_RAW_BYTES = 128 * 1024 * 1024; // 128 MB safety ceiling
+const MAX_ARCHIVE_DEPTH = 64;
+const MAX_ARCHIVE_COMPONENT_NAME_BYTES = 255;
+const MAX_ARCHIVE_ENTRY_NAME_BYTES = 4_096;
+const ZIP_UINT16_MAX = 0xffff;
+const ZIP_UINT32_MAX = 0xffff_ffff;
+
+function assertZipField(value: number, field: string, maximum: number): void {
+  if (!Number.isSafeInteger(value) || value < 0 || value > maximum) {
+    throw new Error(`Project archive exceeds classic ZIP ${field} field limits.`);
+  }
+}
+
+export function validateProjectArchiveEntryName(relativePath: string, componentName: string): void {
+  const componentBytes = Buffer.byteLength(componentName, 'utf8');
+  const entryBytes = Buffer.byteLength(relativePath, 'utf8');
+  if (componentBytes === 0 || componentBytes > MAX_ARCHIVE_COMPONENT_NAME_BYTES ||
+      entryBytes === 0 || entryBytes > MAX_ARCHIVE_ENTRY_NAME_BYTES) {
+    throw new Error('Project archive entry name exceeds the UTF-8 name safety limit.');
+  }
+}
+
+export function assertProjectArchiveDepth(depth: number): void {
+  if (!Number.isSafeInteger(depth) || depth < 0 || depth > MAX_ARCHIVE_DEPTH) {
+    throw new Error('Project archive exceeds maximum directory depth safety limit.');
+  }
+}
 
 export interface ProjectArchiveFileIdentity {
   dev: number;
@@ -201,7 +227,9 @@ function collectProjectFiles(
   prefix: string,
   out: CollectedProjectArchiveFile[],
   state: { totalRawBytes: number },
+  depth = 0,
 ): void {
+  assertProjectArchiveDepth(depth);
   const entries = currentDir.listEntries().sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
     // Names are single directory components returned by getdents; all subsequent
@@ -216,6 +244,7 @@ function collectProjectFiles(
     }
     if (entry.type === 'symlink' || entry.type === 'other') continue;
     const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
+    validateProjectArchiveEntryName(relativePath, entry.name);
     if (entry.type === 'directory') {
       if (EXCLUDED_DIRS.has(entry.name)) continue;
       const child = currentDir.openChildArchive(entry.name, entry);
@@ -224,7 +253,7 @@ function collectProjectFiles(
         // identity (seconds plus nanoseconds) at the pathname-to-descriptor
         // transition. The parent's final snapshot below checks it again after
         // recursion without converting timestamps through millisecond doubles.
-        collectProjectFiles(child, relativePath, out, state);
+        collectProjectFiles(child, relativePath, out, state, depth + 1);
         currentDir.assertChildArchiveIdentity(entry.name, child);
       } finally {
         child.close();
@@ -277,6 +306,8 @@ export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): 
   for (const item of collected) {
     const raw = item.raw;
     const nameBuf = Buffer.from(item.relativePath, 'utf8');
+    assertZipField(nameBuf.length, 'filename length', ZIP_UINT16_MAX);
+    assertZipField(raw.length, 'uncompressed size', ZIP_UINT32_MAX);
     const checksum = crc32(raw);
     const { dosTime, dosDate } = toDosDateTime(item.mtime);
 
@@ -284,6 +315,9 @@ export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): 
     const useDeflate = raw.length > 0 && deflated.length < raw.length;
     const method = useDeflate ? 8 : 0;
     const payload = useDeflate ? deflated : raw;
+    assertZipField(payload.length, 'compressed size', ZIP_UINT32_MAX);
+    assertZipField(offset, 'local-header offset', ZIP_UINT32_MAX);
+    assertZipField(collected.length, 'entry count', ZIP_UINT16_MAX);
 
     // Local File Header (30 bytes + filename)
     const localHeader = Buffer.alloc(30);
@@ -326,6 +360,9 @@ export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): 
   }
 
   const centralDirBuffer = Buffer.concat(centralChunks);
+  assertZipField(centralDirBuffer.length, 'central-directory size', ZIP_UINT32_MAX);
+  assertZipField(offset, 'central-directory offset', ZIP_UINT32_MAX);
+  assertZipField(collected.length, 'entry count', ZIP_UINT16_MAX);
 
   // End of Central Directory Record (22 bytes)
   const eocd = Buffer.alloc(22);
@@ -338,6 +375,8 @@ export function buildRecursiveEarthProjectZip(rootDir: string = process.cwd()): 
   eocd.writeUInt32LE(offset, 16); // Offset of start of central directory
   eocd.writeUInt16LE(0, 20); // Comment length
 
+  const zipEndOffset = offset + centralDirBuffer.length + eocd.length;
+  assertZipField(zipEndOffset, 'archive size', ZIP_UINT32_MAX);
   const buffer = Buffer.concat([...localChunks, centralDirBuffer, eocd]);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');

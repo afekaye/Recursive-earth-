@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { readRegularFileNoFollow } from '../server/projectArchive';
+import { assertProjectArchiveDepth, readRegularFileNoFollow, validateProjectArchiveEntryName } from '../server/projectArchive';
 import { buildRecursiveEarthProjectZip as buildServerProjectArchive } from '../server/projectArchive.ts';
 import { buildRecursiveEarthProjectZip as buildLegacyProjectArchiveEntry } from '../projectArchive.ts';
 
@@ -81,4 +81,17 @@ test('descriptor-pinned archive reader rejects mutation during the descriptor re
 
 test('legacy root projectArchive entrypoint delegates to the descriptor-pinned server implementation', () => {
   assert.equal(buildLegacyProjectArchiveEntry, buildServerProjectArchive);
+});
+
+test('project archive traversal enforces a finite directory depth', () => {
+  assert.doesNotThrow(() => assertProjectArchiveDepth(64));
+  assert.throws(() => assertProjectArchiveDepth(65), /maximum directory depth/i);
+  assert.throws(() => assertProjectArchiveDepth(-1), /maximum directory depth/i);
+});
+
+test('project archive entry names enforce UTF-8 component and relative-path byte limits', () => {
+  assert.doesNotThrow(() => validateProjectArchiveEntryName('src/index.ts', 'index.ts'));
+  assert.throws(() => validateProjectArchiveEntryName('x'.repeat(4_097), 'x'), /UTF-8 name safety limit/i);
+  assert.throws(() => validateProjectArchiveEntryName('x'.repeat(256), 'x'.repeat(256)), /UTF-8 name safety limit/i);
+  assert.throws(() => validateProjectArchiveEntryName('folder/file.ts', ''), /UTF-8 name safety limit/i);
 });
