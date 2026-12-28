@@ -54,7 +54,7 @@ const EXCLUDED_FILE_SUFFIXES = [
 ];
 
 const SENSITIVE_FILE_NAME_PATTERNS = [
-  /(^|[._-])(?:credential|credentials|secret|secrets|private[-_]?key|service[-_]?account|client[-_]?secret|access[-_]?token|refresh[-_]?token)(?:[._-]|$)/i,
+  /(^|[._-])(?:credential|credentials|secret|secrets|private[-_]?key|privatekey|(?:api|auth|client|signing|encryption|kms)[-_]?key|service[-_]?account|client[-_]?secret|access[-_]?token|refresh[-_]?token)(?:[._-]|$)/i,
   /^firebase-adminsdk[-_.].*\.json$/i,
   /^service[-_]?account(?:[-_.].*)?\.json$/i,
 ];
@@ -184,7 +184,7 @@ function toDosDateTime(mtime: Date): { dosTime: number; dosDate: number } {
 }
 
 function isAiStudioAssetPath(relativePath: string): boolean {
-  const segments = relativePath.replace(/\\\\/g, '/').toLowerCase().split('/').filter(Boolean);
+  const segments = relativePath.replace(/\\/g, '/').toLowerCase().split('/').filter(Boolean);
   return segments.some((segment, index) =>
     segment === 'assets' &&
     ['aistudio', 'ai-studio', 'ai_studio', 'google-ai-studio'].includes(segments[index + 1] ?? '')
@@ -193,7 +193,7 @@ function isAiStudioAssetPath(relativePath: string): boolean {
 
 export function shouldExcludeProjectArchiveDirectory(name: string, relativePath = name): boolean {
   const lowerName = name.toLowerCase();
-  const segments = relativePath.replace(/\\\\/g, '/').toLowerCase().split('/').filter(Boolean);
+  const segments = relativePath.replace(/\\/g, '/').toLowerCase().split('/').filter(Boolean);
   if (EXCLUDED_DIRS.has(lowerName)) return true;
   if (segments.length === 1 && ROOT_RUNTIME_DIRS.has(lowerName)) return true;
   if (segments.some((segment) => EXCLUDED_DIRS.has(segment))) return true;

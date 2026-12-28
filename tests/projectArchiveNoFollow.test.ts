@@ -150,11 +150,14 @@ test('project archive excludes environment variants, secret material, runtime da
     ['state.db-wal', 'state.db-wal'],
     ['signing-key.pem', 'signing-key.pem'],
     ['client-secret.json', 'client-secret.json'],
+    ['api-key.json', 'api-key.json'],
+    ['signing-key.json', 'signing-key.json'],
     ['project.zip', 'project.zip'],
     ['snapshot.tar.gz', 'snapshot.tar.gz'],
     ['bundle.map', 'dist/bundle.map'],
     ['artifact.tsbuildinfo', 'artifact.tsbuildinfo'],
     ['model.bin', 'src/assets/AIStudio/model.bin'],
+    ['model.bin', 'src/assets/google-ai-studio/model.bin'],
   ]) {
     assert.equal(shouldExcludeProjectArchiveFile(name, relativePath), true, relativePath);
   }
