@@ -15,18 +15,49 @@ export interface ProjectArchiveResult {
   entries: string[];
 }
 
+// Archive export is a source-code handoff, not a runtime-state or secret export.
+// Directory matching is case-insensitive and applies to every path segment.
 const EXCLUDED_DIRS = new Set([
-  'node_modules',
-  'dist',
-  'build',
-  'coverage',
-  '.git',
-  'backups',
-  '.tmp',
-  'tmp',
-]);
+  '.git', '.hg', '.svn',
+  'node_modules', 'vendor',
+  'dist', 'build', 'coverage', '.next', '.nuxt', '.output', '.svelte-kit',
+  '.cache', '.parcel-cache', '.turbo', '.vite', '.angular', '.vercel', '.netlify',
+  'playwright-report', 'test-results',
+  'backup', 'backups', 'tmp', '.tmp', 'temp', '.temp',
+  'log', 'logs',
+  '.ssh', '.aws', '.azure', '.gcloud', '.kube', '.docker', '.config',
+  '.local', '.private', '.secrets', 'secrets', 'credentials',
+  'certs', 'certificates', 'private-keys',
+  'storage', 'uploads', 'runtime', 'state',
+].map((name) => name.toLowerCase()));
 
-const EXCLUDED_EXACT_FILES = new Set(['.DS_Store', 'Thumbs.db', 'debug.keystore']);
+// Runtime data directories are excluded only at the project root. In particular,
+// src/data is source code and remains eligible for export.
+const ROOT_RUNTIME_DIRS = new Set(['data']);
+
+const EXCLUDED_EXACT_FILES = new Set([
+  '.ds_store', 'thumbs.db', 'debug.keystore',
+  '.npmrc', '.netrc', '.pypirc', '.git-credentials',
+  'credentials', 'credentials.json', 'secrets.json',
+  'service-account.json', 'serviceaccount.json',
+  'id_rsa', 'id_ed25519',
+].map((name) => name.toLowerCase()));
+
+const EXCLUDED_FILE_SUFFIXES = [
+  '.rebackup.json', '.rebackup',
+  '.sqlite-wal', '.sqlite-shm', '.db-wal', '.db-shm',
+  '.sqlite', '.sqlite3', '.db',
+  '.pem', '.key', '.p12', '.pfx', '.jks', '.keystore', '.der',
+  '.mobileprovision', '.crt', '.cer', '.p8', '.p7b', '.p7c', '.kdbx', '.gpg', '.asc',
+  '.log', '.map', '.zip', '.tar', '.tgz', '.gz', '.7z', '.rar',
+  '.bak', '.backup', '.dump', '.pid', '.sock', '.core', '.dmp', '.tsbuildinfo',
+];
+
+const SENSITIVE_FILE_NAME_PATTERNS = [
+  /(^|[._-])(?:credential|credentials|secret|secrets|private[-_]?key|privatekey|(?:api|auth|client|signing|encryption|kms)[-_]?key|service[-_]?account|client[-_]?secret|access[-_]?token|refresh[-_]?token)(?:[._-]|$)/i,
+  /^firebase-adminsdk[-_.].*\.json$/i,
+  /^service[-_]?account(?:[-_.].*)?\.json$/i,
+];
 
 const MAX_ARCHIVE_FILES = 10_000;
 const MAX_ARCHIVE_RAW_BYTES = 128 * 1024 * 1024; // 128 MB safety ceiling
@@ -152,32 +183,32 @@ function toDosDateTime(mtime: Date): { dosTime: number; dosDate: number } {
   return { dosTime, dosDate };
 }
 
-function shouldExcludeFile(name: string, relativePath = ''): boolean {
+function isAiStudioAssetPath(relativePath: string): boolean {
+  const segments = relativePath.replace(/\\/g, '/').toLowerCase().split('/').filter(Boolean);
+  return segments.some((segment, index) =>
+    segment === 'assets' &&
+    ['aistudio', 'ai-studio', 'ai_studio', 'google-ai-studio'].includes(segments[index + 1] ?? '')
+  );
+}
+
+export function shouldExcludeProjectArchiveDirectory(name: string, relativePath = name): boolean {
+  const lowerName = name.toLowerCase();
+  const segments = relativePath.replace(/\\/g, '/').toLowerCase().split('/').filter(Boolean);
+  if (EXCLUDED_DIRS.has(lowerName)) return true;
+  if (segments.length === 1 && ROOT_RUNTIME_DIRS.has(lowerName)) return true;
+  if (segments.some((segment) => EXCLUDED_DIRS.has(segment))) return true;
+  if (isAiStudioAssetPath(relativePath)) return true;
+  return false;
+}
+
+export function shouldExcludeProjectArchiveFile(name: string, relativePath = name): boolean {
   const lower = name.toLowerCase();
-  const lowerRel = relativePath.toLowerCase();
-  if (EXCLUDED_EXACT_FILES.has(name) || EXCLUDED_EXACT_FILES.has(lower)) return true;
+  if (EXCLUDED_EXACT_FILES.has(lower)) return true;
   if (lower.startsWith('.env') && lower !== '.env.example') return true;
   if (lower.includes('.recursive-earth-state')) return true;
-  if (lowerRel.startsWith('public/assets/aistudio/') || lowerRel.includes('/assets/aistudio/')) {
-    return true;
-  }
-  if (
-    lower.endsWith('.rebackup') ||
-    lower.endsWith('.rebackup.json') ||
-    lower.endsWith('.zip') ||
-    lower.endsWith('.log') ||
-    lower.endsWith('.map') ||
-    lower.endsWith('.keystore') ||
-    lower.endsWith('.jks') ||
-    lower.endsWith('.p12') ||
-    lower.endsWith('.pfx') ||
-    lower.endsWith('.pem') ||
-    lower.endsWith('.key') ||
-    lower.endsWith('.der') ||
-    lower.endsWith('.mobileprovision')
-  ) {
-    return true;
-  }
+  if (isAiStudioAssetPath(relativePath)) return true;
+  if (EXCLUDED_FILE_SUFFIXES.some((suffix) => lower.endsWith(suffix))) return true;
+  if (SENSITIVE_FILE_NAME_PATTERNS.some((pattern) => pattern.test(lower))) return true;
   return false;
 }
 
@@ -246,7 +277,7 @@ function collectProjectFiles(
     const relativePath = prefix ? `${prefix}/${entry.name}` : entry.name;
     validateProjectArchiveEntryName(relativePath, entry.name);
     if (entry.type === 'directory') {
-      if (EXCLUDED_DIRS.has(entry.name)) continue;
+      if (shouldExcludeProjectArchiveDirectory(entry.name, relativePath)) continue;
       const child = currentDir.openChildArchive(entry.name, entry);
       try {
         // openChildArchive already checked the complete native timestamp
@@ -260,7 +291,7 @@ function collectProjectFiles(
       }
       continue;
     }
-    if (entry.type !== 'file' || shouldExcludeFile(entry.name, relativePath)) continue;
+    if (entry.type !== 'file' || shouldExcludeProjectArchiveFile(entry.name, relativePath)) continue;
     if (out.length >= MAX_ARCHIVE_FILES) {
       throw new Error('Project archive exceeds maximum file count safety limit.');
     }
