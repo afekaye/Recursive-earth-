@@ -4623,3 +4623,95 @@ test('native encrypted import stage metadata tampering fails closed and preserve
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('native encrypted import stage rejects a replaced staging-root directory after restart and preserves the moved stage', () => {
+  const fixture = isolatedBackupState();
+  const stagingRoot = path.join(fixture.root, 'native-staging-root-replacement');
+  const displacedRoot = path.join(fixture.root, 'native-staging-root-displaced');
+  fs.mkdirSync(stagingRoot, { mode: 0o700 });
+  const secretName = 'RECURSIVE_EARTH_IMPORT_STAGING_SECRET';
+  const previousSecret = process.env[secretName];
+  process.env[secretName] = 'test-only-import-stage-authentication-secret-2026';
+  const native = loadNativeReceiptDescriptorAddon();
+  const originalRoot = native.openTrusted(stagingRoot);
+  const replacementRootPath = stagingRoot;
+  const passphrase = 'test encrypted backup recovery phrase';
+  const validateState = (value: unknown): value is Record<string, unknown> =>
+    Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  let replacementRoot: ReturnType<typeof native.openTrusted> | undefined;
+  try {
+    const bundle = createEncryptedBackupBundle({ state: fixture.state, passphrase });
+    const staged = decryptAndVerifyEncryptedBackupInIsolation({
+      bundleInput: bundle,
+      passphrase,
+      stagingRootDir: stagingRoot,
+      stagingDirectoryCapability: originalRoot,
+      stageExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      validateState,
+    });
+    assert.equal(staged.ok, true, staged.error);
+    assert.ok(staged.stageName);
+
+    originalRoot.close();
+    fs.renameSync(stagingRoot, displacedRoot);
+    fs.mkdirSync(replacementRootPath, { mode: 0o700 });
+    // Move the same stage-directory inode under the replacement root so the
+    // test isolates the authenticated parent-root identity check.
+    fs.renameSync(path.join(displacedRoot, staged.stageName!), path.join(replacementRootPath, staged.stageName!));
+    replacementRoot = native.openTrusted(replacementRootPath);
+
+    const recovered = recoverNativeEncryptedImportStages({ root: replacementRoot, validateState });
+    assert.equal(recovered.recovered.length, 0);
+    assert.equal(recovered.errors.length, 1);
+    assert.match(recovered.errors[0], /native_import_stage_root_identity_changed/);
+    assert.equal(fs.existsSync(path.join(replacementRootPath, staged.stageName!)), true,
+      'stage evidence must remain in place after parent identity mismatch');
+  } finally {
+    try { replacementRoot?.close(); } catch { /* preserve primary assertion */ }
+    try { originalRoot.close(); } catch { /* original descriptor may already be closed */ }
+    if (previousSecret === undefined) delete process.env[secretName];
+    else process.env[secretName] = previousSecret;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('native encrypted import stage fails closed and preserves evidence when the staging HMAC secret rotates', () => {
+  const fixture = isolatedBackupState();
+  const stagingRoot = path.join(fixture.root, 'native-staging-secret-rotation');
+  fs.mkdirSync(stagingRoot, { mode: 0o700 });
+  const secretName = 'RECURSIVE_EARTH_IMPORT_STAGING_SECRET';
+  const previousSecret = process.env[secretName];
+  process.env[secretName] = 'test-only-import-stage-authentication-secret-2026';
+  const native = loadNativeReceiptDescriptorAddon();
+  const root = native.openTrusted(stagingRoot);
+  const passphrase = 'test encrypted backup recovery phrase';
+  const validateState = (value: unknown): value is Record<string, unknown> =>
+    Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  try {
+    const bundle = createEncryptedBackupBundle({ state: fixture.state, passphrase });
+    const staged = decryptAndVerifyEncryptedBackupInIsolation({
+      bundleInput: bundle,
+      passphrase,
+      stagingRootDir: stagingRoot,
+      stagingDirectoryCapability: root,
+      stageExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      validateState,
+    });
+    assert.equal(staged.ok, true, staged.error);
+    assert.ok(staged.stageName);
+
+    process.env[secretName] = 'rotated-test-only-import-stage-authentication-secret-2026';
+    const recovered = recoverNativeEncryptedImportStages({ root, validateState });
+    assert.equal(recovered.recovered.length, 0);
+    assert.equal(recovered.errors.length, 1);
+    assert.match(recovered.errors[0], /native_import_stage_metadata_authentication_failed/);
+    assert.equal(root.listEntries().some(entry => entry.name === staged.stageName), true,
+      'unverifiable metadata remains preserved for controlled key recovery');
+  } finally {
+    root.close();
+    if (previousSecret === undefined) delete process.env[secretName];
+    else process.env[secretName] = previousSecret;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
