@@ -4664,7 +4664,7 @@ test('native encrypted import stage rejects a replaced staging-root directory af
     const recovered = recoverNativeEncryptedImportStages({ root: replacementRoot, validateState });
     assert.equal(recovered.recovered.length, 0);
     assert.equal(recovered.errors.length, 1);
-    assert.match(recovered.errors[0], /native_import_stage_root_identity_changed/);
+    assert.match(recovered.errors[0], /native_import_stage_directory_identity_changed/);
     assert.equal(fs.existsSync(path.join(replacementRootPath, staged.stageName!)), true,
       'stage evidence must remain in place after parent identity mismatch');
   } finally {
