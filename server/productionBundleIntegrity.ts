@@ -51,7 +51,11 @@ function findEntry(
   directory: NativeReceiptDirectoryCapability,
   name: string,
 ): NativeReceiptEntryMetadata | undefined {
-  return directory.listEntries().find(entry => entry.name === name);
+  const entries = directory.listEntries();
+  if (entries.length > MAX_PRODUCTION_BUNDLE_FILES) {
+    throw new Error('bundle_directory_entry_limit_exceeded');
+  }
+  return entries.find(entry => entry.name === name);
 }
 
 function readPinnedFile(
