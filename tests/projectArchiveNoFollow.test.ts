@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { readRegularFileNoFollow } from '../server/projectArchive';
+import { buildRecursiveEarthProjectZip as buildServerProjectArchive } from '../server/projectArchive.ts';
+import { buildRecursiveEarthProjectZip as buildLegacyProjectArchiveEntry } from '../projectArchive.ts';
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-project-archive-'));
@@ -74,4 +76,9 @@ test('descriptor-pinned archive reader rejects mutation during the descriptor re
     fs.readSync = original;
     f.close();
   }
+});
+
+
+test('legacy root projectArchive entrypoint delegates to the descriptor-pinned server implementation', () => {
+  assert.equal(buildLegacyProjectArchiveEntry, buildServerProjectArchive);
 });
