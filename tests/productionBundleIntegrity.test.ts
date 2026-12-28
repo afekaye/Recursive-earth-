@@ -117,3 +117,21 @@ test('production bundle verifier rejects an oversized manifest before parsing', 
     fs.rmSync(f.root, { recursive: true, force: true });
   }
 });
+
+test('production bundle verifier reads artifacts larger than one native read in bounded chunks', () => {
+  const f = fixture();
+  try {
+    const bytes = Buffer.alloc(16 * 1024 * 1024 + 1, 0x5a);
+    fs.writeFileSync(path.join(f.dist, 'large-asset.bin'), bytes);
+    writeManifest(f.dist, { 'large-asset.bin': digest(bytes) });
+
+    const result = verifyProductionBundleIntegrityAt(f.root);
+
+    assert.equal(result.manifestPresent, true);
+    assert.equal(result.verified, true, result.details);
+    assert.equal(result.checkedFiles, 1);
+    assert.deepEqual(result.mismatchedFiles, []);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
