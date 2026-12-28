@@ -14,6 +14,7 @@ export const MAX_PRODUCTION_BUNDLE_FILE_BYTES = 128 * 1024 * 1024;
 export const MAX_PRODUCTION_BUNDLE_TOTAL_BYTES = 512 * 1024 * 1024;
 const MAX_REPORTED_MISMATCHES = 100;
 const MANIFEST_NAME = '.re-build-integrity.json';
+const MAX_NATIVE_READ_BYTES = 16 * 1024 * 1024;
 
 export interface ProductionBundleIntegrityResult {
   manifestPresent: boolean;
@@ -71,9 +72,23 @@ function readPinnedFile(
   try {
     parent.assertEntryIdentity(entry.name, file);
     file.assertIdentity(entry);
-    const bytes = file.read(maxBytes);
+    // The Node-API bridge intentionally caps each native read syscall at 16 MiB.
+    // Read the already-bounded file in chunks so valid artifacts up to the
+    // configured per-file limit are verified completely without exceeding that
+    // native API contract or silently hashing a truncated prefix.
+    const expectedBytes = Number(entry.size64);
+    const bytes = Buffer.allocUnsafe(expectedBytes);
+    let offset = 0;
+    while (offset < expectedBytes) {
+      const chunk = file.read(Math.min(expectedBytes - offset, MAX_NATIVE_READ_BYTES));
+      if (chunk.length === 0 || chunk.length > expectedBytes - offset) {
+        throw new Error('bundle_artifact_size_changed_during_read');
+      }
+      chunk.copy(bytes, offset);
+      offset += chunk.length;
+    }
     file.assertUnchanged();
-    if (BigInt(bytes.length) !== entry.size64) {
+    if (BigInt(offset) !== entry.size64) {
       throw new Error('bundle_artifact_size_changed_during_read');
     }
     return bytes;
