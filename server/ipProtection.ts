@@ -1,6 +1,5 @@
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
+import { verifyProductionBundleIntegrityAt } from './productionBundleIntegrity.ts';
 import type {
   AntiReverseEngineeringPolicy,
   DescendantApp,
@@ -378,62 +377,8 @@ export function inspectForIpExtractionAttempt(text: string): {
 // -----------------------------------------------------------------------------
 // Hardened Build Manifest Verification (Post-Build Artifact Integrity)
 // -----------------------------------------------------------------------------
-export function verifyProductionBundleIntegrity(): {
-  manifestPresent: boolean;
-  verified: boolean;
-  checkedFiles: number;
-  mismatchedFiles: string[];
-  details: string;
-} {
-  const distDir = path.resolve(process.cwd(), 'dist');
-  const manifestPath = path.join(distDir, '.re-build-integrity.json');
-  if (!fs.existsSync(manifestPath)) {
-    return {
-      manifestPresent: false,
-      verified: false,
-      checkedFiles: 0,
-      mismatchedFiles: [],
-      details: 'Production build integrity manifest not found (run npm run build to generate).',
-    };
-  }
-  try {
-    const raw = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as {
-      files: Record<string, string>;
-      generated_at: string;
-    };
-    const mismatchedFiles: string[] = [];
-    let checked = 0;
-    for (const [relPath, expectedSha] of Object.entries(raw.files || {})) {
-      const full = path.resolve(distDir, relPath);
-      if (!full.startsWith(distDir + path.sep) || !fs.existsSync(full)) {
-        mismatchedFiles.push(relPath);
-        continue;
-      }
-      const actualSha = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
-      checked++;
-      if (actualSha !== expectedSha) {
-        mismatchedFiles.push(relPath);
-      }
-    }
-    return {
-      manifestPresent: true,
-      verified: mismatchedFiles.length === 0 && checked > 0,
-      checkedFiles: checked,
-      mismatchedFiles,
-      details:
-        mismatchedFiles.length === 0
-          ? `Verified ${checked} hardened production bundle artifacts.`
-          : `Detected modified or missing bundle artifacts: ${mismatchedFiles.join(', ')}`,
-    };
-  } catch {
-    return {
-      manifestPresent: true,
-      verified: false,
-      checkedFiles: 0,
-      mismatchedFiles: ['manifest-corrupt'],
-      details: 'Production build integrity manifest could not be parsed.',
-    };
-  }
+export function verifyProductionBundleIntegrity() {
+  return verifyProductionBundleIntegrityAt();
 }
 
 // -----------------------------------------------------------------------------
