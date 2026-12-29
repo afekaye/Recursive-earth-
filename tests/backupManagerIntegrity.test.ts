@@ -4715,3 +4715,61 @@ test('native encrypted import stage fails closed and preserves evidence when the
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
+
+
+test('native encrypted import stage key rotation retains prior verification keys by authenticated key ID', () => {
+  const fixture = isolatedBackupState();
+  const stagingRoot = path.join(fixture.root, 'native-staging-keyring-rotation');
+  fs.mkdirSync(stagingRoot, { mode: 0o700 });
+  const activeIdName = 'RECURSIVE_EARTH_IMPORT_STAGING_ACTIVE_KEY_ID';
+  const keyAName = 'RECURSIVE_EARTH_IMPORT_STAGING_KEY_STAGE_A';
+  const keyBName = 'RECURSIVE_EARTH_IMPORT_STAGING_KEY_STAGE_B';
+  const previous = {
+    active: process.env[activeIdName],
+    keyA: process.env[keyAName],
+    keyB: process.env[keyBName],
+  };
+  process.env[activeIdName] = 'STAGE_A';
+  process.env[keyAName] = 'test-only-import-stage-key-A-2026-12-29';
+  process.env[keyBName] = 'test-only-import-stage-key-B-2026-12-29';
+  const native = loadNativeReceiptDescriptorAddon();
+  const root = native.openTrusted(stagingRoot);
+  const passphrase = 'test encrypted backup recovery phrase';
+  const validateState = (value: unknown): value is Record<string, unknown> =>
+    Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  try {
+    const bundle = createEncryptedBackupBundle({ state: fixture.state, passphrase });
+    const staged = decryptAndVerifyEncryptedBackupInIsolation({
+      bundleInput: bundle,
+      passphrase,
+      stagingRootDir: stagingRoot,
+      stagingDirectoryCapability: root,
+      stageExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      validateState,
+    });
+    assert.equal(staged.ok, true, staged.error);
+    assert.ok(staged.stageName);
+    const metadata = JSON.parse(
+      fs.readFileSync(path.join(stagingRoot, staged.stageName!, '.staging-meta.json'), 'utf8')
+    ) as Record<string, unknown>;
+    assert.equal(metadata.format_version, 2);
+    assert.equal(metadata.key_id, 'STAGE_A');
+
+    // Switch new writes to B while retaining A for verification of existing stages.
+    process.env[activeIdName] = 'STAGE_B';
+    const recovered = recoverNativeEncryptedImportStages({ root, validateState });
+    assert.deepEqual(recovered.errors, []);
+    assert.equal(recovered.recovered.length, 1);
+    assert.equal(recovered.recovered[0].stageId, staged.stageId);
+    assert.equal(recovered.recovered[0].backupId, bundle.backup_id);
+  } finally {
+    root.close();
+    if (previous.active === undefined) delete process.env[activeIdName];
+    else process.env[activeIdName] = previous.active;
+    if (previous.keyA === undefined) delete process.env[keyAName];
+    else process.env[keyAName] = previous.keyA;
+    if (previous.keyB === undefined) delete process.env[keyBName];
+    else process.env[keyBName] = previous.keyB;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
