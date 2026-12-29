@@ -1359,6 +1359,27 @@ type NativeEncryptedImportStageMetadataV1 = {
   mac_sha256: string;
 };
 
+type NativeEncryptedImportStageMetadataV2 =
+  Omit<NativeEncryptedImportStageMetadataV1, 'format_version' | 'mac_sha256'> & {
+    format_version: 2;
+    key_id: string;
+    mac_sha256: string;
+  };
+
+type NativeEncryptedImportStageMetadata =
+  | NativeEncryptedImportStageMetadataV1
+  | NativeEncryptedImportStageMetadataV2;
+
+const SAFE_NATIVE_IMPORT_STAGE_KEY_ID = /^[A-Z0-9][A-Z0-9_-]{0,63}$/;
+
+function activeNativeImportStageKeyId(): string {
+  const keyId = process.env.RECURSIVE_EARTH_IMPORT_STAGING_ACTIVE_KEY_ID?.trim() || 'LEGACY_V1';
+  if (!SAFE_NATIVE_IMPORT_STAGE_KEY_ID.test(keyId)) {
+    throw new Error('native_import_stage_active_key_id_invalid');
+  }
+  return keyId;
+}
+
 export type RecoveredNativeEncryptedImportStage<T> = {
   stageId: string;
   stageName: string;
@@ -1373,14 +1394,20 @@ export type RecoveredNativeEncryptedImportStage<T> = {
   state: T;
 };
 
-function nativeImportStageMacKey(): Buffer {
-  const secret = process.env.RECURSIVE_EARTH_IMPORT_STAGING_SECRET?.trim();
-  if (!secret || Buffer.byteLength(secret, 'utf8') < 32) {
-    throw new Error('RECURSIVE_EARTH_IMPORT_STAGING_SECRET must contain at least 32 UTF-8 bytes for authenticated native import staging.');
+function nativeImportStageMacKey(keyId: string, legacyV1 = false): Buffer {
+  if (!legacyV1 && !SAFE_NATIVE_IMPORT_STAGE_KEY_ID.test(keyId)) {
+    throw new Error('native_import_stage_key_id_invalid');
   }
-  return crypto.createHmac('sha256', secret)
-    .update('recursive-earth/native-encrypted-import-stage/v1', 'utf8')
-    .digest();
+  const secret = keyId === 'LEGACY_V1'
+    ? process.env.RECURSIVE_EARTH_IMPORT_STAGING_SECRET?.trim()
+    : process.env[`RECURSIVE_EARTH_IMPORT_STAGING_KEY_${keyId}`]?.trim();
+  if (!secret || Buffer.byteLength(secret, 'utf8') < 32) {
+    throw new Error('native_import_stage_authentication_key_unavailable');
+  }
+  const domain = legacyV1
+    ? 'recursive-earth/native-encrypted-import-stage/v1'
+    : `recursive-earth/native-encrypted-import-stage/v2/${keyId}`;
+  return crypto.createHmac('sha256', secret).update(domain, 'utf8').digest();
 }
 
 function nativeImportStageIdentity(directory: NativeReceiptDirectoryCapability): NativeImportStageDirectoryIdentity {
@@ -1472,9 +1499,9 @@ function publishNativeImportStageFile(
 }
 
 function signNativeImportStageMetadata(
-  metadata: Omit<NativeEncryptedImportStageMetadataV1, 'mac_sha256'>,
-): NativeEncryptedImportStageMetadataV1 {
-  const key = nativeImportStageMacKey();
+  metadata: Omit<NativeEncryptedImportStageMetadataV2, 'mac_sha256'>,
+): NativeEncryptedImportStageMetadataV2 {
+  const key = nativeImportStageMacKey(metadata.key_id);
   try {
     const mac = crypto.createHmac('sha256', key).update(JSON.stringify(metadata), 'utf8').digest('hex');
     return { ...metadata, mac_sha256: mac };
@@ -1484,11 +1511,22 @@ function signNativeImportStageMetadata(
 }
 
 function verifyNativeImportStageMetadata(
-  metadata: NativeEncryptedImportStageMetadataV1,
+  metadata: NativeEncryptedImportStageMetadata,
 ): boolean {
   const { mac_sha256, ...body } = metadata;
-  if (!/^[a-f0-9]{64}$/.test(mac_sha256)) return false;
-  const key = nativeImportStageMacKey();
+  if (typeof mac_sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(mac_sha256)) return false;
+  let key: Buffer;
+  try {
+    if (metadata.format_version === 1) {
+      key = nativeImportStageMacKey('LEGACY_V1', true);
+    } else if (metadata.format_version === 2 && SAFE_NATIVE_IMPORT_STAGE_KEY_ID.test(metadata.key_id)) {
+      key = nativeImportStageMacKey(metadata.key_id);
+    } else {
+      return false;
+    }
+  } catch {
+    return false;
+  }
   try {
     const expected = crypto.createHmac('sha256', key).update(JSON.stringify(body), 'utf8').digest();
     const actual = Buffer.from(mac_sha256, 'hex');
@@ -1521,8 +1559,9 @@ function createNativeEncryptedImportStage(params: {
     const stageIdentity = nativeImportStageIdentity(stageDirectory);
     const payloadSha256 = sha256Hex(params.payload);
     publishNativeImportStageFile(stageDirectory, 'decrypted-state.json', params.payload);
-    const metadataBody: Omit<NativeEncryptedImportStageMetadataV1, 'mac_sha256'> = {
-      format_version: 1,
+    const metadataBody: Omit<NativeEncryptedImportStageMetadataV2, 'mac_sha256'> = {
+      format_version: 2,
+      key_id: activeNativeImportStageKeyId(),
       stage_id: stageId,
       stage_name: stageName,
       backup_id: params.backupId,
@@ -1578,8 +1617,10 @@ export function recoverNativeEncryptedImportStages<T>(params: {
       const metadataBytes = readNativeImportStageFile(stageDirectory, '.staging-meta.json', 64 * 1024).bytes;
       const parsed: unknown = JSON.parse(metadataBytes.toString('utf8'));
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('native_import_stage_metadata_invalid');
-      const metadata = parsed as NativeEncryptedImportStageMetadataV1;
-      if (metadata.format_version !== 1 || metadata.stage_name !== entry.name ||
+      const metadata = parsed as NativeEncryptedImportStageMetadata;
+      if ((metadata.format_version !== 1 && metadata.format_version !== 2) ||
+          (metadata.format_version === 2 && !SAFE_NATIVE_IMPORT_STAGE_KEY_ID.test(metadata.key_id)) ||
+          metadata.stage_name !== entry.name ||
           !/^stg_[0-9a-f-]{36}$/.test(metadata.stage_id) ||
           entry.name !== `re-import-stage-${metadata.stage_id.slice(4)}` ||
           metadata.payload_file !== 'decrypted-state.json' ||
