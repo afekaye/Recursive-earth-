@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   MAX_PRODUCTION_BUNDLE_FILE_BYTES,
+  MAX_PRODUCTION_BUNDLE_READ_CHUNK_BYTES,
   verifyProductionBundleIntegrityAt,
 } from '../server/productionBundleIntegrity.ts';
 
@@ -36,6 +37,8 @@ test('production bundle verifier accepts nested files through native descriptors
     fs.writeFileSync(path.join(f.dist, 'assets', 'app.js'), bytes);
     writeManifest(f.dist, { 'assets/app.js': digest(bytes) });
 
+    assert.ok(MAX_PRODUCTION_BUNDLE_READ_CHUNK_BYTES <= 8 * 1024 * 1024);
+    assert.ok(MAX_PRODUCTION_BUNDLE_READ_CHUNK_BYTES < 16 * 1024 * 1024);
     const result = verifyProductionBundleIntegrityAt(f.root);
 
     assert.equal(result.manifestPresent, true);
@@ -84,7 +87,7 @@ test('production bundle verifier rejects symlink artifacts without following the
   }
 });
 
-test('production bundle verifier accepts artifacts larger than the native 16 MiB read ceiling', () => {
+test('production bundle verifier streams artifacts larger than the native single-read ceiling', () => {
   const f = fixture();
   try {
     const bytes = Buffer.alloc(16 * 1024 * 1024 + 1, 0x5a);
