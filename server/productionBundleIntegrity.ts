@@ -96,7 +96,6 @@ export function verifyProductionBundleIntegrityAt(
 
   let root: NativeReceiptDirectoryCapability | undefined;
   let dist: NativeReceiptDirectoryCapability | undefined;
-  const openedDirectories: NativeReceiptDirectoryCapability[] = [];
   try {
     const addon = loadNativeReceiptDescriptorAddon();
     root = addon.openTrusted(path.normalize(projectRoot));
@@ -149,41 +148,40 @@ export function verifyProductionBundleIntegrityAt(
         continue;
       }
 
+      // Keep only the current traversal chain open. Retaining every intermediate
+      // directory descriptor until the entire manifest is processed lets a
+      // manifest with many distinct paths exhaust the process descriptor limit.
       let parent = dist;
-      let failed = false;
-      for (const segment of segments.slice(0, -1)) {
-        const childEntry = findEntry(parent, segment);
-        if (!childEntry || childEntry.type !== 'directory') {
-          failed = true;
-          break;
-        }
-        try {
-          const child = parent.openChild(segment);
-          parent.assertChildIdentity(segment, child);
-          openedDirectories.push(child);
-          parent = child;
-        } catch {
-          failed = true;
-          break;
-        }
-      }
-      if (failed) {
-        mismatchedFiles.push(relativePath);
-        if (mismatchedFiles.length >= MAX_REPORTED_MISMATCHES) break;
-        continue;
-      }
-
-      const fileEntry = findEntry(parent, segments[segments.length - 1]);
-      if (!fileEntry || fileEntry.type !== 'file' ||
-          typeof fileEntry.size64 !== 'bigint' || fileEntry.size64 < 0n ||
-          fileEntry.size64 > BigInt(MAX_PRODUCTION_BUNDLE_FILE_BYTES) ||
-          aggregateBytes + fileEntry.size64 > BigInt(MAX_PRODUCTION_BUNDLE_TOTAL_BYTES)) {
-        mismatchedFiles.push(relativePath);
-        if (mismatchedFiles.length >= MAX_REPORTED_MISMATCHES) break;
-        continue;
-      }
-
+      let ownedParent: NativeReceiptDirectoryCapability | undefined;
       try {
+        for (const segment of segments.slice(0, -1)) {
+          const childEntry = findEntry(parent, segment);
+          if (!childEntry || childEntry.type !== 'directory') {
+            throw new Error('bundle_parent_directory_missing_or_invalid');
+          }
+          const child = parent.openChild(segment);
+          try {
+            parent.assertChildIdentity(segment, child);
+          } catch (error) {
+            try { child.close(); } catch { /* preserve the identity failure */ }
+            throw error;
+          }
+          const previousParent = ownedParent;
+          ownedParent = child;
+          parent = child;
+          try { previousParent?.close(); } catch {
+            throw new Error('bundle_parent_directory_close_failed');
+          }
+        }
+
+        const fileEntry = findEntry(parent, segments[segments.length - 1]);
+        if (!fileEntry || fileEntry.type !== 'file' ||
+            typeof fileEntry.size64 !== 'bigint' || fileEntry.size64 < 0n ||
+            fileEntry.size64 > BigInt(MAX_PRODUCTION_BUNDLE_FILE_BYTES) ||
+            aggregateBytes + fileEntry.size64 > BigInt(MAX_PRODUCTION_BUNDLE_TOTAL_BYTES)) {
+          throw new Error('bundle_artifact_missing_or_size_limit_exceeded');
+        }
+
         aggregateBytes += fileEntry.size64;
         const bytes = readPinnedFile(parent, fileEntry, MAX_PRODUCTION_BUNDLE_FILE_BYTES);
         const actualDigest = crypto.createHash('sha256').update(bytes).digest('hex');
@@ -191,6 +189,8 @@ export function verifyProductionBundleIntegrityAt(
         if (actualDigest !== expectedDigest) mismatchedFiles.push(relativePath);
       } catch {
         mismatchedFiles.push(relativePath);
+      } finally {
+        try { ownedParent?.close(); } catch { /* preserve the verification result */ }
       }
       if (mismatchedFiles.length >= MAX_REPORTED_MISMATCHES) break;
     }
@@ -214,9 +214,6 @@ export function verifyProductionBundleIntegrityAt(
       'Native descriptor verification is unavailable; refusing pathname-based fallback.',
     );
   } finally {
-    for (const directory of openedDirectories.reverse()) {
-      try { directory.close(); } catch { /* preserve the verification result */ }
-    }
     try { dist?.close(); } catch { /* preserve the verification result */ }
     try { root?.close(); } catch { /* preserve the verification result */ }
   }
