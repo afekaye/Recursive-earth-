@@ -138,7 +138,7 @@ test('production bundle verifier rejects an oversized manifest before parsing', 
 });
 
 
-test('production bundle verifier stays below a low descriptor limit across many distinct directories', { skip: process.platform !== 'linux' }, () => {
+test('production bundle verifier stays below a low descriptor limit across many distinct directories', { skip: process.platform !== 'linux' }, (t) => {
   const childSource = `
     import assert from 'node:assert/strict';
     import crypto from 'node:crypto';
@@ -173,6 +173,6 @@ test('production bundle verifier stays below a low descriptor limit across many 
     env: { ...process.env, NODE_BIN: process.execPath, CHILD_SOURCE: childSource },
     encoding: 'utf8',
   });
-  if (child.status === 77) return;
+  if (child.status === 77) { t.skip('unable to set a low file-descriptor limit in this environment'); return; }
   assert.equal(child.status, 0, child.stderr || child.stdout || 'descriptor-limited child process failed');
 });
