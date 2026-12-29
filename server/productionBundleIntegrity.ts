@@ -71,7 +71,7 @@ function readPinnedFile(
   try {
     parent.assertEntryIdentity(entry.name, file);
     file.assertIdentity(entry);
-    const bytes = file.read(maxBytes);
+    const bytes = file.read(Number(entry.size64));
     file.assertUnchanged();
     if (BigInt(bytes.length) !== entry.size64) {
       throw new Error('bundle_artifact_size_changed_during_read');

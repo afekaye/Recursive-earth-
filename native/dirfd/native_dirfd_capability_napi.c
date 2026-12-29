@@ -690,8 +690,8 @@ static napi_value file_read(napi_env env, napi_callback_info info) {
   size_t argc = 1; napi_value argv[1], self; napi_get_cb_info(env, info, &argc, argv, &self, NULL);
   re_file *file = NULL; napi_unwrap(env, self, (void **)&file);
   uint32_t capacity = 0;
-  if (!file || argc != 1 || napi_get_value_uint32(env, argv[0], &capacity) != napi_ok || capacity > 16 * 1024 * 1024) {
-    napi_throw_range_error(env, "ERR_READ_LIMIT", "read requires a maximum between 0 and 16 MiB.");
+  if (!file || argc != 1 || napi_get_value_uint32(env, argv[0], &capacity) != napi_ok || capacity > 128 * 1024 * 1024) {
+    napi_throw_range_error(env, "ERR_READ_LIMIT", "read requires a maximum between 0 and 128 MiB.");
     return NULL;
   }
   void *buffer = malloc(capacity ? capacity : 1);

@@ -83,6 +83,24 @@ test('production bundle verifier rejects symlink artifacts without following the
   }
 });
 
+test('production bundle verifier accepts artifacts larger than the native 16 MiB read ceiling', () => {
+  const f = fixture();
+  try {
+    const bytes = Buffer.alloc(16 * 1024 * 1024 + 1, 0x5a);
+    fs.writeFileSync(path.join(f.dist, 'large-asset.bin'), bytes);
+    writeManifest(f.dist, { 'large-asset.bin': digest(bytes) });
+
+    const result = verifyProductionBundleIntegrityAt(f.root);
+
+    assert.equal(result.manifestPresent, true);
+    assert.equal(result.verified, true, result.details);
+    assert.equal(result.checkedFiles, 1);
+    assert.deepEqual(result.mismatchedFiles, []);
+  } finally {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  }
+});
+
 test('production bundle verifier rejects artifacts exceeding the per-file byte cap', () => {
   const f = fixture();
   try {
