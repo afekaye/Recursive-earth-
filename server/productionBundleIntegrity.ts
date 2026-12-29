@@ -11,6 +11,7 @@ import type {
 export const MAX_PRODUCTION_BUNDLE_MANIFEST_BYTES = 2 * 1024 * 1024;
 export const MAX_PRODUCTION_BUNDLE_FILES = 20_000;
 export const MAX_PRODUCTION_BUNDLE_FILE_BYTES = 128 * 1024 * 1024;
+export const MAX_PRODUCTION_BUNDLE_READ_CHUNK_BYTES = 8 * 1024 * 1024;
 export const MAX_PRODUCTION_BUNDLE_TOTAL_BYTES = 512 * 1024 * 1024;
 const MAX_REPORTED_MISMATCHES = 100;
 const MANIFEST_NAME = '.re-build-integrity.json';
@@ -56,6 +57,43 @@ function findEntry(
     throw new Error('bundle_directory_entry_limit_exceeded');
   }
   return entries.find(entry => entry.name === name);
+}
+
+function hashPinnedFile(
+  parent: NativeReceiptDirectoryCapability,
+  entry: NativeReceiptEntryMetadata,
+  maxBytes: number,
+): string {
+  if (entry.type !== 'file' || typeof entry.size64 !== 'bigint' ||
+      entry.size64 < 0n || entry.size64 > BigInt(maxBytes)) {
+    throw new Error('bundle_artifact_not_regular_or_size_limit_exceeded');
+  }
+  const file = parent.openRead(entry.name);
+  try {
+    parent.assertEntryIdentity(entry.name, file);
+    file.assertIdentity(entry);
+    const hash = crypto.createHash('sha256');
+    let totalRead = 0n;
+    while (totalRead < entry.size64) {
+      const remaining = entry.size64 - totalRead;
+      const requested = Number(remaining > BigInt(MAX_PRODUCTION_BUNDLE_READ_CHUNK_BYTES)
+        ? BigInt(MAX_PRODUCTION_BUNDLE_READ_CHUNK_BYTES)
+        : remaining);
+      const chunk = file.read(requested);
+      if (chunk.length === 0 || chunk.length > requested) {
+        throw new Error('bundle_artifact_short_or_invalid_chunk_read');
+      }
+      hash.update(chunk);
+      totalRead += BigInt(chunk.length);
+    }
+    file.assertUnchanged();
+    if (totalRead !== entry.size64) {
+      throw new Error('bundle_artifact_size_changed_during_read');
+    }
+    return hash.digest('hex');
+  } finally {
+    file.close();
+  }
 }
 
 function readPinnedFile(
@@ -183,8 +221,7 @@ export function verifyProductionBundleIntegrityAt(
         }
 
         aggregateBytes += fileEntry.size64;
-        const bytes = readPinnedFile(parent, fileEntry, MAX_PRODUCTION_BUNDLE_FILE_BYTES);
-        const actualDigest = crypto.createHash('sha256').update(bytes).digest('hex');
+        const actualDigest = hashPinnedFile(parent, fileEntry, MAX_PRODUCTION_BUNDLE_FILE_BYTES);
         checked++;
         if (actualDigest !== expectedDigest) mismatchedFiles.push(relativePath);
       } catch {
