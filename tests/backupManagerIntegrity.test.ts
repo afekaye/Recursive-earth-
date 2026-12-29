@@ -4757,11 +4757,30 @@ test('native encrypted import stage key rotation retains prior verification keys
 
     // Switch new writes to B while retaining A for verification of existing stages.
     process.env[activeIdName] = 'STAGE_B';
+    const nextBundle = createEncryptedBackupBundle({ state: fixture.state, passphrase });
+    const nextStage = decryptAndVerifyEncryptedBackupInIsolation({
+      bundleInput: nextBundle,
+      passphrase,
+      stagingRootDir: stagingRoot,
+      stagingDirectoryCapability: root,
+      stageExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      validateState,
+    });
+    assert.equal(nextStage.ok, true, nextStage.error);
+    assert.ok(nextStage.stageName);
+    const nextMetadata = JSON.parse(
+      fs.readFileSync(path.join(stagingRoot, nextStage.stageName!, '.staging-meta.json'), 'utf8')
+    ) as Record<string, unknown>;
+    assert.equal(nextMetadata.format_version, 2);
+    assert.equal(nextMetadata.key_id, 'STAGE_B');
+
     const recovered = recoverNativeEncryptedImportStages({ root, validateState });
     assert.deepEqual(recovered.errors, []);
-    assert.equal(recovered.recovered.length, 1);
-    assert.equal(recovered.recovered[0].stageId, staged.stageId);
-    assert.equal(recovered.recovered[0].backupId, bundle.backup_id);
+    assert.equal(recovered.recovered.length, 2);
+    assert.ok(recovered.recovered.some(item => item.stageId === staged.stageId));
+    assert.ok(recovered.recovered.some(item => item.stageId === nextStage.stageId));
+    assert.equal(recovered.recovered.find(item => item.stageId === staged.stageId)?.backupId, bundle.backup_id);
+    assert.equal(recovered.recovered.find(item => item.stageId === nextStage.stageId)?.backupId, nextBundle.backup_id);
   } finally {
     root.close();
     if (previous.active === undefined) delete process.env[activeIdName];
@@ -4770,6 +4789,54 @@ test('native encrypted import stage key rotation retains prior verification keys
     else process.env[keyAName] = previous.keyA;
     if (previous.keyB === undefined) delete process.env[keyBName];
     else process.env[keyBName] = previous.keyB;
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+
+test('native encrypted import stage fails closed and preserves evidence after a retained key is removed', () => {
+  const fixture = isolatedBackupState();
+  const stagingRoot = path.join(fixture.root, 'native-staging-keyring-revocation');
+  fs.mkdirSync(stagingRoot, { mode: 0o700 });
+  const activeIdName = 'RECURSIVE_EARTH_IMPORT_STAGING_ACTIVE_KEY_ID';
+  const keyAName = 'RECURSIVE_EARTH_IMPORT_STAGING_KEY_STAGE_A';
+  const previous = {
+    active: process.env[activeIdName],
+    keyA: process.env[keyAName],
+  };
+  process.env[activeIdName] = 'STAGE_A';
+  process.env[keyAName] = 'test-only-import-stage-key-A-2026-12-29';
+  const native = loadNativeReceiptDescriptorAddon();
+  const root = native.openTrusted(stagingRoot);
+  const passphrase = 'test encrypted backup recovery phrase';
+  const validateState = (value: unknown): value is Record<string, unknown> =>
+    Boolean(value && typeof value === 'object' && !Array.isArray(value));
+  try {
+    const bundle = createEncryptedBackupBundle({ state: fixture.state, passphrase });
+    const staged = decryptAndVerifyEncryptedBackupInIsolation({
+      bundleInput: bundle,
+      passphrase,
+      stagingRootDir: stagingRoot,
+      stagingDirectoryCapability: root,
+      stageExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+      validateState,
+    });
+    assert.equal(staged.ok, true, staged.error);
+    assert.ok(staged.stageName);
+
+    // Removing the old verification key must never silently trust or delete its stage.
+    delete process.env[keyAName];
+    const recovered = recoverNativeEncryptedImportStages({ root, validateState });
+    assert.equal(recovered.recovered.length, 0);
+    assert.equal(recovered.errors.length, 1);
+    assert.match(recovered.errors[0], /native_import_stage_metadata_authentication_failed/);
+    assert.equal(root.listEntries().some(entry => entry.name === staged.stageName), true);
+  } finally {
+    root.close();
+    if (previous.active === undefined) delete process.env[activeIdName];
+    else process.env[activeIdName] = previous.active;
+    if (previous.keyA === undefined) delete process.env[keyAName];
+    else process.env[keyAName] = previous.keyA;
     fs.rmSync(fixture.root, { recursive: true, force: true });
   }
 });
