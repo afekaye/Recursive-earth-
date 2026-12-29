@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -134,4 +135,44 @@ test('production bundle verifier rejects an oversized manifest before parsing', 
   } finally {
     fs.rmSync(f.root, { recursive: true, force: true });
   }
+});
+
+
+test('production bundle verifier stays below a low descriptor limit across many distinct directories', { skip: process.platform !== 'linux' }, () => {
+  const childSource = `
+    import assert from 'node:assert/strict';
+    import crypto from 'node:crypto';
+    import fs from 'node:fs';
+    import os from 'node:os';
+    import path from 'node:path';
+    import { verifyProductionBundleIntegrityAt } from './server/productionBundleIntegrity.ts';
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 're-production-bundle-fd-limit-'));
+    try {
+      const dist = path.join(root, 'dist');
+      fs.mkdirSync(dist);
+      const files = {};
+      for (let i = 0; i < 96; i++) {
+        const name = 'dir-' + i;
+        const directory = path.join(dist, name);
+        fs.mkdirSync(directory);
+        const bytes = Buffer.from('descriptor-bound-' + i);
+        fs.writeFileSync(path.join(directory, 'asset.bin'), bytes);
+        files[name + '/asset.bin'] = crypto.createHash('sha256').update(bytes).digest('hex');
+      }
+      fs.writeFileSync(path.join(dist, '.re-build-integrity.json'), JSON.stringify({ generated_at: new Date().toISOString(), files }));
+      const result = verifyProductionBundleIntegrityAt(root);
+      assert.equal(result.verified, true, result.details);
+      assert.equal(result.checkedFiles, 96);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  `;
+  const child = spawnSync('bash', ['-c', 'ulimit -n 64 || exit 77; exec "$NODE_BIN" --import tsx --input-type=module -e "$CHILD_SOURCE"'], {
+    cwd: process.cwd(),
+    env: { ...process.env, NODE_BIN: process.execPath, CHILD_SOURCE: childSource },
+    encoding: 'utf8',
+  });
+  if (child.status === 77) return;
+  assert.equal(child.status, 0, child.stderr || child.stdout || 'descriptor-limited child process failed');
 });
