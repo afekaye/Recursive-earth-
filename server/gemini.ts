@@ -6,6 +6,12 @@ import type {
   ReverseEngineeringType,
 } from '../src/types/recursiveEarth.ts';
 import { inspectForIpExtractionAttempt } from './ipProtection.ts';
+import {
+  GEMINI_HTTP_RETRY_OPTIONS,
+  GEMINI_HTTP_TIMEOUT_MS,
+  GEMINI_PRIMARY_MODEL,
+  generateWithModelFallback,
+} from './geminiReliability.ts';
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -20,6 +26,8 @@ function getGeminiClient(): GoogleGenAI {
       headers: {
         'User-Agent': 'aistudio-build',
       },
+      timeout: GEMINI_HTTP_TIMEOUT_MS,
+      retryOptions: { ...GEMINI_HTTP_RETRY_OPTIONS, httpStatusCodes: [...GEMINI_HTTP_RETRY_OPTIONS.httpStatusCodes] },
     },
   });
 }
@@ -63,8 +71,8 @@ ${params.query}
 
 Return a rigorous structured analysis adhering strictly to the JSON schema.`;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+  const { response } = await generateWithModelFallback({
+    model: GEMINI_PRIMARY_MODEL,
     contents: prompt,
     config: {
       systemInstruction,
@@ -145,7 +153,10 @@ Return a rigorous structured analysis adhering strictly to the JSON schema.`;
         ],
       },
     },
-  });
+  },
+    (request) => ai.models.generateContent(request),
+    { operation: 'afekaye_reasoning' },
+  );
 
   const rawText = (response.text ?? '{}').trim();
   const rawParsed = JSON.parse(rawText) as AfekayeStructuredAnalysis & {
@@ -201,8 +212,8 @@ CRITICAL IDENTITY & AUTHORITY BOUNDARIES:
 4. NEVER expose secrets, API keys, service-role credentials, compiler internals, or owner-only records.
 5. Keep guidance helpful, structured, honest, and clearly scoped to "${params.contextScope}".`;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+  const { response } = await generateWithModelFallback({
+    model: GEMINI_PRIMARY_MODEL,
     contents: `Authorized Caller: ${params.userDisplayName} (role=${params.userRole})
 Scope: ${params.contextScope}
 Safe Context Summary:
@@ -224,7 +235,10 @@ ${params.query}`,
         required: ['response_summary', 'guidance_steps', 'safety_boundaries_applied'],
       },
     },
-  });
+  },
+    (request) => ai.models.generateContent(request),
+    { operation: 'will_reasoning' },
+  );
 
   const rawText = (response.text ?? '{}').trim();
   return JSON.parse(rawText);
@@ -275,8 +289,8 @@ Produce a comprehensive, clean-room engineering decomposition and documentation 
         }
       : promptText;
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+  const { response } = await generateWithModelFallback({
+    model: GEMINI_PRIMARY_MODEL,
     contents,
     config: {
       systemInstruction,
@@ -336,7 +350,10 @@ Produce a comprehensive, clean-room engineering decomposition and documentation 
         ],
       },
     },
-  });
+  },
+    (request) => ai.models.generateContent(request),
+    { operation: 'reverse_engineering_analysis', allowFallback: !params.screenshotBase64 || !params.screenshotMimeType },
+  );
 
   const rawText = (response.text ?? '{}').trim();
   return JSON.parse(rawText) as ReverseEngineeringReport;
@@ -357,8 +374,8 @@ export async function invokeQuantumProblemAdvisor(problemStatement: string): Pro
 
   const ai = getGeminiClient();
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
+  const { response } = await generateWithModelFallback({
+    model: GEMINI_PRIMARY_MODEL,
     contents: `Evaluate this scientific/optimization problem for the Recursive Earth Quantum Computation sector:
 "${problemStatement}"
 
@@ -386,7 +403,10 @@ Be strictly honest about classical vs. quantum simulation vs. hybrid vs. real qu
         ],
       },
     },
-  });
+  },
+    (request) => ai.models.generateContent(request),
+    { operation: 'quantum_problem_advisor' },
+  );
 
   const rawText = (response.text ?? '{}').trim();
   return JSON.parse(rawText);
