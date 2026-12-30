@@ -37,7 +37,7 @@ test('Gemini reliability policy bounds each request and retries only selected tr
 test('only definitive model-unavailable responses qualify for Flash Lite fallback', () => {
   assert.equal(isDefinitiveModelUnavailable(modelUnavailableError()), true);
   assert.equal(
-    isDefinitiveModelUnavailable(Object.assign(new Error('model was permanently removed'), { status: 410 })),
+    isDefinitiveModelUnavailable(Object.assign(new Error('model is no longer available'), { status: 410 })),
     true,
   );
   assert.equal(isDefinitiveModelUnavailable(Object.assign(new Error('resource not found'), { status: 404 })), false);
