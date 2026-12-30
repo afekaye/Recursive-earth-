@@ -53,7 +53,7 @@ export function isDefinitiveModelUnavailable(error: unknown): boolean {
   const unavailableStatus = status === 404 || status === 410 || code === 'NOT_FOUND' || code === 'GONE';
   if (!unavailableStatus) return false;
 
-  return /\bmodel\b/i.test(message) &&
+  return /\bmodels?\b/i.test(message) &&
     /not found|not available|does not exist|unsupported|not supported|no longer available/i.test(message);
 }
 
