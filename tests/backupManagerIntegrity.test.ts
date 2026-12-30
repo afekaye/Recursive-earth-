@@ -4749,6 +4749,15 @@ test('native encrypted import stage key rotation retains prior verification keys
     });
     assert.equal(staged.ok, true, staged.error);
     assert.ok(staged.stageName);
+    assert.ok(staged.stageEntry);
+    assert.ok(staged.payloadSha256);
+    const stagedPinnedPayload = readNativeEncryptedImportStagePayload({
+      root,
+      stageName: staged.stageName!,
+      expectedEntry: staged.stageEntry!,
+      expectedSha256: staged.payloadSha256!,
+    });
+    assert.equal(sha256Hex(stagedPinnedPayload), staged.payloadSha256);
     const metadata = JSON.parse(
       fs.readFileSync(path.join(stagingRoot, staged.stageName!, '.staging-meta.json'), 'utf8')
     ) as Record<string, unknown>;
@@ -4768,6 +4777,15 @@ test('native encrypted import stage key rotation retains prior verification keys
     });
     assert.equal(nextStage.ok, true, nextStage.error);
     assert.ok(nextStage.stageName);
+    assert.ok(nextStage.stageEntry);
+    assert.ok(nextStage.payloadSha256);
+    const nextPinnedPayload = readNativeEncryptedImportStagePayload({
+      root,
+      stageName: nextStage.stageName!,
+      expectedEntry: nextStage.stageEntry!,
+      expectedSha256: nextStage.payloadSha256!,
+    });
+    assert.equal(sha256Hex(nextPinnedPayload), nextStage.payloadSha256);
     const nextMetadata = JSON.parse(
       fs.readFileSync(path.join(stagingRoot, nextStage.stageName!, '.staging-meta.json'), 'utf8')
     ) as Record<string, unknown>;

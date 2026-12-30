@@ -1716,9 +1716,10 @@ export function readNativeEncryptedImportStagePayload(params: {
   const stageDirectory = params.root.openChildArchive(params.stageName, params.expectedEntry);
   try {
     const metadataBytes = readNativeImportStageFile(stageDirectory, '.staging-meta.json', 64 * 1024).bytes;
-    const metadata = JSON.parse(metadataBytes.toString('utf8')) as NativeEncryptedImportStageMetadataV1;
-    if (!verifyNativeImportStageMetadata(metadata) ||
-        metadata.format_version !== 1 ||
+    const metadata = JSON.parse(metadataBytes.toString('utf8')) as NativeEncryptedImportStageMetadata;
+    if ((metadata.format_version !== 1 && metadata.format_version !== 2) ||
+        (metadata.format_version === 2 && !SAFE_NATIVE_IMPORT_STAGE_KEY_ID.test(metadata.key_id)) ||
+        !verifyNativeImportStageMetadata(metadata) ||
         metadata.stage_name !== params.stageName ||
         !/^stg_[0-9a-f-]{36}$/.test(metadata.stage_id) ||
         params.stageName !== `re-import-stage-${metadata.stage_id.slice(4)}` ||
